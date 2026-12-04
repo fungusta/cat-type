@@ -22,6 +22,8 @@ const CAMERA_CLOSE = 1;
 const CAMERA_PUSH = 1.4;
 
 const CARET_BLINK = 0.5;
+// How long the cat's hello blink takes (s).
+const BLINK = 0.16;
 const TYPE_START = presses().find((press) => press.scene === "type").t;
 
 // Where #cat-spot puts the cat in each scene, as a move (px) and a scale about the cat's centre.
@@ -268,14 +270,37 @@ function cardWords(tl) {
   }
 }
 
-/** Scene 1 (0-2 s): a blinking caret, the cat pops up, the camera pushes in. */
+/** Scene 1 (0-2 s): a blinking caret, the cat springs up and says hello, the camera pushes in. */
 function arriveScene(tl) {
   const [start] = TIMES.arrive;
   for (let t = start, on = true; t < TYPE_START; t += CARET_BLINK, on = !on) {
     tl.set("#caret", { opacity: on ? 1 : 0 }, t);
   }
-  tl.fromTo("#cat-rig", { scale: 0 }, { scale: 1, duration: 0.35, ease: "back.out(2.2)" }, ARRIVE_BEATS.rise);
+  catArrives(tl, start);
   tl.fromTo("#camera", { scale: CAMERA_WIDE }, { scale: CAMERA_CLOSE, duration: 0.8, ease: "power2.inOut" }, CAMERA_PUSH);
+}
+
+/**
+ * The cat springs up from below its spot, stretched; overshoots; drops and lands squashed (the pop
+ * sound is on ARRIVE_BEATS.land); wobbles back to its normal shape; then blinks. The smile is
+ * frameState's excited window, shown by applyFrame. GSAP owns #cat-rig's opacity, y, scaleX and
+ * scaleY and the opening look's eye scaleY; applyFrame never sets them. Every tween runs between
+ * explicit values, so any frame can be asked for in any order.
+ */
+function catArrives(tl, start) {
+  const b = ARRIVE_BEATS;
+  const quiet = { immediateRender: false };
+  const below = { y: 140, scaleX: 0.6, scaleY: 1.3 };
+  const above = { y: -30, scaleX: 0.85, scaleY: 1.15 };
+  const landed = { y: 0, scaleX: 1.18, scaleY: 0.82 };
+  const eyes = '.look[data-look="plain"] .cat-eyes';
+  tl.set("#cat-rig", { opacity: 0, ...below }, start);
+  tl.set("#cat-rig", { opacity: 1 }, b.rise);
+  tl.fromTo("#cat-rig", below, { ...above, ...quiet, duration: b.peak - b.rise, ease: "power2.out" }, b.rise);
+  tl.fromTo("#cat-rig", above, { ...landed, ...quiet, duration: b.land - b.peak, ease: "power2.in" }, b.peak);
+  tl.fromTo("#cat-rig", { scaleX: landed.scaleX, scaleY: landed.scaleY }, { scaleX: 1, scaleY: 1, ...quiet, duration: b.rest - b.land, ease: "elastic.out(1, 0.45)" }, b.land);
+  tl.fromTo(eyes, { scaleY: 1 }, { scaleY: 0.12, ...quiet, duration: BLINK / 2, ease: "power1.in" }, b.blink);
+  tl.fromTo(eyes, { scaleY: 0.12 }, { scaleY: 1, ...quiet, duration: BLINK / 2, ease: "power1.out" }, b.blink + BLINK / 2);
 }
 
 /** Scene 2 (2-7 s): the sentence types itself (applyFrame); the caret stops blinking and follows it. */
