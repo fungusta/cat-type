@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ARRIVE_POP, CARDS, DURATION, END_BEATS, LOOKS, LOOK_CHANGES, SCENES, STATS, TYPED_TEXT, UNLOCKS, frameState, pawFor, presses, soundCues } from "../src/timeline.mjs";
+import { ARRIVE_BEATS, CARDS, DURATION, END_BEATS, LOOKS, LOOK_CHANGES, SCENES, STATS, TYPED_TEXT, UNLOCKS, frameState, pawFor, presses, soundCues } from "../src/timeline.mjs";
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
 
@@ -92,7 +92,7 @@ test("scene sounds sit on their beats and inside the video", () => {
   assert.deepEqual(at("whoosh"), CARDS.map((card) => card.start));
   assert.deepEqual(at("swap"), LOOK_CHANGES.filter((change) => change.t > customiseFrom && change.t < customiseTo).map((change) => change.t));
   assert.deepEqual(at("chime"), UNLOCKS.map((unlock) => unlock.t));
-  assert.deepEqual(at("pop"), [ARRIVE_POP, END_BEATS.cat]);
+  assert.deepEqual(at("pop"), [ARRIVE_BEATS.land, END_BEATS.cat]);
   assert.equal(at("tick").length, 7);
   assert.ok(soundCues().every((cue) => cue.t >= 0 && cue.t <= DURATION - 0.7 && cue.gain > 0 && cue.gain <= 1));
 });
@@ -104,4 +104,26 @@ test("the counter shows each unlock's target at its moment", () => {
 test("today and last 7 days follow from the bars", () => {
   assert.equal(STATS.today, STATS.week.at(-1));
   assert.equal(STATS.last7, STATS.week.reduce((sum, value) => sum + value, 0));
+});
+
+test("the arrival beats run in order and finish before typing", () => {
+  const b = ARRIVE_BEATS;
+  const order = [b.rise, b.peak, b.land, b.rest, b.blink, b.smile, b.smileEnd];
+  assert.ok(order.every((t, i) => i === 0 || t > order[i - 1]), order.join(","));
+  const firstKey = presses().find((p) => p.scene === "type").t;
+  assert.ok(b.rest <= firstKey && b.smileEnd <= firstKey);
+  assert.equal(b.rise, 0.9);
+});
+
+test("the arrival pop lands with the cat", () => {
+  const pops = soundCues().filter((cue) => cue.sound === "pop").map((cue) => cue.t);
+  assert.ok(pops.includes(ARRIVE_BEATS.land));
+  assert.ok(!pops.some((t) => t < ARRIVE_BEATS.land));
+});
+
+test("the cat smiles hello before typing", () => {
+  assert.equal(frameState(ARRIVE_BEATS.smile - 0.01).excited, false);
+  assert.equal(frameState(ARRIVE_BEATS.smile).excited, true);
+  assert.equal(frameState((ARRIVE_BEATS.smile + ARRIVE_BEATS.smileEnd) / 2).excited, true);
+  assert.equal(frameState(ARRIVE_BEATS.smileEnd).excited, false);
 });

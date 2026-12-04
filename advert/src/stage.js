@@ -13,7 +13,7 @@
 // HyperFrames shows and hides the clips (#scene-stage and the .card sections) by their data-start.
 
 import { renderCat } from "../../site/js/cat.js";
-import { ARRIVE_POP, CARDS, DURATION, END, END_BEATS, LOOKS, LOOK_CHANGES, SCENES as TIMES, STATS, TYPED_TEXT, UNLOCKS, WIDTH, frameState, presses } from "./timeline.mjs";
+import { ARRIVE_BEATS, CARDS, DURATION, END, END_BEATS, LOOKS, LOOK_CHANGES, SCENES as TIMES, STATS, TYPED_TEXT, UNLOCKS, WIDTH, frameState, presses } from "./timeline.mjs";
 
 // Camera scale for the wide opening shot; 1 is the close shot the CSS lays out.
 const CAMERA_WIDE = 0.6;
@@ -274,7 +274,7 @@ function arriveScene(tl) {
   for (let t = start, on = true; t < TYPE_START; t += CARET_BLINK, on = !on) {
     tl.set("#caret", { opacity: on ? 1 : 0 }, t);
   }
-  tl.fromTo("#cat-rig", { scale: 0 }, { scale: 1, duration: 0.35, ease: "back.out(2.2)" }, ARRIVE_POP);
+  tl.fromTo("#cat-rig", { scale: 0 }, { scale: 1, duration: 0.35, ease: "back.out(2.2)" }, ARRIVE_BEATS.rise);
   tl.fromTo("#camera", { scale: CAMERA_WIDE }, { scale: CAMERA_CLOSE, duration: 0.8, ease: "power2.inOut" }, CAMERA_PUSH);
 }
 

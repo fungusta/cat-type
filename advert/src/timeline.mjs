@@ -74,8 +74,10 @@ export const STATS = {
 export const END = { title: "Cat Type", line: "Get it for Windows or Mac", url: "fungusta.github.io/cat-type" };
 
 // Picture beats that also carry a sound (s). stage.js tweens on them and SCENE_CUES places the sound on them.
-// The cat pops up in the opening shot.
-export const ARRIVE_POP = 0.9;
+// The cat's arrival in the opening shot: it springs up stretched (rise), overshoots (peak), lands
+// squashed with the pop sound (land), wobbles back to its normal shape (rest), blinks (blink) and
+// smiles hello with its excited mouth from smile until smileEnd. All before typing starts.
+export const ARRIVE_BEATS = { rise: 0.9, peak: 1.08, land: 1.18, rest: 1.5, blink: 1.55, smile: 1.65, smileEnd: 2.05 };
 // The end scene: the cat pops in, the words follow, the cat hops with a heart.
 export const END_BEATS = { cat: 23.1, title: 23.4, line: 23.9, url: 24.3, hop: 25.0 };
 
@@ -113,7 +115,7 @@ const KEY_SOUNDS = 6;
 const KEY_GAIN = { type: 0.8, unlock: 0.5, track: 0.3 };
 const [CUSTOMISE_FROM, CUSTOMISE_TO] = SCENES.customise;
 const SCENE_CUES = [
-  { sound: "pop", gain: 0.9, times: [ARRIVE_POP, END_BEATS.cat] },
+  { sound: "pop", gain: 0.9, times: [ARRIVE_BEATS.land, END_BEATS.cat] },
   { sound: "whoosh", gain: 0.7, times: CARDS.map((card) => card.start) },
   { sound: "swap", gain: 0.8, times: LOOK_CHANGES.filter((change) => change.t > CUSTOMISE_FROM && change.t < CUSTOMISE_TO).map((change) => change.t) },
   { sound: "chime", gain: 0.8, times: UNLOCKS.map((unlock) => unlock.t) },
@@ -191,6 +193,7 @@ export function frameState(t) {
   const spaceFresh = fresh(past.findLast((press) => press.paw === "both"));
   const runStart = past.at(-RUN_LENGTH);
   const fastRun = fresh(latest) && past.length >= RUN_LENGTH && latest.t - runStart.t < RUN_WINDOW;
+  const smiling = t >= ARRIVE_BEATS.smile && t < ARRIVE_BEATS.smileEnd;
 
   const look = LOOK_CHANGES.findLast((change) => change.t <= t).look;
   const grow = ramp(t, STATS_FROM, STATS_TO);
@@ -200,7 +203,7 @@ export function frameState(t) {
     look,
     pawLeft: pawDepth(latestOn("left"), t),
     pawRight: pawDepth(latestOn("right"), t),
-    excited: spaceFresh || fastRun,
+    excited: spaceFresh || fastRun || smiling,
     typedChars: past.filter((press) => press.scene === "type").length,
     counter: counterAt(t),
     unlocked: UNLOCKS.filter((unlock) => t >= unlock.t).map((unlock) => unlock.id),

@@ -28,7 +28,7 @@ Almost everything you might want to change is a constant near the top of `src/ti
 | Which outfit is worn when, and in what order | `LOOK_CHANGES` | A list of `{ t, look }`: from time `t` the cat wears that look until the next entry. Keep it in time order. Each change strictly inside the customise scene (8–13 s) gets a squash and a swap sound automatically. |
 | The three unlocks (14–18 s) | `UNLOCKS` | `t`, accessory `id`, the name shown, and the keystroke `target`. The keystroke counter climbs from 0 at the start of the unlock scene through each `target` at its `t` (`COUNTER_POINTS` follows automatically), and each unlock gets a chime. |
 | The stats (19–23 s) | `STATS` | The seven daily bars (`week`, `labels`) and the all-time total; `today` (the last bar) and `last7` (the sum of the bars) follow from `week` automatically. The page stops with an error if a total is too wide for its box. |
-| Scene timing | `SCENES` | Start and end of each scene. Typing, bar and beat timings sit below it (`TYPE_START`, `TYPE_SPAN`, `UNLOCK_KEYS`, `TRACK_KEYS`, `STATS_FROM`, `STATS_TO`, `BAR_START`, `BAR_STAGGER`, `BAR_GROW`, `ARRIVE_POP`, `END_BEATS`). Changing the total length (`DURATION`, 27) also needs the three `data-duration="27"` values in `src/index.html`; the page stops with an error naming the element if one disagrees. |
+| Scene timing | `SCENES` | Start and end of each scene. Typing, bar and beat timings sit below it (`TYPE_START`, `TYPE_SPAN`, `UNLOCK_KEYS`, `TRACK_KEYS`, `STATS_FROM`, `STATS_TO`, `BAR_START`, `BAR_STAGGER`, `BAR_GROW`, `ARRIVE_BEATS`, `END_BEATS`). Changing the total length (`DURATION`, 27) also needs the three `data-duration="27"` values in `src/index.html`; the page stops with an error naming the element if one disagrees. |
 
 ### Word card text size
 
@@ -42,7 +42,7 @@ The soundtrack is mixed by `npm run build` into `build/sfx/soundtrack.wav` from 
 | --- | --- | --- |
 | Key clicks (one per paw tap) | `sfx/key-1.wav` … `sfx/key-6.wav`, taken in turn | Follows the paw taps automatically. Volume per scene: `KEY_GAIN` (`type`, `unlock`, `track`). |
 | Space bar (both paws) | `sfx/space.wav` | Every space in `TYPED_TEXT`; volume `KEY_GAIN.type`. |
-| Pop (cat arrives, end card) | made in `src/sfx-synth.mjs` (`pop`) | Follows `ARRIVE_POP` and `END_BEATS.cat` automatically (the same constants the cat's pop-in tweens use). |
+| Pop (cat arrives, end card) | made in `src/sfx-synth.mjs` (`pop`) | Follows `ARRIVE_BEATS.land` (the moment the cat lands after springing up) and `END_BEATS.cat` automatically (the same constants the cat's tweens use). |
 | Whoosh (each word card) | `src/sfx-synth.mjs` (`whoosh`) | Follows each card's `CARDS` `start` automatically. |
 | Swap (outfit changes) | `src/sfx-synth.mjs` (`swap`) | Follows the `LOOK_CHANGES` inside the customise scene automatically. |
 | Chime (each unlock) | `src/sfx-synth.mjs` (`chime`) | Follows `UNLOCKS` automatically. |
