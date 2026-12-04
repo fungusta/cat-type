@@ -284,7 +284,7 @@ function arriveScene(tl) {
  * The cat springs up from below its spot, stretched; overshoots; drops and lands squashed (the pop
  * sound is on ARRIVE_BEATS.land); wobbles back to its normal shape; then blinks. The smile is
  * frameState's excited window, shown by applyFrame. GSAP owns #cat-rig's opacity, y, scaleX and
- * scaleY and the opening look's eye scaleY; applyFrame never sets them. Every tween runs between
+ * scaleY and the eye scaleY of the look worn at the blink; applyFrame never sets them. Every tween runs between
  * explicit values, so any frame can be asked for in any order.
  */
 function catArrives(tl, start) {
@@ -293,14 +293,17 @@ function catArrives(tl, start) {
   const below = { y: 140, scaleX: 0.6, scaleY: 1.3 };
   const above = { y: -30, scaleX: 0.85, scaleY: 1.15 };
   const landed = { y: 0, scaleX: 1.18, scaleY: 0.82 };
-  const eyes = '.look[data-look="plain"] .cat-eyes';
+  // The eyes of whichever look is worn at the blink. GSAP sets SVG transform origins itself, so
+  // no CSS transform-box may be set on them (it would move GSAP's origin and drop the eyes).
+  const eyes = `.look[data-look="${frameState(b.blink).look}"] .cat-eyes`;
+  const centred = { transformOrigin: "50% 50%" };
   tl.set("#cat-rig", { opacity: 0, ...below }, start);
   tl.set("#cat-rig", { opacity: 1 }, b.rise);
   tl.fromTo("#cat-rig", below, { ...above, ...quiet, duration: b.peak - b.rise, ease: "power2.out" }, b.rise);
   tl.fromTo("#cat-rig", above, { ...landed, ...quiet, duration: b.land - b.peak, ease: "power2.in" }, b.peak);
   tl.fromTo("#cat-rig", { scaleX: landed.scaleX, scaleY: landed.scaleY }, { scaleX: 1, scaleY: 1, ...quiet, duration: b.rest - b.land, ease: "elastic.out(1, 0.45)" }, b.land);
-  tl.fromTo(eyes, { scaleY: 1 }, { scaleY: 0.12, ...quiet, duration: BLINK / 2, ease: "power1.in" }, b.blink);
-  tl.fromTo(eyes, { scaleY: 0.12 }, { scaleY: 1, ...quiet, duration: BLINK / 2, ease: "power1.out" }, b.blink + BLINK / 2);
+  tl.fromTo(eyes, { scaleY: 1, ...centred }, { scaleY: 0.12, ...centred, ...quiet, duration: BLINK / 2, ease: "power1.in" }, b.blink);
+  tl.fromTo(eyes, { scaleY: 0.12, ...centred }, { scaleY: 1, ...centred, ...quiet, duration: BLINK / 2, ease: "power1.out" }, b.blink + BLINK / 2);
 }
 
 /** Scene 2 (2-7 s): the sentence types itself (applyFrame); the caret stops blinking and follows it. */

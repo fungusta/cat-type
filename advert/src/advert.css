@@ -332,12 +332,6 @@ html, body { margin: 0; background: var(--cream); }
   transform-origin: 50% 100%;
 }
 
-/* The eyes blink about their own centre (stage.js tweens their scaleY). */
-.cat .cat-eyes {
-  transform-box: fill-box;
-  transform-origin: 50% 50%;
-}
-
 .cat .cat-mouth-excited { display: none; }
 .cat.is-excited .cat-mouth-idle { display: none; }
 .cat.is-excited .cat-mouth-excited { display: inline; }
