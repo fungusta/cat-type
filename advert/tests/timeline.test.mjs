@@ -14,10 +14,10 @@ test("pawFor follows the app's keyboard split", () => {
 
 test("the typed sentence gets one press per character, speeding up", () => {
   const typed = presses().filter((p) => p.scene === "type");
-  assert.equal(typed.length, 40);
+  assert.equal(typed.length, TYPED_TEXT.length);
   assert.equal(typed.map((p) => p.char).join(""), TYPED_TEXT);
   near(typed[0].t, 2.3);
-  near(typed[39].t, 6.4);
+  near(typed.at(-1).t, 6.4);
   const gaps = typed.slice(1).map((p, i) => p.t - typed[i].t);
   assert.ok(gaps.every((gap, i) => i === 0 || gap < gaps[i - 1]));
   assert.ok(gaps.at(-1) > 0.05);
@@ -36,17 +36,15 @@ test("space taps both paws and excites the cat", () => {
   assert.deepEqual([state.pawLeft, state.pawRight, state.excited], [1, 1, true]);
 });
 
-test("slow typing is calm and fast typing is excited", () => {
+test("the cat stays calm between keys", () => {
   assert.equal(frameState(2.35).excited, false);
-  assert.equal(frameState(6.38).excited, true);
-  assert.equal(frameState(16.01).excited, true);
   assert.equal(frameState(1).excited, false);
 });
 
 test("the sentence fills in and stays", () => {
   assert.equal(frameState(2.29).typedChars, 0);
   assert.equal(frameState(2.3).typedChars, 1);
-  assert.equal(frameState(6.9).typedChars, 40);
+  assert.equal(frameState(6.9).typedChars, TYPED_TEXT.length);
 });
 
 test("looks change on schedule", () => {
@@ -126,4 +124,21 @@ test("the cat smiles hello before typing", () => {
   assert.equal(frameState(ARRIVE_BEATS.smile).excited, true);
   assert.equal(frameState((ARRIVE_BEATS.smile + ARRIVE_BEATS.smileEnd) / 2).excited, true);
   assert.equal(frameState(ARRIVE_BEATS.smileEnd).excited, false);
+});
+
+test("gentle typing never makes a fast run", () => {
+  const all = presses();
+  for (let i = 4; i < all.length; i++) {
+    const sameScene = all.slice(i - 4, i + 1).every((p) => p.scene === all[i].scene);
+    if (sameScene) assert.ok(all[i].t - all[i - 4].t >= 0.34, `fast run ending at ${all[i].t}`);
+  }
+});
+
+test("the typed line is the short one", () => {
+  assert.equal(TYPED_TEXT, "Type with a friend.");
+});
+
+test("key clicks are quieter than the scene sounds", () => {
+  const keys = soundCues().filter((c) => /^(key-\d|space)$/.test(c.sound));
+  assert.ok(keys.every((c) => c.gain <= 0.55), "a key click is too loud");
 });

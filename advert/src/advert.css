@@ -92,7 +92,7 @@ html, body { margin: 0; background: var(--cream); }
   left: 50%;
   transform: translateX(-50%);
   display: grid;
-  font-size: 72px;
+  font-size: 110px;
   font-weight: 800;
   line-height: 1.2;
   white-space: pre;

@@ -26,7 +26,7 @@ export const CARDS = [
   { id: "card-track", text: "Track your productivity.", start: 18, duration: 1 },
 ];
 
-export const TYPED_TEXT = "Brighten up your day, one key at a time.";
+export const TYPED_TEXT = "Type with a friend.";
 
 export const LOOKS = {
   plain: { cat: "gray", outfit: {} },
@@ -97,8 +97,8 @@ const RUN_WINDOW = 0.34;
 // Typing schedules.
 const TYPE_START = 2.3;
 const TYPE_SPAN = 4.1;
-const UNLOCK_KEYS = { start: 14.2, step: 0.08, last: 17.6 };
-const TRACK_KEYS = { start: 19.3, step: 0.14, last: 22.6 };
+const UNLOCK_KEYS = { start: 14.2, step: 0.17, last: 17.6 };
+const TRACK_KEYS = { start: 19.3, step: 0.25, last: 22.6 };
 
 // Counter: straight lines from 0 at the start of the unlock scene through each unlock's target.
 const COUNTER_POINTS = [[SCENES.unlock[0], 0], ...UNLOCKS.map((unlock) => [unlock.t, unlock.target])];
@@ -112,7 +112,7 @@ const BAR_GROW = 0.35;
 
 // Sounds.
 const KEY_SOUNDS = 6;
-const KEY_GAIN = { type: 0.8, unlock: 0.5, track: 0.3 };
+const KEY_GAIN = { type: 0.55, unlock: 0.35, track: 0.22 };
 const [CUSTOMISE_FROM, CUSTOMISE_TO] = SCENES.customise;
 const SCENE_CUES = [
   { sound: "pop", gain: 0.9, times: [ARRIVE_BEATS.land, END_BEATS.cat] },
