@@ -96,3 +96,38 @@ class CatAnimationTests(unittest.TestCase):
         for pose in POSES:
             self.assertIn(FrameState(pose=pose), states)
             self.assertIn(FrameState(pose=pose, eyes="blink"), states)
+
+
+class ItemMotionTests(unittest.TestCase):
+    def motion(self, d, t, pose="idle", slot="back"):
+        return dict(d.frame_state(t, pose, fading=False).motion).get(slot, 0)
+
+    def test_wings_flap_through_four_frames(self):
+        d = director({"back": "dragon-wings"})
+        d.appear(10.0)
+        frames = [self.motion(d, 10.0 + i * 0.05) for i in range(13)]
+        self.assertEqual(set(frames), {0, 1, 2, 3})
+        self.assertEqual(frames[0], 0)
+
+    def test_wings_flap_faster_when_excited(self):
+        def cycles(pose):
+            d = director({"back": "angel-wings"})
+            d.appear(10.0)
+            changes, last = 0, 0
+            for i in range(200):
+                frame = self.motion(d, 10.0 + i * 0.01, pose)
+                changes += frame != last
+                last = frame
+            return changes
+        self.assertGreater(cycles("excited"), cycles("idle"))
+
+    def test_no_motion_without_a_motion_item(self):
+        d = director({"hat": "crown"})
+        d.appear(10.0)
+        self.assertEqual(d.frame_state(10.3, "idle", fading=False).motion, ())
+
+    def test_likely_states_include_each_motion_frame(self):
+        states = set(director({"back": "golden-wings"}).likely_states())
+        for pose in POSES:
+            for frame in (1, 2, 3):
+                self.assertIn(FrameState(pose=pose, motion=(("back", frame),)), states)

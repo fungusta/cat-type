@@ -188,9 +188,37 @@ def posed_svg(
     _add_accessory(root, source, glasses_id, "glasses")
     _add_accessory(root, source, hat_id, "hat")
     _add_accessory(root, source, ears_id, "ears")
+    motion = dict(state.motion) if state is not None else {}
+    for slot in ACCESSORY_SLOTS:
+        _apply_item_motion(root, slot, motion.get(slot, 0))
     if state is not None:
         _apply_cat_state(root, state)
     return ET.tostring(root, encoding="unicode")
+
+
+def _apply_item_motion(root: ET.Element, slot: str, frame: int) -> None:
+    """Pose an item's moving parts for one motion frame.
+
+    ``data-motion-frames`` lists one SVG transform per frame (the first is
+    rest); ``data-motion-visible`` lists the frames an element shows on.
+    Frame 0 applies too, so parts shown only mid-motion stay hidden at rest.
+    """
+    layers = [
+        element for element in root.iter()
+        if element.get("id") in (f"accessory-{slot}", f"accessory-{slot}-front")
+    ]
+    for layer in layers:
+        for element in layer.iter():
+            frames = element.get("data-motion-frames")
+            if frames is not None:
+                transforms = frames.split(";")
+                transform = transforms[frame % len(transforms)].strip()
+                if transform:
+                    element.set("transform", transform)
+            visible = element.get("data-motion-visible")
+            if visible is not None:
+                shown = {int(value) for value in visible.split()}
+                element.set("display", "inline" if frame in shown else "none")
 
 
 def _apply_cat_state(root: ET.Element, state: FrameState) -> None:

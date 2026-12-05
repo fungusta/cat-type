@@ -24,6 +24,8 @@ TIMINGS = {
     # (ends at, squash step) from the moment the cat appears or stomps.
     "pop_in": ((0.06, 1), (0.12, 2), (0.18, 3)),
     "stomp": ((0.08, 4), (0.16, 3)),
+    "flap_period": 0.6,
+    "flap_period_fast": 0.35,
 }
 
 # (sx, sy) scale about the cat's baseline centre (60, 102).
@@ -33,6 +35,21 @@ SQUASH = {
     2: (0.97, 1.04),
     3: (1.02, 0.98),
     4: (1.03, 0.94),
+}
+
+
+@dataclass(frozen=True)
+class MotionSpec:
+    kind: str
+    frames: int
+
+
+# Items that move by themselves while the cat is on screen.
+ITEM_MOTIONS: dict[str, MotionSpec] = {
+    "dragon-wings": MotionSpec("flap", 4),
+    "angel-wings": MotionSpec("flap", 4),
+    "golden-wings": MotionSpec("flap", 4),
+    "butterfly-wings": MotionSpec("flap", 4),
 }
 
 
@@ -80,6 +97,11 @@ class AnimationDirector:
 
     def set_outfit(self, outfit: Mapping[str, str]) -> None:
         self._outfit = {slot: item for slot, item in outfit.items() if item and item != "none"}
+        self._motions = {
+            slot: ITEM_MOTIONS[item]
+            for slot, item in sorted(self._outfit.items())
+            if item in ITEM_MOTIONS
+        }
 
     def appear(self, now: float, *, side: str = "right", below: bool = False) -> None:
         self._appeared_at = now
@@ -90,6 +112,8 @@ class AnimationDirector:
         self._next_blink_at = now + self._rng.uniform(*TIMINGS["blink_every"])
         self._side = side
         self._below = below
+        self._flap_phase = 0.0
+        self._clock = now
 
     def record_key(self, now: float, gesture: str) -> None:
         if gesture == "stomp":
@@ -107,18 +131,41 @@ class AnimationDirector:
             self._erases.clear()
 
     def frame_state(self, now: float, pose: str, *, fading: bool) -> FrameState:
+        elapsed = max(0.0, now - getattr(self, "_clock", now))
+        self._clock = max(now, getattr(self, "_clock", now))
+        period = TIMINGS["flap_period_fast" if pose == "excited" else "flap_period"]
+        # Integrate the phase so a change of speed never jumps the wings.
+        self._flap_phase = (getattr(self, "_flap_phase", 0.0) + elapsed / period) % 1.0
         return FrameState(
             pose=pose,
             eyes=self._eyes(now),
             squash=self._squash(now),
+            motion=self._motion(),
         )
 
     def likely_states(self) -> tuple[FrameState, ...]:
-        return tuple(
+        states = [
             FrameState(pose=pose, eyes=eyes)
             for pose in POSES
             for eyes in ("open", "blink")
-        )
+        ]
+        for slot, spec in self._motions.items():
+            states.extend(
+                FrameState(pose=pose, motion=((slot, frame),))
+                for pose in POSES
+                for frame in range(1, spec.frames)
+            )
+        return tuple(states)
+
+    def _motion(self) -> tuple[tuple[str, int], ...]:
+        frames = []
+        for slot, spec in self._motions.items():
+            frame = 0
+            if spec.kind == "flap":
+                frame = int(self._flap_phase * spec.frames) % spec.frames
+            if frame:
+                frames.append((slot, frame))
+        return tuple(frames)
 
     def _eyes(self, now: float) -> str:
         if 0 <= now - self._oops_at < TIMINGS["oops"]:
