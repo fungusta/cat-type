@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +15,9 @@ const catalog = readCatalog(repoRoot);
 test("the catalog knows slots and secrets", () => {
   assert.deepEqual(catalog.get("crown"), { slot: "hat", hidden: false });
   assert.deepEqual(catalog.get("moon-pendant"), { slot: "neck", hidden: true });
-  assert.equal(catalog.size, 30);
+  const source = readFileSync(join(repoRoot, "cat_accessories.py"), "utf8");
+  assert.equal(catalog.size, (source.match(/\bAccessory\(\s*"/g) ?? []).length);
+  assert.ok(catalog.size >= 30);
 });
 
 test("the advert's own looks are publishable", () => {

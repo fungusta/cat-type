@@ -22,13 +22,13 @@ Almost everything you might want to change is a constant near the top of `src/ti
 | To change | Edit | Notes |
 | --- | --- | --- |
 | The words on the three butter-yellow cards | `CARDS` (`text`) | Each card has a `start` and `duration`. If you move a card, also change the matching `<section class="clip card">` `data-start` / `data-duration` in `src/index.html`; the page stops with an error naming the card if they disagree. |
-| The sentence the cat types (2.3–6.4 s) | `TYPED_TEXT` | It is always typed over the same 4.1 s, so a longer sentence types faster. It is one line at 72 px with no width check, so take stills at 6.5 s to see it fits. Spaces make both paws tap. |
+| The sentence the cat types (2.3–4.3 s, then holds until 7 s) | `TYPED_TEXT` | Kept short on purpose ("Type with a friend.") so each word lands. It is always typed over the same 2 s (`TYPE_SPAN`), a natural typing pace, then stays on screen until the first card; a longer sentence types faster and busier. It is one line at 110 px with no width check, so take stills at 6.5 s to see it fits. Spaces make both paws tap. The cat's face only opens for its hello smile (`ARRIVE_BEATS.smile`), never while typing. |
 | The end card | `END` (`title`, `line`, `url`) | |
 | The outfits | `LOOKS` | Each look is a cat colour (`gray`, `ginger`, `black-white`, `brown-tabby`, `charcoal` or `white`: files in `assets/vector-cats/`) and an outfit of `hat`, `glasses`, `neck`, `back` or `ears` slots. Accessory ids are the first column of `cat_accessories.py` (files in `assets/accessories/`). The build stops if an id is unknown, is a secret (`hidden=True`) one, or is worn in the wrong slot. |
-| Which outfit is worn when, and in what order | `LOOK_CHANGES` | A list of `{ t, look }`: from time `t` the cat wears that look until the next entry. Keep it in time order. Each change strictly inside the customise scene (8–13 s) gets a squash and a swap sound automatically. |
+| Which outfit is worn when, and in what order | `CUSTOMISE_LOOKS`, `CUSTOMISE_PACE`, `LOOK_CHANGES` | The "Customise it." scene (8–13 s) runs through `CUSTOMISE_LOOKS` in order: add, remove or reorder looks there (no two cats in a row may share a colour, and no outfit may repeat). `CUSTOMISE_PACE` sets the first and last change and the `ratio` each gap shrinks by (below 1 = slow to fast). Every change gets a squash and a swap sound automatically. Outside that scene, `LOOK_CHANGES` lists `{ t, look }` in time order. |
 | The three unlocks (14–18 s) | `UNLOCKS` | `t`, accessory `id`, the name shown, and the keystroke `target`. The keystroke counter climbs from 0 at the start of the unlock scene through each `target` at its `t` (`COUNTER_POINTS` follows automatically), and each unlock gets a chime. |
 | The stats (19–23 s) | `STATS` | The seven daily bars (`week`, `labels`) and the all-time total; `today` (the last bar) and `last7` (the sum of the bars) follow from `week` automatically. The page stops with an error if a total is too wide for its box. |
-| Scene timing | `SCENES` | Start and end of each scene. Typing, bar and beat timings sit below it (`TYPE_START`, `TYPE_SPAN`, `UNLOCK_KEYS`, `TRACK_KEYS`, `STATS_FROM`, `STATS_TO`, `BAR_START`, `BAR_STAGGER`, `BAR_GROW`, `ARRIVE_POP`, `END_BEATS`). Changing the total length (`DURATION`, 27) also needs the three `data-duration="27"` values in `src/index.html`; the page stops with an error naming the element if one disagrees. |
+| Scene timing | `SCENES` | Start and end of each scene. Typing, bar and beat timings sit below it (`TYPE_START`, `TYPE_SPAN`, `UNLOCK_KEYS`, `TRACK_KEYS`, `STATS_FROM`, `STATS_TO`, `BAR_START`, `BAR_STAGGER`, `BAR_GROW`, `ARRIVE_BEATS`, `END_BEATS`). Changing the total length (`DURATION`, 27) also needs the three `data-duration="27"` values in `src/index.html`; the page stops with an error naming the element if one disagrees. |
 
 ### Word card text size
 
@@ -40,9 +40,9 @@ The soundtrack is mixed by `npm run build` into `build/sfx/soundtrack.wav` from 
 
 | Sound | File | Where its timing and volume live |
 | --- | --- | --- |
-| Key clicks (one per paw tap) | `sfx/key-1.wav` … `sfx/key-6.wav`, taken in turn | Follows the paw taps automatically. Volume per scene: `KEY_GAIN` (`type`, `unlock`, `track`). |
+| Key clicks (one per paw tap) | `sfx/key-1.wav` … `sfx/key-6.wav`, taken in turn | Follows the paw taps automatically. Volume per scene: `KEY_GAIN` (`type`, `unlock`, `track`). Softened at build time by `KEY_SOFTENING` in `scripts/build.mjs` (lower `cutoffHz` for a duller click, longer `attackMs` for a softer start). How busy the typing is: the `step` in `UNLOCK_KEYS` and `TRACK_KEYS` (seconds between clicks). |
 | Space bar (both paws) | `sfx/space.wav` | Every space in `TYPED_TEXT`; volume `KEY_GAIN.type`. |
-| Pop (cat arrives, end card) | made in `src/sfx-synth.mjs` (`pop`) | Follows `ARRIVE_POP` and `END_BEATS.cat` automatically (the same constants the cat's pop-in tweens use). |
+| Pop (cat arrives, end card) | made in `src/sfx-synth.mjs` (`pop`) | Follows `ARRIVE_BEATS.land` (the moment the cat lands after springing up) and `END_BEATS.cat` automatically (the same constants the cat's tweens use). |
 | Whoosh (each word card) | `src/sfx-synth.mjs` (`whoosh`) | Follows each card's `CARDS` `start` automatically. |
 | Swap (outfit changes) | `src/sfx-synth.mjs` (`swap`) | Follows the `LOOK_CHANGES` inside the customise scene automatically. |
 | Chime (each unlock) | `src/sfx-synth.mjs` (`chime`) | Follows `UNLOCKS` automatically. |
