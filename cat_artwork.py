@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
@@ -17,6 +18,32 @@ from cat_settings import CAT_VARIANTS
 POSE_NAMES = ("idle", "tap-left", "tap-right", "excited")
 BASE_SIZE = 120
 ET.register_namespace("", "http://www.w3.org/2000/svg")
+# Overlay room around the cat, in artwork units: left, top, right, bottom.
+MARGIN_UNITS = (36, 30, 36, 0)
+
+
+@dataclass(frozen=True)
+class OverlayGeometry:
+    width: int
+    height: int
+    left: int
+    top: int
+    view_box: tuple[float, float, float, float]
+
+
+def overlay_geometry(size: int) -> OverlayGeometry:
+    """Whole-pixel margins, so the cat's own pixels match the plain frame."""
+    if size < 1:
+        raise ValueError("Cat render size must be positive")
+    left = round(size * MARGIN_UNITS[0] / BASE_SIZE)
+    top = round(size * MARGIN_UNITS[1] / BASE_SIZE)
+    width = size + 2 * left
+    height = size + top
+    unit = BASE_SIZE / size
+    return OverlayGeometry(
+        width, height, left, top,
+        (-left * unit, -top * unit, width * unit, height * unit),
+    )
 
 
 def _accessory_id(value: object, slot: str) -> str:
@@ -103,6 +130,7 @@ def posed_svg(
     neck: object = "none",
     back: object = "none",
     ears: object = "none",
+    canvas: OverlayGeometry | None = None,
 ) -> str:
     """Derive a pose from the master without changing the editable source."""
     if name not in POSE_NAMES:
@@ -129,6 +157,12 @@ def posed_svg(
     _add_accessory(root, source, glasses_id, "glasses")
     _add_accessory(root, source, hat_id, "hat")
     _add_accessory(root, source, ears_id, "ears")
+    if canvas is not None:
+        # Intrinsic pixel size: resvg would otherwise re-derive one side from
+        # the aspect ratio and could round it a pixel away.
+        root.set("viewBox", " ".join(f"{value:.6f}" for value in canvas.view_box))
+        root.set("width", str(canvas.width))
+        root.set("height", str(canvas.height))
     return ET.tostring(root, encoding="unicode")
 
 
@@ -142,19 +176,28 @@ def vector_png(
     neck: object = "none",
     back: object = "none",
     ears: object = "none",
+    margin: bool = False,
 ) -> bytes:
     """Cache rendered bytes, never mutable Pillow or interpreter-owned Tk images."""
     if size < 1:
         raise ValueError("Cat render size must be positive")
     outfit = tuple(_accessory_id(value, slot) for slot, value in
                    zip(ACCESSORY_SLOTS, (hat, glasses, neck, back, ears)))
-    return _cached_vector_png(source, name, size, outfit)
+    return _cached_vector_png(source, name, size, outfit, margin)
 
 
 @lru_cache(maxsize=256)
 def _cached_vector_png(
-    source: Path, name: str, size: int, outfit: tuple[str, ...]
+    source: Path, name: str, size: int, outfit: tuple[str, ...], margin: bool = False,
 ) -> bytes:
+    if margin:
+        return resvg_py.svg_to_bytes(
+            svg_string=posed_svg(
+                source, name, **dict(zip(ACCESSORY_SLOTS, outfit)),
+                canvas=overlay_geometry(size),
+            ),
+            skip_system_fonts=True,
+        )
     return resvg_py.svg_to_bytes(
         svg_string=posed_svg(source, name, **dict(zip(ACCESSORY_SLOTS, outfit))),
         width=size,
@@ -175,12 +218,13 @@ def load_frame(
     neck: object = "none",
     back: object = "none",
     ears: object = "none",
+    margin: bool = False,
 ) -> Image.Image:
     """Return an independent RGBA frame for a preview or platform surface."""
     source = frame_source_path(assets_root, variant, name)
     with Image.open(
         BytesIO(vector_png(source, name, size, hat=hat, glasses=glasses,
-                           neck=neck, back=back, ears=ears))
+                           neck=neck, back=back, ears=ears, margin=margin))
     ) as image:
         frame = image.convert("RGBA")
     if color_key_safe:

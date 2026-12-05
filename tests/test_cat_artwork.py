@@ -142,3 +142,31 @@ class CatArtworkTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OverlayMarginTests(unittest.TestCase):
+    def test_overlay_geometry_has_whole_pixel_margins(self):
+        import cat_artwork as art
+        for size in (72, 120, 210):
+            g = art.overlay_geometry(size)
+            self.assertEqual((g.width, g.height), (size + 2 * g.left, size + g.top))
+        self.assertEqual(
+            art.overlay_geometry(120),
+            art.OverlayGeometry(192, 150, 36, 30, (-36.0, -30.0, 192.0, 150.0)),
+        )
+
+    def test_margin_frame_keeps_cat_pixels_identical(self):
+        import cat_artwork as art
+        for size in (72, 120, 210):
+            with self.subTest(size=size):
+                plain = art.load_frame(ASSETS, "ginger", "excited", size, back="dragon-wings", hat="crown")
+                wide = art.load_frame(ASSETS, "ginger", "excited", size, back="dragon-wings", hat="crown", margin=True)
+                g = art.overlay_geometry(size)
+                self.assertEqual(wide.size, (g.width, g.height))
+                self.assertEqual(
+                    wide.crop((g.left, g.top, g.left + size, g.top + size)).tobytes(),
+                    plain.tobytes(),
+                )
+                # Nothing is drawn in the margin without animation.
+                self.assertEqual(wide.crop((0, 0, g.width, g.top)).getextrema()[3], (0, 0))
+                self.assertEqual(wide.crop((0, 0, g.left, g.height)).getextrema()[3], (0, 0))
