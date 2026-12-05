@@ -35,6 +35,41 @@ class VectorPlatformSurfaceTests(unittest.TestCase):
         self.assertTrue(pixels, "The vector preview must contain soft edge pixels")
         return pixels
 
+    def test_macos_native_image_is_exactly_twice_the_window_on_retina(self):
+        """The image fills the window pixel for pixel, so macOS never resamples it."""
+        class NativeImage:
+            @classmethod
+            def alloc(cls):
+                return cls()
+
+            def initWithData_(self, data):
+                with Image.open(BytesIO(data)) as source:
+                    self.size = source.size
+                return self
+
+        class NativeImageView:
+            def setImage_(self, image):
+                self.image = image
+
+        surface = cat_type._MacOSNativeOverlaySurface("test")
+        surface._window = SimpleNamespace(backingScaleFactor=lambda: 2.0)
+        surface._tk_content_view = object()
+        surface._image_view = view = NativeImageView()
+        modules = {
+            "AppKit": SimpleNamespace(NSImage=NativeImage),
+            "Foundation": SimpleNamespace(NSData=SimpleNamespace(
+                dataWithBytes_length_=lambda data, length: data[:length],
+            )),
+        }
+        with patch.dict(sys.modules, modules):
+            for percent in range(60, 176):
+                points = max(1, round(120 * percent / 100))
+                with self.subTest(percent=percent):
+                    surface.set_cat_size(points)
+                    surface.set_frame("gray", "idle")
+                    window = cat_type.overlay_geometry(points)
+                    self.assertEqual(view.image.size, (2 * window.width, 2 * window.height))
+
     def test_macos_native_image_receives_vector_pixels_at_backing_resolution(self):
         class NativeImage:
             @classmethod
@@ -72,7 +107,7 @@ class VectorPlatformSurfaceTests(unittest.TestCase):
                     surface.set_cat_size(120)
                     surface.set_frame(variant, "tap-left")
                     first_image = view.image
-                    g = cat_type.overlay_geometry(240)
+                    g = cat_type.overlay_geometry(120, scale=2)
                     self.assertEqual(first_image.pixels.size, (g.width, g.height))
                     self.assertEqual(first_image.pixels.getpixel((0, 0))[3], 0)
                     self.assertEqual(
@@ -82,19 +117,26 @@ class VectorPlatformSurfaceTests(unittest.TestCase):
                     self.assertIs(view.image, first_image)
                     surface.set_cat_size(210)
                     surface.set_frame(variant, "tap-left")
-                    g = cat_type.overlay_geometry(420)
+                    g = cat_type.overlay_geometry(210, scale=2)
                     self.assertEqual(view.image.pixels.size, (g.width, g.height))
                     self.assertIsNot(view.image, first_image)
                     surface.set_outfit("crown", "round-glasses")
                     surface.set_frame(variant, "tap-left")
-                    dressed = cat_type.load_frame(
-                        cat_type.ASSETS_ROOT, variant, "tap-left", 420,
-                        hat="crown", glasses="round-glasses", margin=True,
+                    dressed = cat_type.vector_png(
+                        cat_type.frame_source_path(cat_type.ASSETS_ROOT, variant, "tap-left"),
+                        "tap-left", 420, hat="crown", glasses="round-glasses",
+                        margin=True, scale=2,
                     )
-                    self.assertEqual(view.image.pixels.tobytes(), dressed.tobytes())
+                    with Image.open(BytesIO(dressed)) as expected:
+                        self.assertEqual(
+                            view.image.pixels.tobytes(), expected.convert("RGBA").tobytes()
+                        )
                     surface.set_outfit("none", "none")
                     surface.set_frame(variant, "tap-left")
-                    self.assertNotEqual(view.image.pixels.tobytes(), dressed.tobytes())
+                    with Image.open(BytesIO(dressed)) as expected:
+                        self.assertNotEqual(
+                            view.image.pixels.tobytes(), expected.convert("RGBA").tobytes()
+                        )
 
     def test_linux_shape_uses_vector_alpha_at_overlay_size_and_empty_input_region(self):
         rectangles_by_kind = {}

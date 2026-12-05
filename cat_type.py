@@ -840,9 +840,11 @@ class _MacOSNativeOverlaySurface:
         state = FrameState(pose=frame) if isinstance(frame, str) else frame
         # Still poses keep their plain name as the key.
         key_frame: object = state.pose if state.still else state
-        # Render every cat at backing-pixel size, including Retina displays.
-        size = max(1, round(self._cat_size * self._window.backingScaleFactor()))
-        key = (variant, key_frame, size)
+        # Render every cat at backing-pixel size, including Retina displays,
+        # on a canvas exactly that many times the window's own.
+        scale = max(1, round(self._window.backingScaleFactor()))
+        size = self._cat_size * scale
+        key = (variant, key_frame, size, scale)
         image = self._images.pop(key, None)
         if image is None:
             from Foundation import NSData
@@ -854,6 +856,7 @@ class _MacOSNativeOverlaySurface:
                 **{slot: getattr(self, slot) for slot in ACCESSORY_SLOTS},
                 margin=True,
                 state=state,
+                scale=scale,
             )
             image = NSImage.alloc().initWithData_(
                 NSData.dataWithBytes_length_(png, len(png))

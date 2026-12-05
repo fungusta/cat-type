@@ -38,15 +38,21 @@ class OverlayGeometry:
     view_box: tuple[float, float, float, float]
 
 
-def overlay_geometry(size: int) -> OverlayGeometry:
-    """Whole-pixel margins, so the cat's own pixels match the plain frame."""
-    if size < 1:
+def overlay_geometry(size: int, scale: int = 1) -> OverlayGeometry:
+    """Whole-pixel margins, so the cat's own pixels match the plain frame.
+
+    ``size`` is the cat in points; the result is in pixels at ``scale``
+    (2 on Retina), always exactly ``scale`` times the point geometry so a
+    backing-resolution picture fills the window without resampling.
+    """
+    if size < 1 or scale < 1:
         raise ValueError("Cat render size must be positive")
-    left = round(size * MARGIN_UNITS[0] / BASE_SIZE)
-    top = round(size * MARGIN_UNITS[1] / BASE_SIZE)
-    width = size + 2 * left
-    height = size + top
-    unit = BASE_SIZE / size
+    left = round(size * MARGIN_UNITS[0] / BASE_SIZE) * scale
+    top = round(size * MARGIN_UNITS[1] / BASE_SIZE) * scale
+    cat = size * scale
+    width = cat + 2 * left
+    height = cat + top
+    unit = BASE_SIZE / cat
     return OverlayGeometry(
         width, height, left, top,
         (-left * unit, -top * unit, width * unit, height * unit),
@@ -293,23 +299,30 @@ def vector_png(
     ears: object = "none",
     margin: bool = False,
     state: FrameState | None = None,
+    scale: int = 1,
 ) -> bytes:
-    """Cache rendered bytes, never mutable Pillow or interpreter-owned Tk images."""
+    """Cache rendered bytes, never mutable Pillow or interpreter-owned Tk images.
+
+    ``scale`` sizes a margin frame's canvas for a backing scale (2 on
+    Retina); ``size`` is then the cat in pixels, a multiple of ``scale``.
+    """
     if size < 1:
         raise ValueError("Cat render size must be positive")
+    if scale < 1 or size % scale:
+        raise ValueError("Cat render size must be a whole multiple of the scale")
     outfit = tuple(_accessory_id(value, slot) for slot, value in
                    zip(ACCESSORY_SLOTS, (hat, glasses, neck, back, ears)))
     if state is not None and state.still:
         if state.pose != name:
             raise ValueError(f"Frame state pose {state.pose!r} does not match {name!r}")
         state = None
-    return _cached_vector_png(source, name, size, outfit, margin, state)
+    return _cached_vector_png(source, name, size, outfit, margin, state, scale)
 
 
 @lru_cache(maxsize=256)
 def _cached_vector_png(
     source: Path, name: str, size: int, outfit: tuple[str, ...], margin: bool = False,
-    state: FrameState | None = None,
+    state: FrameState | None = None, scale: int = 1,
 ) -> bytes:
     svg = posed_svg(source, name, **dict(zip(ACCESSORY_SLOTS, outfit)), state=state)
     if not margin:
@@ -320,7 +333,7 @@ def _cached_vector_png(
     # upward only, then is pasted into the margin canvas. Shifting the drawing
     # sideways would make resvg anti-alias clipped markings differently, and
     # the cat must stay pixel-identical to the plain frame.
-    geometry = overlay_geometry(size)
+    geometry = overlay_geometry(size // scale, scale)
     cat = resvg_py.svg_to_bytes(
         svg_string=_with_headroom(svg, size, geometry.top),
         skip_system_fonts=True,
