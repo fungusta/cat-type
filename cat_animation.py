@@ -177,6 +177,7 @@ class AnimationDirector:
         self._playing: tuple[str, float] | None = None
         self._last_burst_end = float("-inf")
         self._cooldown_until: dict[str, float] = {}
+        self._dropped: set[str] = set()
         self._fast_since: float | None = None
         self._last_fast = float("-inf")
         self._swing_at = float("-inf")
@@ -281,10 +282,11 @@ class AnimationDirector:
                 return item, max(0, frame)
             self._playing = None
             self._last_burst_end = started + ITEM_BURSTS[item].frames / fps
-        self._pending = {
-            item: at for item, at in self._pending.items()
-            if now - at <= TIMINGS["burst_wait"]
-        }
+        for item, at in list(self._pending.items()):
+            if now - at > TIMINGS["burst_wait"]:
+                # A burst that missed its turn goes first next time.
+                del self._pending[item]
+                self._dropped.add(item)
         popping_in = now - self._appeared_at < TIMINGS["pop_in"][-1][0]
         if (
             not self._pending
@@ -293,8 +295,9 @@ class AnimationDirector:
             or now - self._last_burst_end < TIMINGS["burst_gap"]
         ):
             return None, 0
-        item = min(self._pending, key=BURST_PRIORITY.index)
+        item = min(self._pending, key=lambda i: (i not in self._dropped, BURST_PRIORITY.index(i)))
         del self._pending[item]
+        self._dropped.discard(item)
         spec = ITEM_BURSTS[item]
         self._playing = (item, now)
         self._cooldown_until[item] = now + spec.frames / fps + spec.cooldown

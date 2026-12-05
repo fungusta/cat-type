@@ -285,6 +285,20 @@ class BurstTests(unittest.TestCase):
         d.record_key(20.05, "left")
         self.assertEqual(d.frame_state(20.1, "tap-left", fading=False).burst, "party-hat")
 
+    def test_periodic_glint_respects_the_gap_with_other_bursts(self):
+        d = director({"hat": "crown", "glasses": "sunglasses"})
+        d.appear(10.0)
+        starts, previous = [], None
+        for i in range(1600):
+            t = round(10.0 + i * 0.01, 2)
+            burst = d.frame_state(t, "idle", fading=False).burst
+            if burst and burst != previous:
+                starts.append((t, burst))
+            previous = burst
+        # Both glints come due together every 5 s. Only one fits before the
+        # 2.5 s gap, so the other is dropped, and goes first next time.
+        self.assertEqual(starts, [(15.0, "crown"), (20.0, "sunglasses"), (25.0, "crown")])
+
     def test_headphone_notes_repeat_on_their_period(self):
         d = director({"ears": "headphones"})
         d.appear(10.0)
