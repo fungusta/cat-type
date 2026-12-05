@@ -81,6 +81,23 @@ export const ARRIVE_BEATS = { rise: 0.9, peak: 1.08, land: 1.18, rest: 1.5, blin
 // The end scene: the cat pops in, the words follow, the cat hops with a heart.
 export const END_BEATS = { cat: 23.1, title: 23.4, line: 23.9, url: 24.3, hop: 25.0 };
 
+// Burst lines as the cat lands, in the motion-graphics "line burst" style: two mirrored groups of
+// three short strokes above the head. Each line draws on outward from `from` (its head races out),
+// then its tail chases after it until the line vanishes at `to`; the middle line of each group
+// leads by `lead`. Lines thin from `width[0]` to `width[1]` as they trail out. A sparkle dot pops
+// above the head. Angles in degrees (0 = right, negative = up); distances in px from the centre.
+const BURST = {
+  angles: [-165, -140, -115, -65, -40, -15],
+  lead: [0.03, 0, 0.03, 0.03, 0, 0.03],
+  from: 330,
+  to: 460,
+  drawOn: 0.16,
+  trailDelay: 0.07,
+  trailOut: 0.2,
+  width: [15, 6],
+  dot: { angle: -90, radius: 405, size: 15, start: 0.04, life: 0.3 },
+};
+
 // Keyboard halves, copied from cat_type.py (LEFT_/RIGHT_PORTABLE_CHARACTERS).
 const LEFT_CHARACTERS = new Set("`~12345!@#$%qwertasdfgzxcvb");
 const RIGHT_CHARACTERS = new Set("67890-=_+^&*()yuiop[]{}\\|hjkl:;'\"nm,./<>?");
@@ -89,16 +106,14 @@ const RIGHT_CHARACTERS = new Set("67890-=_+^&*()yuiop[]{}\\|hjkl:;'\"nm,./<>?");
 const PAW_HOLD = 0.08;
 const PAW_RELEASE = 0.16;
 
-// Excitement: a space tap, or the fifth of five presses inside this window.
-const EXCITED_FOR = 0.16;
-const RUN_LENGTH = 5;
-const RUN_WINDOW = 0.34;
+// The cat's face is excited (open mouth) only for its hello smile, ARRIVE_BEATS.smile to smileEnd.
+// Typing never changes the face: brief flashes on each key read as flicker in video.
 
 // Typing schedules.
 const TYPE_START = 2.3;
-const TYPE_SPAN = 4.1;
-const UNLOCK_KEYS = { start: 14.2, step: 0.17, last: 17.6 };
-const TRACK_KEYS = { start: 19.3, step: 0.25, last: 22.6 };
+const TYPE_SPAN = 2.0;
+const UNLOCK_KEYS = { start: 14.2, step: 0.125, last: 17.6 };
+const TRACK_KEYS = { start: 19.3, step: 0.2, last: 22.6 };
 
 // Counter: straight lines from 0 at the start of the unlock scene through each unlock's target.
 const COUNTER_POINTS = [[SCENES.unlock[0], 0], ...UNLOCKS.map((unlock) => [unlock.t, unlock.target])];
@@ -153,7 +168,7 @@ function typedKeys() {
     let paw = pawFor(char);
     // "alternate" flips the previous paw; with no previous one-sided paw it starts left.
     if (paw === "alternate") paw = previous === "left" || previous === "right" ? opposite(previous) : "left";
-    keys.push({ t: TYPE_START + TYPE_SPAN * (0.6 * u + 0.4 * (1 - (1 - u) ** 2)), paw, scene: "type", char });
+    keys.push({ t: TYPE_START + TYPE_SPAN * (0.85 * u + 0.15 * (1 - (1 - u) ** 2)), paw, scene: "type", char });
     previous = paw;
   }
   return keys;
@@ -184,15 +199,33 @@ export function presses() {
   return [...typedKeys(), ...evenKeys(UNLOCK_KEYS, "unlock"), ...evenKeys(TRACK_KEYS, "track")].sort(byTime);
 }
 
+/**
+ * The burst lines and sparkle dot at time t, in polar form round the burst centre. Each line has
+ * its angle, the distances of its tail and head, and its width; showing is false outside the burst.
+ */
+export function burstAt(t) {
+  const since = t - ARRIVE_BEATS.land;
+  const easeOut = (x) => 1 - (1 - x) ** 3;
+  const easeInOut = (x) => (x < 0.5 ? 2 * x * x : 1 - (-2 * x + 2) ** 2 / 2);
+  const span = BURST.to - BURST.from;
+  const lines = BURST.angles.map((angle, i) => {
+    const local = since - BURST.lead[i];
+    const head = easeOut(clamp01(local / BURST.drawOn));
+    const tail = easeInOut(clamp01((local - BURST.trailDelay) / BURST.trailOut));
+    const [thick, thin] = BURST.width;
+    return { angle, tail: BURST.from + span * tail, head: BURST.from + span * head, width: thick + (thin - thick) * tail };
+  });
+  const { dot } = BURST;
+  const dotLife = (since - dot.start) / dot.life;
+  const size = dotLife > 0 && dotLife < 1 ? dot.size * Math.sin(Math.PI * dotLife) : 0;
+  const showing = lines.some((line) => line.head - line.tail > 0.5) || size > 0;
+  return { showing, lines, dot: { angle: dot.angle, radius: dot.radius, size } };
+}
+
 export function frameState(t) {
   const past = presses().filter((press) => press.t <= t);
-  const latest = past.at(-1);
   const latestOn = (side) => past.findLast((press) => press.paw === side || press.paw === "both");
 
-  const fresh = (press) => press !== undefined && t - press.t < EXCITED_FOR;
-  const spaceFresh = fresh(past.findLast((press) => press.paw === "both"));
-  const runStart = past.at(-RUN_LENGTH);
-  const fastRun = fresh(latest) && past.length >= RUN_LENGTH && latest.t - runStart.t < RUN_WINDOW;
   const smiling = t >= ARRIVE_BEATS.smile && t < ARRIVE_BEATS.smileEnd;
 
   const look = LOOK_CHANGES.findLast((change) => change.t <= t).look;
@@ -203,7 +236,7 @@ export function frameState(t) {
     look,
     pawLeft: pawDepth(latestOn("left"), t),
     pawRight: pawDepth(latestOn("right"), t),
-    excited: spaceFresh || fastRun || smiling,
+    excited: smiling,
     typedChars: past.filter((press) => press.scene === "type").length,
     counter: counterAt(t),
     unlocked: UNLOCKS.filter((unlock) => t >= unlock.t).map((unlock) => unlock.id),

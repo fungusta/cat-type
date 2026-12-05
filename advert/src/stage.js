@@ -13,7 +13,7 @@
 // HyperFrames shows and hides the clips (#scene-stage and the .card sections) by their data-start.
 
 import { renderCat } from "../../site/js/cat.js";
-import { ARRIVE_BEATS, CARDS, DURATION, END, END_BEATS, LOOKS, LOOK_CHANGES, SCENES as TIMES, STATS, TYPED_TEXT, UNLOCKS, WIDTH, frameState, presses } from "./timeline.mjs";
+import { ARRIVE_BEATS, burstAt, CARDS, DURATION, END, END_BEATS, LOOKS, LOOK_CHANGES, SCENES as TIMES, STATS, TYPED_TEXT, UNLOCKS, WIDTH, frameState, presses } from "./timeline.mjs";
 
 // Camera scale for the wide opening shot; 1 is the close shot the CSS lays out.
 const CAMERA_WIDE = 0.6;
@@ -36,13 +36,8 @@ const CAT_SPOTS = {
 };
 const TYPED_LINE_SCENES = new Set(["arrive", "type"]);
 
-// Burst lines round the cat as it lands: how long they last (s), their angles (degrees, 0 = right,
-// negative = up), the point they spread from, and how far out (px) each line starts and ends.
-const BURST = 0.33;
-const BURST_ANGLES = [-170, -145, -120, -100, -80, -60, -35, -10];
+// Where the burst lines and sparkle dot spread from (px, stage coordinates); burstAt in timeline.mjs shapes them.
 const BURST_CENTRE = { x: 960, y: 500 };
-const BURST_START = { inner: 345, outer: 420, width: 15 };
-const BURST_END = { inner: 430, outer: 465, width: 6 };
 
 // The website's padlock and a matching tick, for the tile badges.
 const PADLOCK = '<svg class="badge-lock" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M5 7V5a3 3 0 0 1 6 0v2h.5A1.5 1.5 0 0 1 13 8.5v5a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 13.5v-5A1.5 1.5 0 0 1 4.5 7H5Zm1.5 0h3V5a1.5 1.5 0 0 0-3 0v2Z"/></svg>';
@@ -74,38 +69,39 @@ export function applyFrame(t) {
 }
 
 function applyCat(state, scene) {
-  const pressed = state.pawLeft > 0 || state.pawRight > 0;
   for (const look of looks) {
     look.element.style.visibility = look.key === state.look ? "visible" : "hidden";
     look.pawLeft.style.transform = `scaleY(${1 - 0.34 * state.pawLeft})`;
     look.pawRight.style.transform = `scaleY(${1 - 0.34 * state.pawRight})`;
-    for (const pads of look.pads) pads.style.display = pressed ? "none" : "";
     look.svg.classList.toggle("is-excited", state.excited);
   }
   const spot = CAT_SPOTS[scene] ?? HOME;
   stage.catSpot.style.transform = `translate(${spot.x}px, ${spot.y}px) scale(${spot.scale})`;
 }
 
-/** Draws the burst lines for time t: hidden outside [land, land + BURST), else spreading and fading. */
+/** Draws the burst lines and sparkle dot for time t from burstAt; sets every attribute every time. */
 function applyBurst(t) {
-  const progress = (t - ARRIVE_BEATS.land) / BURST;
-  const showing = progress >= 0 && progress < 1;
-  stage.burst.svg.style.visibility = showing ? "visible" : "hidden";
-  const eased = 1 - (1 - Math.min(1, Math.max(0, progress))) ** 2;
-  const at = (from, to) => from + (to - from) * eased;
-  const inner = at(BURST_START.inner, BURST_END.inner);
-  const outer = at(BURST_START.outer, BURST_END.outer);
-  stage.burst.lines.forEach((line, i) => {
-    const angle = (BURST_ANGLES[i] * Math.PI) / 180;
-    const dx = Math.cos(angle);
-    const dy = Math.sin(angle);
-    line.setAttribute("x1", BURST_CENTRE.x + dx * inner);
-    line.setAttribute("y1", BURST_CENTRE.y + dy * inner);
-    line.setAttribute("x2", BURST_CENTRE.x + dx * outer);
-    line.setAttribute("y2", BURST_CENTRE.y + dy * outer);
-    line.setAttribute("stroke-width", at(BURST_START.width, BURST_END.width));
-    line.setAttribute("opacity", 1 - eased);
+  const burst = burstAt(t);
+  stage.burst.svg.style.visibility = burst.showing ? "visible" : "hidden";
+  const point = (angle, distance) => {
+    const radians = (angle * Math.PI) / 180;
+    return [BURST_CENTRE.x + Math.cos(radians) * distance, BURST_CENTRE.y + Math.sin(radians) * distance];
+  };
+  burst.lines.forEach((line, i) => {
+    const element = stage.burst.lines[i];
+    const [x1, y1] = point(line.angle, line.tail);
+    const [x2, y2] = point(line.angle, line.head);
+    element.setAttribute("x1", x1);
+    element.setAttribute("y1", y1);
+    element.setAttribute("x2", x2);
+    element.setAttribute("y2", y2);
+    element.setAttribute("stroke-width", line.width);
+    element.setAttribute("opacity", line.head - line.tail > 0.5 ? 1 : 0);
   });
+  const [cx, cy] = point(burst.dot.angle, burst.dot.radius);
+  stage.burst.dot.setAttribute("cx", cx);
+  stage.burst.dot.setAttribute("cy", cy);
+  stage.burst.dot.setAttribute("r", burst.dot.size);
 }
 
 function applyTypedLine(state, scene) {
@@ -222,16 +218,17 @@ function renderBars() {
   });
 }
 
-/** One line per BURST_ANGLES entry in #burst. */
+/** The burst's lines and sparkle dot in #burst, one line per line burstAt describes. */
 function renderBurst() {
   const svg = document.getElementById("burst");
-  const lines = BURST_ANGLES.map(() => {
-    const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-    line.setAttribute("class", "burst-line");
-    svg.append(line);
-    return line;
-  });
-  return { svg, lines };
+  const make = (tag, className) => {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    element.setAttribute("class", className);
+    svg.append(element);
+    return element;
+  };
+  const lines = burstAt(ARRIVE_BEATS.land).lines.map(() => make("line", "burst-line"));
+  return { svg, lines, dot: make("circle", "burst-dot") };
 }
 
 /** One .look per LOOKS key in #cat-rig, each dressed by renderCat. */
@@ -242,14 +239,18 @@ function renderLooks() {
     element.className = "look";
     element.dataset.look = key;
     rig.append(element);
-    return renderCat(element, look, `look-${key}`, "assets/").then((svg) => ({
-      key,
-      element,
-      svg,
-      pawLeft: svg.querySelector(".cat-paw-left"),
-      pawRight: svg.querySelector(".cat-paw-right"),
-      pads: [...svg.querySelectorAll(".cat-pads")],
-    }));
+    return renderCat(element, look, `look-${key}`, "assets/").then((svg) => {
+      const pawLeft = svg.querySelector(".cat-paw-left");
+      const pawRight = svg.querySelector(".cat-paw-right");
+      // The app hides the toe beans while a paw is down, which flickers in video. Here each paw's
+      // beans move inside the paw instead, so they stay on and squash down with it.
+      for (const [paw, side] of [[pawLeft, "left"], [pawRight, "right"]]) {
+        const pads = svg.querySelector(`[id$="pads-${side}"]`);
+        if (!paw || !pads) throw new Error(`look ${key} has no ${side} paw or toe beans`);
+        paw.append(pads);
+      }
+      return { key, element, svg, pawLeft, pawRight };
+    });
   }));
 }
 

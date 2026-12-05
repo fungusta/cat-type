@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ARRIVE_BEATS, CARDS, DURATION, END_BEATS, LOOKS, LOOK_CHANGES, SCENES, STATS, TYPED_TEXT, UNLOCKS, frameState, pawFor, presses, soundCues } from "../src/timeline.mjs";
+import { ARRIVE_BEATS, burstAt, CARDS, DURATION, END_BEATS, LOOKS, LOOK_CHANGES, SCENES, STATS, TYPED_TEXT, UNLOCKS, frameState, pawFor, presses, soundCues } from "../src/timeline.mjs";
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
 
@@ -17,7 +17,7 @@ test("the typed sentence gets one press per character, speeding up", () => {
   assert.equal(typed.length, TYPED_TEXT.length);
   assert.equal(typed.map((p) => p.char).join(""), TYPED_TEXT);
   near(typed[0].t, 2.3);
-  near(typed.at(-1).t, 6.4);
+  near(typed.at(-1).t, 4.3);
   const gaps = typed.slice(1).map((p, i) => p.t - typed[i].t);
   assert.ok(gaps.every((gap, i) => i === 0 || gap < gaps[i - 1]));
   assert.ok(gaps.at(-1) > 0.05);
@@ -30,10 +30,18 @@ test("a paw goes down on its key and comes back up within 0.16 s", () => {
   assert.equal(frameState(2.29).pawLeft, 0);
 });
 
-test("space taps both paws and excites the cat", () => {
+test("space taps both paws and the face stays calm while typing", () => {
   const space = presses().find((p) => p.paw === "both");
   const state = frameState(space.t);
-  assert.deepEqual([state.pawLeft, state.pawRight, state.excited], [1, 1, true]);
+  assert.deepEqual([state.pawLeft, state.pawRight, state.excited], [1, 1, false]);
+});
+
+test("the only excited face is the hello smile", () => {
+  for (let frame = 0; frame < 27 * 60; frame++) {
+    const t = frame / 60;
+    const smiling = t >= ARRIVE_BEATS.smile && t < ARRIVE_BEATS.smileEnd;
+    assert.equal(frameState(t).excited, smiling, `frame ${frame}`);
+  }
 });
 
 test("the cat stays calm between keys", () => {
@@ -141,4 +149,55 @@ test("the typed line is the short one", () => {
 test("key clicks are quieter than the scene sounds", () => {
   const keys = soundCues().filter((c) => /^(key-\d|space)$/.test(c.sound));
   assert.ok(keys.every((c) => c.gain <= 0.55), "a key click is too loud");
+});
+
+test("the cat types at a natural pace, then the line holds", () => {
+  const rate = (scene) => {
+    const keys = presses().filter((p) => p.scene === scene);
+    return (keys.length - 1) / (keys.at(-1).t - keys[0].t);
+  };
+  assert.ok(rate("type") >= 8 && rate("type") <= 11, `typed ${rate("type")}/s`);
+  assert.ok(rate("unlock") >= 7 && rate("unlock") <= 9, `unlock ${rate("unlock")}/s`);
+  assert.ok(rate("track") >= 4.5 && rate("track") <= 6, `track ${rate("track")}/s`);
+  assert.ok(presses().filter((p) => p.scene === "type").at(-1).t <= 4.5);
+});
+
+const land = ARRIVE_BEATS.land;
+
+test("burst lines spring out at the landing and are gone soon after", () => {
+  assert.equal(burstAt(land - 0.01).showing, false);
+  const mid = burstAt(land + 0.1);
+  assert.equal(mid.showing, true);
+  assert.equal(mid.lines.length, 6);
+  assert.ok(mid.lines.every((line) => line.head > line.tail && line.width > 0));
+  assert.equal(burstAt(land + 0.45).showing, false);
+});
+
+test("burst lines draw on from the cat and trail outward", () => {
+  const early = burstAt(land + 0.04).lines[1];
+  const late = burstAt(land + 0.2).lines[1];
+  assert.ok(late.head > early.head && late.tail > early.tail);
+  assert.ok(late.width < early.width);
+});
+
+test("the middle line of each group leads", () => {
+  const { lines } = burstAt(land + 0.05);
+  assert.ok(lines[1].head > lines[0].head && lines[1].head > lines[2].head);
+  assert.ok(lines[4].head > lines[3].head && lines[4].head > lines[5].head);
+});
+
+test("the burst is two mirrored groups of three above the head", () => {
+  const angles = burstAt(land + 0.1).lines.map((line) => line.angle);
+  assert.equal(angles.filter((a) => a < -90).length, 3);
+  assert.equal(angles.filter((a) => a > -90).length, 3);
+  assert.ok(angles.every((a) => a < 0 && a > -180));
+  const mirrored = angles.map((a) => -180 - a).sort((x, y) => x - y);
+  assert.deepEqual(mirrored, [...angles].sort((x, y) => x - y));
+});
+
+test("a sparkle dot pops above the head with the burst", () => {
+  assert.equal(burstAt(land - 0.01).dot.size, 0);
+  assert.ok(burstAt(land + 0.15).dot.size > 0);
+  assert.equal(burstAt(land + 0.45).dot.size, 0);
+  assert.equal(burstAt(land + 0.15).dot.angle, -90);
 });
