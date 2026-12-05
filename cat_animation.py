@@ -233,12 +233,20 @@ class AnimationDirector:
         burst, burst_frame = self._burst(now, pose, fading)
         spec = ITEM_BURSTS.get(burst) if burst else None
         eyes = self._eyes(now)
+        squash = self._squash(now)
+        motion = self._motion(now)
+        # Items rest through brief moments (a blink, a squash, a burst), so
+        # those few pictures don't multiply by every item position.
+        if burst or squash or eyes != "open":
+            motion = ()
+        if burst:
+            eyes = "open"
         return FrameState(
             pose=pose,
             eyes=eyes,
             mouth_open=bool(spec and spec.open_mouth),
-            squash=self._squash(now),
-            motion=self._motion(now),
+            squash=squash,
+            motion=motion,
             burst=burst,
             burst_frame=burst_frame,
             side=self._side if burst else "right",
@@ -249,8 +257,13 @@ class AnimationDirector:
         states = [
             FrameState(pose=pose, eyes=eyes)
             for pose in POSES
-            for eyes in ("open", "blink")
+            for eyes in ("open", "blink", "oops")
         ]
+        states.extend(
+            FrameState(pose=pose, squash=squash)
+            for pose in POSES
+            for squash in sorted(SQUASH) if squash
+        )
         for slot, spec in self._motions.items():
             states.extend(
                 FrameState(pose=pose, motion=((slot, frame),))
@@ -260,13 +273,14 @@ class AnimationDirector:
         for item, burst in self._bursts.items():
             states.extend(
                 FrameState(
-                    pose="excited" if burst.trigger == "streak" else "idle",
+                    pose=pose,
                     mouth_open=burst.open_mouth,
                     burst=item,
                     burst_frame=frame,
                     side=self._side,
                     below=self._below,
                 )
+                for pose in POSES
                 for frame in range(burst.frames)
             )
         return tuple(states)

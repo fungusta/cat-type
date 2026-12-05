@@ -70,6 +70,37 @@ class VectorPlatformSurfaceTests(unittest.TestCase):
                     window = cat_type.overlay_geometry(points)
                     self.assertEqual(view.image.size, (2 * window.width, 2 * window.height))
 
+    def test_macos_native_images_are_kept_up_to_the_memory_budget(self):
+        from cat_animation import FrameState
+        from overlay_frames import frame_capacity
+
+        class NativeImage:
+            @classmethod
+            def alloc(cls):
+                return cls()
+
+            def initWithData_(self, data):
+                return self
+
+        surface = cat_type._MacOSNativeOverlaySurface("test")
+        surface.set_cat_size(120)
+        surface._window = SimpleNamespace(backingScaleFactor=lambda: 2.0)
+        surface._tk_content_view = object()
+        surface._image_view = SimpleNamespace(setImage_=lambda image: None)
+        modules = {
+            "AppKit": SimpleNamespace(NSImage=NativeImage),
+            "Foundation": SimpleNamespace(NSData=SimpleNamespace(
+                dataWithBytes_length_=lambda data, length: data,
+            )),
+        }
+        g = cat_type.overlay_geometry(120, scale=2)
+        limit = frame_capacity(g.width, g.height)
+        with patch.dict(sys.modules, modules), patch.object(cat_type, "vector_png", return_value=b"png"):
+            for n in range(limit + 20):
+                surface.set_frame("gray", FrameState(burst="crown", burst_frame=n))
+        self.assertEqual(len(surface._images), limit)
+        self.assertGreater(limit, 64)
+
     def test_macos_native_image_receives_vector_pixels_at_backing_resolution(self):
         class NativeImage:
             @classmethod

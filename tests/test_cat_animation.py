@@ -144,7 +144,7 @@ class ItemMotionTests(unittest.TestCase):
         d.record_key(12.0, "erase")
         self.assertEqual(frame(12.05), 3)
         d.record_key(13.0, "stomp")
-        self.assertEqual([frame(13.05), frame(13.2)], [3, 4])
+        self.assertEqual([frame(13.05), frame(13.2)], [0, 4], "rests during the squash, keeps its side")
 
     def test_clips_swing_like_the_bell(self):
         for item in ("leaf-sprout", "daisy-clip", "sunflower-clip"):
@@ -168,6 +168,26 @@ class ItemMotionTests(unittest.TestCase):
         self.assertEqual(frog[round(blink, 2)], 0)
         self.assertEqual(frog[round(blink + 0.2, 2)], 1)
         self.assertEqual(frog[round(blink + 0.4, 2)], 0)
+
+    def test_items_rest_during_blinks_squashes_and_bursts(self):
+        d = director({"back": "dragon-wings", "neck": "bell-collar"})
+        d.appear(10.0)
+        seen = [s for _, s in scan(d, 10.0, 16.0)]
+        seen += [s for _, s in fast_typing(d, 16.0, 3.0, step=0.05)]
+        for s in seen:
+            if s.burst or s.squash or s.eyes != "open":
+                self.assertEqual(s.motion, (), s)
+            if s.burst:
+                self.assertEqual(s.eyes, "open", s)
+        self.assertTrue(any(s.burst for s in seen) and any(s.eyes == "blink" for s in seen))
+
+    def test_likely_states_cover_squashes_oops_and_bursts_in_every_pose(self):
+        states = set(director({"back": "dragon-wings"}).likely_states())
+        for pose in POSES:
+            self.assertIn(FrameState(pose=pose, eyes="oops"), states)
+            for squash in (1, 2, 3, 4):
+                self.assertIn(FrameState(pose=pose, squash=squash), states)
+            self.assertIn(FrameState(pose=pose, mouth_open=True, burst="dragon-wings", burst_frame=3), states)
 
     def test_likely_states_include_each_motion_frame(self):
         states = set(director({"back": "golden-wings"}).likely_states())

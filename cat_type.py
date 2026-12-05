@@ -6,6 +6,7 @@ import gc
 import os
 import platform as runtime_platform
 import queue
+import re
 import sys
 import tempfile
 import threading
@@ -23,7 +24,7 @@ from ctypes import wintypes
 from PIL import Image, ImageTk
 
 from cat_animation import AnimationDirector, FrameState
-from overlay_frames import FrameCache
+from overlay_frames import FrameCache, frame_capacity
 from cat_artwork import (
     BASE_SIZE,
     frame_source_path,
@@ -634,6 +635,20 @@ def overlay_window_position(
     return x - geometry.left, y - geometry.top
 
 
+_OPAQUE_RUN = re.compile(rb"[^\x00]+")
+
+
+def opaque_runs(alpha: Image.Image) -> list[tuple[int, int, int, int]]:
+    """One-pixel-high rectangles covering every non-transparent pixel."""
+    width = alpha.width
+    data = alpha.tobytes()
+    return [
+        (match.start() - y * width, y, match.end() - match.start(), 1)
+        for y in range(alpha.height)
+        for match in _OPAQUE_RUN.finditer(data, y * width, (y + 1) * width)
+    ]
+
+
 def burst_direction(
     caret: ScreenRect, window_position: tuple[int, int], cat_size: int,
 ) -> tuple[str, bool]:
@@ -822,17 +837,29 @@ class _MacOSNativeOverlaySurface:
 
         self.set_frame(variant, frame_name)
 
-    MAX_IMAGES = 64
-
     def set_frame(self, variant: str, frame: str | FrameState) -> None:
         if not self.installed or self._image_view is None:
             return
         self._image_view.setImage_(self._image(variant, frame))
 
     def warm(self, variant: str, frame: FrameState) -> None:
-        """Render a picture ahead of time without showing it."""
+        """Render a picture's bytes ahead of time without decoding or showing it."""
         if self.installed:
-            self._image(variant, frame)
+            self._png(variant, frame, self._scale())
+
+    def _scale(self) -> int:
+        return max(1, round(self._window.backingScaleFactor()))
+
+    def _png(self, variant: str, state: FrameState, scale: int) -> bytes:
+        return vector_png(
+            frame_source_path(ASSETS_ROOT, variant, state.pose),
+            state.pose,
+            self._cat_size * scale,
+            **{slot: getattr(self, slot) for slot in ACCESSORY_SLOTS},
+            margin=True,
+            state=state,
+            scale=scale,
+        )
 
     def _image(self, variant: str, frame: str | FrameState) -> object:
         from AppKit import NSImage
@@ -842,22 +869,13 @@ class _MacOSNativeOverlaySurface:
         key_frame: object = state.pose if state.still else state
         # Render every cat at backing-pixel size, including Retina displays,
         # on a canvas exactly that many times the window's own.
-        scale = max(1, round(self._window.backingScaleFactor()))
-        size = self._cat_size * scale
-        key = (variant, key_frame, size, scale)
+        scale = self._scale()
+        key = (variant, key_frame, self._cat_size, scale)
         image = self._images.pop(key, None)
         if image is None:
             from Foundation import NSData
 
-            png = vector_png(
-                frame_source_path(ASSETS_ROOT, variant, state.pose),
-                state.pose,
-                size,
-                **{slot: getattr(self, slot) for slot in ACCESSORY_SLOTS},
-                margin=True,
-                state=state,
-                scale=scale,
-            )
+            png = self._png(variant, state, scale)
             image = NSImage.alloc().initWithData_(
                 NSData.dataWithBytes_length_(png, len(png))
             )
@@ -866,7 +884,8 @@ class _MacOSNativeOverlaySurface:
                     f"could not load native overlay frame {variant}/{state.pose}"
                 )
         self._images[key] = image
-        while len(self._images) > self.MAX_IMAGES:
+        geometry = overlay_geometry(self._cat_size, scale)
+        while len(self._images) > frame_capacity(geometry.width, geometry.height):
             del self._images[next(iter(self._images))]
         return image
 
@@ -1934,10 +1953,10 @@ class CatTypeApp:
         self._frame_hydration_after_id = self.root.after_idle(self._hydrate_frame_variant)
         self.director = AnimationDirector(self.settings.outfit())
         self.animated_frames: FrameCache[ImageTk.PhotoImage] = FrameCache(
-            self._render_animated_frame, capacity=self.ANIMATED_FRAME_CAPACITY,
+            self._render_animated_frame, capacity=self._animated_frame_capacity(),
         )
         self._linux_shapes: FrameCache[list[tuple[int, int, int, int]]] = FrameCache(
-            self._linux_shape_rectangles, capacity=self.ANIMATED_FRAME_CAPACITY,
+            self._linux_shape_rectangles, capacity=self._animated_frame_capacity(),
         )
         self._warm_after_id: str | None = None
         self.root.protocol("WM_DELETE_WINDOW", self.shutdown)
@@ -3222,7 +3241,9 @@ class CatTypeApp:
             if self.debug:
                 print(f"X11 window shaping unavailable: {exc}", file=sys.stderr)
 
-    ANIMATED_FRAME_CAPACITY = 96
+    def _animated_frame_capacity(self) -> int:
+        geometry = overlay_geometry(self.cat_size)
+        return frame_capacity(geometry.width, geometry.height)
 
     def _linux_shape_rectangles(
         self, variant: str, state: FrameState,
@@ -3237,19 +3258,7 @@ class CatTypeApp:
             state=state,
             **{slot: getattr(self.settings, slot, "none") for slot in ACCESSORY_SLOTS},
         ) as source:
-            alpha = source.convert("RGBA").getchannel("A")
-            rectangles = []
-            pixels = alpha.load()
-            for y in range(alpha.height):
-                start = None
-                for x in range(alpha.width + 1):
-                    opaque = x < alpha.width and pixels[x, y] > 0
-                    if opaque and start is None:
-                        start = x
-                    elif not opaque and start is not None:
-                        rectangles.append((start, y, x - start, 1))
-                        start = None
-        return rectangles
+            return opaque_runs(source.convert("RGBA").getchannel("A"))
 
     def _frame_state(self, now: float) -> FrameState:
         pose = self.animation.frame_name(now)
@@ -3282,23 +3291,27 @@ class CatTypeApp:
         if not self.settings.animations:
             return
         states = [state for state in self.director.likely_states() if not state.still]
+        # Warm the rendered bytes only: decoding them later costs ~1 ms, and
+        # the few decoded pictures kept are not evicted by warming.
         self._warm_queue = [(self._active_variant, state) for state in states]
-        native_surface = getattr(self, "_macos_overlay_surface", None)
-        if native_surface is None:
-            self.animated_frames.warm(self._active_variant, states)
         if getattr(self, "_warm_after_id", None) is None:
             self._warm_after_id = self.root.after_idle(self._warm_step)
 
     def _warm_step(self) -> None:
         self._warm_after_id = None
         native_surface = getattr(self, "_macos_overlay_surface", None)
-        if native_surface is not None:
-            queue_ = getattr(self, "_warm_queue", [])
-            if queue_:
-                native_surface.warm(*queue_.pop(0))
-            more = bool(queue_)
-        else:
-            more = self.animated_frames.warm_step()
+        queue_ = getattr(self, "_warm_queue", [])
+        if queue_:
+            variant, state = queue_.pop(0)
+            if native_surface is not None:
+                native_surface.warm(variant, state)
+            else:
+                vector_png(
+                    frame_source_path(ASSETS_ROOT, variant, state.pose), state.pose,
+                    self.cat_size, margin=True, state=state,
+                    **{slot: getattr(self.settings, slot, "none") for slot in ACCESSORY_SLOTS},
+                )
+        more = bool(queue_)
         if more and not self._shutting_down:
             self._warm_after_id = self.root.after_idle(self._warm_step)
 
@@ -3559,6 +3572,7 @@ class CatTypeApp:
             for cache in (getattr(self, "animated_frames", None), getattr(self, "_linux_shapes", None)):
                 if cache is not None:
                     cache.clear()
+                    cache.set_capacity(self._animated_frame_capacity())
             director = getattr(self, "director", None)
             if director is not None:
                 director.set_outfit(self.settings.outfit())

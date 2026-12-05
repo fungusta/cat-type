@@ -319,7 +319,9 @@ def vector_png(
     return _cached_vector_png(source, name, size, outfit, margin, state, scale)
 
 
-@lru_cache(maxsize=256)
+# Rendering costs ~10-50 ms; decoding these bytes ~1 ms. Animation needs a
+# few hundred pictures, so keep plenty: about 36 MB at most at the largest size.
+@lru_cache(maxsize=1024)
 def _cached_vector_png(
     source: Path, name: str, size: int, outfit: tuple[str, ...], margin: bool = False,
     state: FrameState | None = None, scale: int = 1,

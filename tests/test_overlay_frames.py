@@ -1,7 +1,7 @@
 import unittest
 
 from cat_animation import FrameState
-from overlay_frames import FrameCache
+from overlay_frames import FrameCache, frame_capacity
 
 
 class FrameCacheTests(unittest.TestCase):
@@ -52,3 +52,21 @@ class FrameCacheTests(unittest.TestCase):
             while cache.warm_step():
                 pass
         self.assertLessEqual(len(cache), 40)
+
+
+class FrameCapacityTests(unittest.TestCase):
+    def test_capacity_follows_a_memory_budget_within_bounds(self):
+        self.assertEqual(frame_capacity(192, 150), 256)  # 100 %, plain screen
+        retina = frame_capacity(384, 300)  # 100 % on Retina
+        self.assertLessEqual(retina * 384 * 300 * 4, 48 * 2**20)
+        self.assertGreaterEqual(retina, 100)
+        self.assertEqual(frame_capacity(672, 525), 48)  # 175 % on Retina: the floor
+
+    def test_set_capacity_drops_least_recent_pictures(self):
+        cache = FrameCache(lambda variant, state: object(), capacity=4)
+        for squash in (1, 2, 3, 4):
+            cache.get("gray", FrameState(squash=squash))
+        cache.set_capacity(2)
+        self.assertEqual(len(cache), 2)
+        cache.get("gray", FrameState(squash=4))
+        self.assertEqual(cache.renders, 4, "the most recent picture survived")

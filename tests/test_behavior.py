@@ -798,6 +798,28 @@ class OverlayAnimationWiringTests(unittest.TestCase):
         app._handle_key_activity(10.0, "erase")
         app.director.record_key.assert_called_once_with(10.0, "erase")
 
+    def test_warming_renders_bytes_without_holding_pictures(self) -> None:
+        import cat_artwork
+        from overlay_frames import FrameCache
+
+        app = self.make_app()
+        app.director = AnimationDirector({"back": "dragon-wings"})
+        app.director.appear(10.0)
+        app.cat_size = 30
+        app._active_variant = "gray"
+        app._shutting_down = False
+        app._macos_overlay_surface = None
+        app.root = Mock()
+        app.animated_frames = FrameCache(lambda variant, state: object(), capacity=4)
+        cat_artwork._cached_vector_png.cache_clear()
+        app._warm_animated_frames()
+        while app.root.after_idle.called:
+            app.root.after_idle.reset_mock()
+            app._warm_step()
+        self.assertEqual(app.animated_frames.renders, 0, "no decoded pictures to evict")
+        likely = [s for s in app.director.likely_states() if not s.still]
+        self.assertGreaterEqual(cat_artwork._cached_vector_png.cache_info().currsize, len(likely))
+
     def test_bursts_point_away_from_the_caret(self) -> None:
         caret = ScreenRect(400, 300, 402, 320)
         area = ScreenRect(0, 0, 1920, 1080)
@@ -811,6 +833,34 @@ class OverlayAnimationWiringTests(unittest.TestCase):
             with self.subTest(placement=placement):
                 x, y = overlay_window_position(caret, 120, area, placement)
                 self.assertEqual(burst_direction(caret, (x, y), 120), direction)
+
+
+class OpaqueRunTests(unittest.TestCase):
+    def test_runs_match_a_pixel_by_pixel_scan(self) -> None:
+        from PIL import Image
+
+        from cat_type import ASSETS_ROOT, opaque_runs
+        from cat_artwork import load_frame
+        from cat_animation import FrameState as State
+
+        frame = load_frame(
+            ASSETS_ROOT, "gray", "tap-left", 150, color_key_safe=True, margin=True,
+            state=State(pose="tap-left", eyes="blink"), back="dragon-wings", hat="crown",
+        )
+        alpha = frame.getchannel("A")
+        expected, pixels = [], alpha.load()
+        for y in range(alpha.height):
+            start = None
+            for x in range(alpha.width + 1):
+                opaque = x < alpha.width and pixels[x, y] > 0
+                if opaque and start is None:
+                    start = x
+                elif not opaque and start is not None:
+                    expected.append((start, y, x - start, 1))
+                    start = None
+        self.assertEqual(opaque_runs(alpha), expected)
+        self.assertEqual(opaque_runs(Image.new("L", (5, 3))), [])
+        self.assertEqual(opaque_runs(Image.new("L", (5, 2), 9)), [(0, 0, 5, 1), (0, 1, 5, 1)])
 
 
 class CatTypeTickRenderingTests(unittest.TestCase):

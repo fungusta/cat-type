@@ -10,6 +10,13 @@ from cat_animation import FrameState
 
 T = TypeVar("T")
 
+FRAME_BUDGET_BYTES = 48 * 2**20
+
+
+def frame_capacity(width: int, height: int, budget: int = FRAME_BUDGET_BYTES) -> int:
+    """How many RGBA pictures of this size to keep: a memory budget, 48-256."""
+    return max(48, min(256, budget // max(1, width * height * 4)))
+
 
 class FrameCache(Generic[T]):
     """Render a picture the first time a state is needed and keep it.
@@ -25,6 +32,11 @@ class FrameCache(Generic[T]):
         self._pictures: OrderedDict[tuple[str, FrameState], T] = OrderedDict()
         self._queue: deque[tuple[str, FrameState]] = deque()
         self.renders = 0
+
+    def set_capacity(self, capacity: int) -> None:
+        self._capacity = max(1, capacity)
+        while len(self._pictures) > self._capacity:
+            self._pictures.popitem(last=False)
 
     def __len__(self) -> int:
         return len(self._pictures)

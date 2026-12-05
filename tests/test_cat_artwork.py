@@ -172,6 +172,33 @@ class OverlayMarginTests(unittest.TestCase):
                 self.assertEqual(wide.crop((0, 0, g.left, g.height)).getextrema()[3], (0, 0))
 
 
+class RenderedBytesCacheTests(unittest.TestCase):
+    def test_hundreds_of_animation_pictures_stay_rendered_as_bytes(self):
+        """Decoded pictures are few; their bytes are kept, so a re-decode never re-renders."""
+        from unittest.mock import patch
+
+        import cat_artwork
+        from cat_animation import FrameState
+
+        source = cat_artwork.frame_source_path(ASSETS, "gray", "idle")
+        poses = ("idle", "tap-left", "tap-right")
+        states = [FrameState(pose=poses[n // 225], burst="crown", burst_frame=n % 5,
+                             squash=n // 5 % 5, eyes=("open", "blink", "oops")[n // 25 % 3],
+                             motion=(("back", 1 + n // 75 % 3),))
+                  for n in range(600)]
+        self.assertEqual(len(set(states)), 600)
+        cat_artwork._cached_vector_png.cache_clear()
+        for state in states:
+            cat_artwork.vector_png(cat_artwork.frame_source_path(ASSETS, "gray", state.pose),
+                                   state.pose, 24, back="dragon-wings", margin=True, state=state)
+        renders = []
+        real = cat_artwork.resvg_py.svg_to_bytes
+        with patch.object(cat_artwork.resvg_py, "svg_to_bytes",
+                          side_effect=lambda **kw: renders.append(1) or real(**kw)):
+            cat_artwork.vector_png(source, "idle", 24, back="dragon-wings", margin=True, state=states[0])
+        self.assertEqual(renders, [])
+
+
 class FrameStateDrawingTests(unittest.TestCase):
     def setUp(self):
         import cat_artwork
