@@ -76,6 +76,8 @@ function applyCat(state, scene) {
     look.element.style.visibility = look.key === state.look ? "visible" : "hidden";
     look.pawLeft.style.transform = `scaleY(${1 - 0.34 * state.pawLeft})`;
     look.pawRight.style.transform = `scaleY(${1 - 0.34 * state.pawRight})`;
+    look.beansLeft.style.visibility = state.beansLeft ? "visible" : "hidden";
+    look.beansRight.style.visibility = state.beansRight ? "visible" : "hidden";
     look.svg.classList.toggle("is-excited", state.excited);
   }
   const spot = CAT_SPOTS[scene] ?? HOME;
@@ -245,13 +247,13 @@ function renderLooks() {
     return renderCat(element, look, `look-${key}`, "assets/").then((svg) => {
       const pawLeft = svg.querySelector(".cat-paw-left");
       const pawRight = svg.querySelector(".cat-paw-right");
-      // The app hides the toe beans while a paw is down, which flickers in video. The advert never
-      // hides them: they sit inside their paw group, so they squash down with the paw. Check that.
+      // Each paw hides only its own toe beans, and only while it is down (frameState decides).
+      const beans = {};
       for (const [paw, side] of [[pawLeft, "left"], [pawRight, "right"]]) {
-        const pads = svg.querySelector(`[id$="pads-${side}"]`);
-        if (!paw || !pads || !paw.contains(pads)) throw new Error(`look ${key}: the ${side} toe beans are not inside the ${side} paw`);
+        beans[side] = svg.querySelector(`[id$="pads-${side}"]`);
+        if (!paw || !beans[side] || !paw.contains(beans[side])) throw new Error(`look ${key}: the ${side} toe beans are not inside the ${side} paw`);
       }
-      return { key, element, svg, pawLeft, pawRight };
+      return { key, element, svg, pawLeft, pawRight, beansLeft: beans.left, beansRight: beans.right };
     });
   }));
 }

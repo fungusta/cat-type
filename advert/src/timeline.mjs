@@ -105,6 +105,8 @@ const RIGHT_CHARACTERS = new Set("67890-=_+^&*()yuiop[]{}\\|hjkl:;'\"nm,./<>?");
 // Paw tap shape, as in the app's 0.16 s tap frame.
 const PAW_HOLD = 0.08;
 const PAW_RELEASE = 0.16;
+// A paw's toe beans are hidden while it is pressed further down than this (0 = up, 1 = fully down).
+const BEANS_HIDE_DEPTH = 0.5;
 
 // The cat's face is excited (open mouth) only for its hello smile, ARRIVE_BEATS.smile to smileEnd.
 // Typing never changes the face: brief flashes on each key read as flicker in video.
@@ -236,6 +238,8 @@ export function frameState(t) {
     look,
     pawLeft: pawDepth(latestOn("left"), t),
     pawRight: pawDepth(latestOn("right"), t),
+    beansLeft: pawDepth(latestOn("left"), t) <= BEANS_HIDE_DEPTH,
+    beansRight: pawDepth(latestOn("right"), t) <= BEANS_HIDE_DEPTH,
     excited: smiling,
     typedChars: past.filter((press) => press.scene === "type").length,
     counter: counterAt(t),

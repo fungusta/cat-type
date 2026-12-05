@@ -201,3 +201,17 @@ test("a sparkle dot pops above the head with the burst", () => {
   assert.equal(burstAt(land + 0.45).dot.size, 0);
   assert.equal(burstAt(land + 0.15).dot.angle, -90);
 });
+
+test("each paw's toe beans hide only while that paw is down", () => {
+  const first = presses().find((p) => p.scene === "type");
+  assert.equal(first.paw, "left");
+  const down = frameState(first.t);
+  assert.deepEqual([down.beansLeft, down.beansRight], [false, true]);
+  const rising = frameState(first.t + 0.15);
+  assert.equal(rising.beansLeft, true);
+  const before = frameState(1.0);
+  assert.deepEqual([before.beansLeft, before.beansRight], [true, true]);
+  const space = presses().find((p) => p.paw === "both");
+  const both = frameState(space.t);
+  assert.deepEqual([both.beansLeft, both.beansRight], [false, false]);
+});
