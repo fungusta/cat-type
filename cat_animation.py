@@ -9,7 +9,9 @@ from __future__ import annotations
 import random
 from collections import deque
 from dataclasses import dataclass
-from typing import Mapping
+from typing import Mapping, TypeVar
+
+T = TypeVar("T")
 
 
 POSES = ("idle", "tap-left", "tap-right", "excited")
@@ -30,6 +32,13 @@ TIMINGS = {
     "burst_wait": 1.0,
     "burst_gap": 2.5,
     "streak_break": 0.4,
+    "flutter_hold": 0.5,
+    "flutter_step": 0.1,
+    # (ends at, size) after a key: big, then small, then rest.
+    "swing": ((0.1, "big"), (0.3, "small")),
+    "bob_every": 3.0,
+    "bob": 0.4,
+    "echo_delay": 0.15,
 }
 
 # (sx, sy) scale about the cat's baseline centre (60, 102).
@@ -54,7 +63,18 @@ ITEM_MOTIONS: dict[str, MotionSpec] = {
     "angel-wings": MotionSpec("flap", 4),
     "golden-wings": MotionSpec("flap", 4),
     "butterfly-wings": MotionSpec("flap", 4),
+    "superhero-cape": MotionSpec("flutter", 3),
+    "royal-cape": MotionSpec("flutter", 3),
+    "adventure-cape": MotionSpec("flutter", 3),
+    # Swing frames: 1 big left, 2 small left, 3 big right, 4 small right.
+    "bell-collar": MotionSpec("swing", 5),
+    "leaf-sprout": MotionSpec("swing", 5),
+    "daisy-clip": MotionSpec("swing", 5),
+    "sunflower-clip": MotionSpec("swing", 5),
+    "fishing-rod": MotionSpec("bob", 2),
+    "frog-hat": MotionSpec("echo-blink", 2),
 }
+SWING_FRAMES = {("left", "big"): 1, ("left", "small"): 2, ("right", "big"): 3, ("right", "small"): 4}
 
 
 @dataclass(frozen=True)
@@ -103,7 +123,7 @@ class FrameState:
         return self == FrameState(pose=self.pose)
 
 
-def _step(sequence: tuple[tuple[float, int], ...], elapsed: float) -> int:
+def _step(sequence: tuple[tuple[float, T], ...], elapsed: float) -> T | int:
     if elapsed < 0:
         return 0
     for ends_at, step in sequence:
@@ -159,6 +179,8 @@ class AnimationDirector:
         self._cooldown_until: dict[str, float] = {}
         self._fast_since: float | None = None
         self._last_fast = float("-inf")
+        self._swing_at = float("-inf")
+        self._swing_side = "right"
         self._next_every = {
             item: now + spec.value
             for item, spec in self._bursts.items()
@@ -167,6 +189,11 @@ class AnimationDirector:
 
     def record_key(self, now: float, gesture: str) -> None:
         self._keys = getattr(self, "_keys", 0) + 1
+        self._swing_at = now
+        if gesture == "left":
+            self._swing_side = "left"
+        elif gesture in ("right", "erase"):
+            self._swing_side = "right"
         for item, spec in self._bursts.items():
             if spec.trigger == "keys" and self._keys % int(spec.value) == 0:
                 self._trigger(item, now)
@@ -194,12 +221,13 @@ class AnimationDirector:
         self._flap_phase = (getattr(self, "_flap_phase", 0.0) + elapsed / period) % 1.0
         burst, burst_frame = self._burst(now, pose, fading)
         spec = ITEM_BURSTS.get(burst) if burst else None
+        eyes = self._eyes(now)
         return FrameState(
             pose=pose,
-            eyes=self._eyes(now),
+            eyes=eyes,
             mouth_open=bool(spec and spec.open_mouth),
             squash=self._squash(now),
-            motion=self._motion(),
+            motion=self._motion(now),
             burst=burst,
             burst_frame=burst_frame,
             side=self._side if burst else "right",
@@ -290,12 +318,27 @@ class AnimationDirector:
                 self._trigger(item, now)
                 self._next_every[item] = now + spec.value
 
-    def _motion(self) -> tuple[tuple[str, int], ...]:
+    def _motion(self, now: float) -> tuple[tuple[str, int], ...]:
         frames = []
         for slot, spec in self._motions.items():
             frame = 0
             if spec.kind == "flap":
                 frame = int(self._flap_phase * spec.frames) % spec.frames
+            elif spec.kind == "flutter":
+                if now - getattr(self, "_last_fast", float("-inf")) < TIMINGS["flutter_hold"]:
+                    frame = 1 + int(now / TIMINGS["flutter_step"]) % 2
+            elif spec.kind == "swing":
+                size = _step(TIMINGS["swing"], now - getattr(self, "_swing_at", float("-inf")))
+                if size:
+                    frame = SWING_FRAMES[(self._swing_side, size)]
+            elif spec.kind == "bob":
+                elapsed = now - self._appeared_at
+                if elapsed >= TIMINGS["bob_every"] and elapsed % TIMINGS["bob_every"] < TIMINGS["bob"]:
+                    frame = 1
+            elif spec.kind == "echo-blink":
+                since = now - self._blink_at - TIMINGS["echo_delay"]
+                if 0 <= since < TIMINGS["blink"]:
+                    frame = 1
             if frame:
                 frames.append((slot, frame))
         return tuple(frames)

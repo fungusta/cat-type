@@ -126,6 +126,49 @@ class ItemMotionTests(unittest.TestCase):
         d.appear(10.0)
         self.assertEqual(d.frame_state(10.3, "idle", fading=False).motion, ())
 
+    def test_cape_flutters_only_while_typing_fast(self):
+        d = director({"back": "superhero-cape"})
+        d.appear(10.0)
+        self.assertEqual(self.motion(d, 11.0, "tap-left"), 0)
+        frames = [self.motion(d, 11.0 + i * 0.05, "excited") for i in range(8)]
+        self.assertEqual(set(frames), {1, 2})
+        self.assertNotEqual(self.motion(d, 11.6, "idle"), 0)
+        self.assertEqual(self.motion(d, 12.0, "idle"), 0)
+
+    def test_bell_swings_toward_the_tapping_paw_then_settles(self):
+        d = director({"neck": "bell-collar"})
+        d.appear(10.0)
+        d.record_key(11.0, "left")
+        frame = lambda t: self.motion(d, t, "tap-left", slot="neck")
+        self.assertEqual([frame(11.05), frame(11.2), frame(11.4)], [1, 2, 0])
+        d.record_key(12.0, "erase")
+        self.assertEqual(frame(12.05), 3)
+        d.record_key(13.0, "stomp")
+        self.assertEqual([frame(13.05), frame(13.2)], [3, 4])
+
+    def test_clips_swing_like_the_bell(self):
+        for item in ("leaf-sprout", "daisy-clip", "sunflower-clip"):
+            with self.subTest(item=item):
+                d = director({"ears": item})
+                d.appear(10.0)
+                d.record_key(11.0, "left")
+                self.assertEqual(self.motion(d, 11.05, slot="ears"), 1)
+
+    def test_fishing_rod_bobs_every_three_seconds(self):
+        d = director({"back": "fishing-rod"})
+        d.appear(10.0)
+        self.assertEqual([self.motion(d, t) for t in (10.2, 12.9, 13.1, 13.5, 16.2)], [0, 0, 1, 0, 1])
+
+    def test_frog_hat_blinks_just_after_the_cat(self):
+        d = director({"hat": "frog-hat"})
+        d.appear(10.0)
+        states = list(scan(d, 10.0, 16.0))
+        blink = next(t for t, s in states if s.eyes == "blink")
+        frog = {round(t, 2): dict(s.motion).get("hat", 0) for t, s in states}
+        self.assertEqual(frog[round(blink, 2)], 0)
+        self.assertEqual(frog[round(blink + 0.2, 2)], 1)
+        self.assertEqual(frog[round(blink + 0.4, 2)], 0)
+
     def test_likely_states_include_each_motion_frame(self):
         states = set(director({"back": "golden-wings"}).likely_states())
         for pose in POSES:
