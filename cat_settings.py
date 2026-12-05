@@ -36,6 +36,7 @@ class AppSettings:
     placement: str = "above-right"
     launch_at_startup: bool = False
     metrics_view: str = "line"
+    animations: bool = True
     hat: str = "none"
     glasses: str = "none"
     neck: str = "none"
@@ -79,6 +80,7 @@ class AppSettings:
             placement=placement,
             launch_at_startup=bool(self.launch_at_startup),
             metrics_view=metrics_view,
+            animations=bool(self.animations),
             **{slot: normalize_accessory(value, slot) for slot, value in self.outfit().items()},
         )
 

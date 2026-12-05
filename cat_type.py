@@ -22,6 +22,8 @@ from ctypes import wintypes
 
 from PIL import Image, ImageTk
 
+from cat_animation import AnimationDirector, FrameState
+from overlay_frames import FrameCache
 from cat_artwork import (
     BASE_SIZE,
     frame_source_path,
@@ -632,6 +634,21 @@ def overlay_window_position(
     return x - geometry.left, y - geometry.top
 
 
+def burst_direction(
+    caret: ScreenRect, window_position: tuple[int, int], cat_size: int,
+) -> tuple[str, bool]:
+    """Which way effects fly so they never cover the text being typed.
+
+    Returns the side away from the caret and whether the cat sits below it.
+    """
+    geometry = overlay_geometry(cat_size)
+    cat_left = window_position[0] + geometry.left
+    cat_top = window_position[1] + geometry.top
+    caret_centre = (caret.left + caret.right) / 2
+    side = "right" if caret_centre <= cat_left + cat_size / 2 else "left"
+    return side, cat_top >= caret.bottom
+
+
 def make_window_non_interactive(hwnd: int) -> None:
     """Keep the overlay topmost without taking focus or pointer input."""
     if not IS_WINDOWS:
@@ -735,7 +752,7 @@ class _MacOSNativeOverlaySurface:
         self._window: object | None = None
         self._tk_content_view: object | None = None
         self._image_view: object | None = None
-        self._images: dict[tuple[str, str, int], object] = {}
+        self._images: dict[tuple[str, object, int], object] = {}
         self._cat_size = BASE_SIZE
         self.hat = "none"
         self.glasses = "none"
@@ -805,34 +822,50 @@ class _MacOSNativeOverlaySurface:
 
         self.set_frame(variant, frame_name)
 
-    def set_frame(self, variant: str, frame_name: str) -> None:
+    MAX_IMAGES = 64
+
+    def set_frame(self, variant: str, frame: str | FrameState) -> None:
         if not self.installed or self._image_view is None:
             return
+        self._image_view.setImage_(self._image(variant, frame))
+
+    def warm(self, variant: str, frame: FrameState) -> None:
+        """Render a picture ahead of time without showing it."""
+        if self.installed:
+            self._image(variant, frame)
+
+    def _image(self, variant: str, frame: str | FrameState) -> object:
         from AppKit import NSImage
 
+        state = FrameState(pose=frame) if isinstance(frame, str) else frame
+        # Still poses keep their plain name as the key.
+        key_frame: object = state.pose if state.still else state
         # Render every cat at backing-pixel size, including Retina displays.
         size = max(1, round(self._cat_size * self._window.backingScaleFactor()))
-        key = (variant, frame_name, size)
-        image = self._images.get(key)
+        key = (variant, key_frame, size)
+        image = self._images.pop(key, None)
         if image is None:
             from Foundation import NSData
 
             png = vector_png(
-                frame_source_path(ASSETS_ROOT, variant, frame_name),
-                frame_name,
+                frame_source_path(ASSETS_ROOT, variant, state.pose),
+                state.pose,
                 size,
                 **{slot: getattr(self, slot) for slot in ACCESSORY_SLOTS},
                 margin=True,
+                state=state,
             )
             image = NSImage.alloc().initWithData_(
                 NSData.dataWithBytes_length_(png, len(png))
             )
             if image is None:
                 raise RuntimeError(
-                    f"could not load native overlay frame {variant}/{frame_name}"
+                    f"could not load native overlay frame {variant}/{state.pose}"
                 )
-            self._images[key] = image
-        self._image_view.setImage_(image)
+        self._images[key] = image
+        while len(self._images) > self.MAX_IMAGES:
+            del self._images[next(iter(self._images))]
+        return image
 
     def set_alpha(self, alpha: float) -> None:
         if self._window is not None:
@@ -1896,6 +1929,14 @@ class CatTypeApp:
         self._make_overlay_non_interactive()
         self.root.withdraw()
         self._frame_hydration_after_id = self.root.after_idle(self._hydrate_frame_variant)
+        self.director = AnimationDirector(self.settings.outfit())
+        self.animated_frames: FrameCache[ImageTk.PhotoImage] = FrameCache(
+            self._render_animated_frame, capacity=self.ANIMATED_FRAME_CAPACITY,
+        )
+        self._linux_shapes: FrameCache[list[tuple[int, int, int, int]]] = FrameCache(
+            self._linux_shape_rectangles, capacity=self.ANIMATED_FRAME_CAPACITY,
+        )
+        self._warm_after_id: str | None = None
         self.root.protocol("WM_DELETE_WINDOW", self.shutdown)
         if IS_MACOS:
             self._macos_overlay_surface = _MacOSNativeOverlaySurface(
@@ -2805,6 +2846,7 @@ class CatTypeApp:
         if hydration_id is not None:
             self.root.after_cancel(hydration_id)
             self._frame_hydration_after_id = None
+        self._cancel_warming()
         for attribute in ("_monitoring_permission_poll_id", "_secure_input_poll_id"):
             poll_id = getattr(self, attribute, None)
             if poll_id is not None:
@@ -2935,6 +2977,9 @@ class CatTypeApp:
             usage_metrics = usage_tracker.record()
             self.keystroke_count = usage_metrics.total_keystrokes
         self.animation.record_key(happened_at, paw)
+        director = getattr(self, "director", None)
+        if director is not None:
+            director.record_key(happened_at, paw)
         self.tracker.notify_activity(happened_at)
         achievement_tracker = getattr(self, "achievement_tracker", None)
         earned = achievement_tracker.evaluate(
@@ -3003,8 +3048,6 @@ class CatTypeApp:
             self.root.wm_attributes("-alpha", 0.0)
         else:
             self.root.wm_attributes("-alpha", opacity)
-        frame_name = self.animation.frame_name(now)
-
         if self._anchor_position is None:
             area = work_area_for(snapshot.rect)
             self._anchor_position = overlay_window_position(
@@ -3020,23 +3063,32 @@ class CatTypeApp:
                 ) % len(CAT_VARIANTS)
             else:
                 self._active_variant = self.settings.cat_style
+            director = getattr(self, "director", None)
+            if director is not None:
+                side, below = burst_direction(
+                    snapshot.rect, self._anchor_position, self.cat_size,
+                )
+                director.appear(now, side=side, below=below)
+                self._warm_animated_frames()
 
         self._ensure_frame_variant(self._active_variant)
-        rendered_frame = (self._active_variant, frame_name)
+        state = self._frame_state(now)
+        frame_name = state.pose
+        rendered_frame = (self._active_variant, state)
         if rendered_frame != self._last_rendered_frame:
             if native_surface is not None and native_surface.installed:
-                native_surface.set_frame(self._active_variant, frame_name)
+                native_surface.set_frame(self._active_variant, state)
             else:
                 self.label.configure(
-                    image=self.frames[self._active_variant][frame_name]
+                    image=self._overlay_image(self._active_variant, state)
                 )
-            self._shape_linux_overlay(self._active_variant, frame_name)
+            self._shape_linux_overlay(self._active_variant, state)
             self._last_rendered_frame = rendered_frame
 
         x, y = self._anchor_position
         if not self._overlay_visible:
             self.label.configure(
-                image=self.frames[self._active_variant][frame_name]
+                image=self._overlay_image(self._active_variant, state)
             )
             self.root.geometry(
                 f"{self.frame_width}x{self.frame_height}+{x}+{y}"
@@ -3058,7 +3110,7 @@ class CatTypeApp:
                 self._make_overlay_non_interactive()
                 self.root.update_idletasks()
                 if native_surface is not None:
-                    native_surface.install(self._active_variant, frame_name)
+                    native_surface.install(self._active_variant, state)
                     native_surface.set_alpha(opacity)
                 _raise_macos_window_without_activation(self.root.title())
                 if IS_MACOS:
@@ -3103,6 +3155,7 @@ class CatTypeApp:
             self._restore_macos_activation_policy()
         if reset_anchor:
             self._anchor_position = None
+            self._cancel_warming()
         self.root.wm_attributes("-alpha", 1.0)
 
     def _make_overlay_non_interactive(self) -> None:
@@ -3123,10 +3176,11 @@ class CatTypeApp:
             activation_policy[1](previous_policy)
         self._macos_previous_activation_policy = None
 
-    def _shape_linux_overlay(self, variant: str, frame_name: str) -> None:
+    def _shape_linux_overlay(self, variant: str, frame: str | FrameState) -> None:
         """Use X Shape for a transparent, click-through overlay on X11."""
         if not IS_LINUX:
             return
+        state = FrameState(pose=frame) if isinstance(frame, str) else frame
         try:
             from Xlib import X, display
             from Xlib.ext import shape
@@ -3137,27 +3191,12 @@ class CatTypeApp:
                 "window",
                 self.root.winfo_id(),
             )
-            with load_frame(
-                APP_DIR / "assets",
-                variant,
-                frame_name,
-                self.cat_size,
-                color_key_safe=True,
-                margin=True,
-                **{slot: getattr(self.settings, slot, "none") for slot in ACCESSORY_SLOTS},
-            ) as source:
-                alpha = source.convert("RGBA").getchannel("A")
-                rectangles = []
-                pixels = alpha.load()
-                for y in range(alpha.height):
-                    start = None
-                    for x in range(alpha.width + 1):
-                        opaque = x < alpha.width and pixels[x, y] > 0
-                        if opaque and start is None:
-                            start = x
-                        elif not opaque and start is not None:
-                            rectangles.append((start, y, x - start, 1))
-                            start = None
+            shapes = getattr(self, "_linux_shapes", None)
+            rectangles = (
+                shapes.get(variant, state)
+                if shapes is not None
+                else CatTypeApp._linux_shape_rectangles(self, variant, state)
+            )
 
             window.shape_rectangles(
                 shape.SO.Set,
@@ -3179,6 +3218,93 @@ class CatTypeApp:
         except Exception as exc:
             if self.debug:
                 print(f"X11 window shaping unavailable: {exc}", file=sys.stderr)
+
+    ANIMATED_FRAME_CAPACITY = 96
+
+    def _linux_shape_rectangles(
+        self, variant: str, state: FrameState,
+    ) -> list[tuple[int, int, int, int]]:
+        with load_frame(
+            APP_DIR / "assets",
+            variant,
+            state.pose,
+            self.cat_size,
+            color_key_safe=True,
+            margin=True,
+            state=state,
+            **{slot: getattr(self.settings, slot, "none") for slot in ACCESSORY_SLOTS},
+        ) as source:
+            alpha = source.convert("RGBA").getchannel("A")
+            rectangles = []
+            pixels = alpha.load()
+            for y in range(alpha.height):
+                start = None
+                for x in range(alpha.width + 1):
+                    opaque = x < alpha.width and pixels[x, y] > 0
+                    if opaque and start is None:
+                        start = x
+                    elif not opaque and start is not None:
+                        rectangles.append((start, y, x - start, 1))
+                        start = None
+        return rectangles
+
+    def _frame_state(self, now: float) -> FrameState:
+        pose = self.animation.frame_name(now)
+        director = getattr(self, "director", None)
+        if not self.settings.animations or director is None:
+            return FrameState(pose=pose)
+        return director.frame_state(
+            now, pose, fading=self.animation.opacity(now) < 1.0,
+        )
+
+    def _render_animated_frame(self, variant: str, state: FrameState) -> ImageTk.PhotoImage:
+        return ImageTk.PhotoImage(
+            load_frame(
+                ASSETS_ROOT, variant, state.pose, self.cat_size,
+                color_key_safe=IS_WINDOWS or IS_LINUX,
+                margin=True,
+                state=state,
+                **{slot: getattr(self.settings, slot, "none") for slot in ACCESSORY_SLOTS},
+            ),
+            master=self.root,
+        )
+
+    def _overlay_image(self, variant: str, state: FrameState) -> object:
+        if state.still:
+            return self.frames[variant][state.pose]
+        return self.animated_frames.get(variant, state)
+
+    def _warm_animated_frames(self) -> None:
+        """Queue likely pictures and render them one per idle moment."""
+        if not self.settings.animations:
+            return
+        states = [state for state in self.director.likely_states() if not state.still]
+        self._warm_queue = [(self._active_variant, state) for state in states]
+        native_surface = getattr(self, "_macos_overlay_surface", None)
+        if native_surface is None:
+            self.animated_frames.warm(self._active_variant, states)
+        if getattr(self, "_warm_after_id", None) is None:
+            self._warm_after_id = self.root.after_idle(self._warm_step)
+
+    def _warm_step(self) -> None:
+        self._warm_after_id = None
+        native_surface = getattr(self, "_macos_overlay_surface", None)
+        if native_surface is not None:
+            queue_ = getattr(self, "_warm_queue", [])
+            if queue_:
+                native_surface.warm(*queue_.pop(0))
+            more = bool(queue_)
+        else:
+            more = self.animated_frames.warm_step()
+        if more and not self._shutting_down:
+            self._warm_after_id = self.root.after_idle(self._warm_step)
+
+    def _cancel_warming(self) -> None:
+        after_id = getattr(self, "_warm_after_id", None)
+        if after_id is not None:
+            self.root.after_cancel(after_id)
+            self._warm_after_id = None
+        self._warm_queue = []
 
     def _load_frames(
         self,
@@ -3427,6 +3553,12 @@ class CatTypeApp:
             self.frames = self._load_frames(self.settings.size_percent, (self._active_variant,))
             surface = getattr(self, "_macos_overlay_surface", None)
             self.cat_size = max(1, round(BASE_SIZE * self.settings.size_percent / 100))
+            for cache in (getattr(self, "animated_frames", None), getattr(self, "_linux_shapes", None)):
+                if cache is not None:
+                    cache.clear()
+            director = getattr(self, "director", None)
+            if director is not None:
+                director.set_outfit(self.settings.outfit())
             if surface is not None:
                 surface.set_outfit(**self.settings.outfit())
                 surface.set_cat_size(self.cat_size)

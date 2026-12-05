@@ -160,6 +160,26 @@ class WardrobeIntegrationTests(unittest.TestCase):
         self.assertIsNone(app._last_rendered_frame)
         self.assertEqual(app.settings_store.load().glasses, 'round-glasses')
 
+    def test_outfit_change_clears_animated_frames_and_tells_the_director(self):
+        from cat_animation import AnimationDirector, FrameState
+        from overlay_frames import FrameCache
+        app = self.app(5000)
+        app.root = Mock()
+        app.label = Mock()
+        app._overlay_visible = False
+        app._active_variant = 'white'
+        app._last_rendered_frame = ('white', 'idle')
+        app._load_frames = Mock(return_value={'gray': {'idle': Mock()}, 'white': {'idle': Mock()}})
+        app._ensure_activity_monitoring = Mock()
+        app._macos_overlay_surface = None
+        app.director = AnimationDirector({})
+        app.animated_frames = FrameCache(lambda variant, state: object())
+        app.animated_frames.get('white', FrameState(eyes='blink'))
+        with patch('cat_type.set_launch_at_startup'):
+            app.apply_settings(AppSettings(neck='bow-tie'))
+        self.assertEqual(len(app.animated_frames), 0)
+        self.assertEqual(app.director._outfit, {'neck': 'bow-tie'})
+
     def test_periodic_flush_retries_achievement_save(self):
         app = self.app()
         with patch.object(app.achievement_tracker.store, 'save', side_effect=OSError):

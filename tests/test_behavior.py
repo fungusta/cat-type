@@ -22,7 +22,10 @@ from cat_type import (
     classify_windows_key,
     choose_overlay_position,
     overlay_window_position,
+    burst_direction,
 )
+from cat_animation import AnimationDirector, FrameState
+from overlay_frames import FrameCache
 from cat_artwork import overlay_geometry
 from cat_settings import VALID_PLACEMENTS
 from macos_pointer import RecentPointerClick
@@ -762,6 +765,52 @@ class CatTypeKeyActivityTests(unittest.TestCase):
             app.USAGE_FLUSH_INTERVAL_MS,
             app._flush_usage_periodically,
         )
+
+
+class OverlayAnimationWiringTests(unittest.TestCase):
+    @staticmethod
+    def make_app(animations: bool = True) -> CatTypeApp:
+        app = CatTypeApp.__new__(CatTypeApp)
+        app.settings = AppSettings(animations=animations)
+        app.animation = AnimationState(hide_after=1.5, fade_seconds=0.35)
+        app.director = AnimationDirector({})
+        return app
+
+    def test_frame_state_follows_the_director(self) -> None:
+        app = self.make_app()
+        app.director.appear(10.0)
+        app.animation.record_key(10.0, "stomp")
+        app.director.record_key(10.0, "stomp")
+        self.assertEqual(
+            app._frame_state(10.01), FrameState(pose="excited", squash=4)
+        )
+
+    def test_frame_state_is_still_when_animations_are_off(self) -> None:
+        app = self.make_app(animations=False)
+        app.director.appear(10.0)
+        app.animation.record_key(10.0, "stomp")
+        app.director.record_key(10.0, "stomp")
+        self.assertEqual(app._frame_state(10.01), FrameState(pose="excited"))
+
+    def test_key_activity_reaches_the_director(self) -> None:
+        app = CatTypeKeyActivityTests.make_app()
+        app.director = Mock()
+        app._handle_key_activity(10.0, "erase")
+        app.director.record_key.assert_called_once_with(10.0, "erase")
+
+    def test_bursts_point_away_from_the_caret(self) -> None:
+        caret = ScreenRect(400, 300, 402, 320)
+        area = ScreenRect(0, 0, 1920, 1080)
+        expected = {
+            "above-right": ("right", False),
+            "above-left": ("left", False),
+            "below-right": ("right", True),
+            "below-left": ("left", True),
+        }
+        for placement, direction in expected.items():
+            with self.subTest(placement=placement):
+                x, y = overlay_window_position(caret, 120, area, placement)
+                self.assertEqual(burst_direction(caret, (x, y), 120), direction)
 
 
 class CatTypeTickRenderingTests(unittest.TestCase):
