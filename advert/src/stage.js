@@ -242,13 +242,17 @@ function renderLooks() {
     element.className = "look";
     element.dataset.look = key;
     rig.append(element);
-    return renderCat(element, look, `look-${key}`, "assets/").then((svg) => ({
-      key,
-      element,
-      svg,
-      pawLeft: svg.querySelector(".cat-paw-left"),
-      pawRight: svg.querySelector(".cat-paw-right"),
-    }));
+    return renderCat(element, look, `look-${key}`, "assets/").then((svg) => {
+      const pawLeft = svg.querySelector(".cat-paw-left");
+      const pawRight = svg.querySelector(".cat-paw-right");
+      // The app hides the toe beans while a paw is down, which flickers in video. The advert never
+      // hides them: they sit inside their paw group, so they squash down with the paw. Check that.
+      for (const [paw, side] of [[pawLeft, "left"], [pawRight, "right"]]) {
+        const pads = svg.querySelector(`[id$="pads-${side}"]`);
+        if (!paw || !pads || !paw.contains(pads)) throw new Error(`look ${key}: the ${side} toe beans are not inside the ${side} paw`);
+      }
+      return { key, element, svg, pawLeft, pawRight };
+    });
   }));
 }
 
