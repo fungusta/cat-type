@@ -39,6 +39,22 @@ export function parseWav(buffer, name) {
   return samples;
 }
 
+/**
+ * Rounds off a click so it sounds gentler: a one-pole low-pass at cutoffHz takes off the sharp top
+ * end, then a linear fade-in over attackMs softens the start. Returns a new array of the same length.
+ */
+export function soften(samples, { sampleRate, cutoffHz, attackMs }) {
+  const alpha = 1 - Math.exp((-2 * Math.PI * cutoffHz) / sampleRate);
+  const attack = Math.round((attackMs / 1000) * sampleRate);
+  const out = new Float32Array(samples.length);
+  let level = 0;
+  for (let i = 0; i < samples.length; i++) {
+    level += alpha * (samples[i] - level);
+    out[i] = i < attack ? (level * i) / attack : level;
+  }
+  return out;
+}
+
 /** Adds each cue's sound at round(t * sampleRate) times its gain, then scales the mix down if its peak passes 0.89. */
 export function mixCues(cues, sounds, { sampleRate, duration }) {
   const out = new Float32Array(Math.round(duration * sampleRate));

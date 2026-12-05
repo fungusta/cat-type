@@ -40,7 +40,7 @@ The soundtrack is mixed by `npm run build` into `build/sfx/soundtrack.wav` from 
 
 | Sound | File | Where its timing and volume live |
 | --- | --- | --- |
-| Key clicks (one per paw tap) | `sfx/key-1.wav` … `sfx/key-6.wav`, taken in turn | Follows the paw taps automatically. Volume per scene: `KEY_GAIN` (`type`, `unlock`, `track`). |
+| Key clicks (one per paw tap) | `sfx/key-1.wav` … `sfx/key-6.wav`, taken in turn | Follows the paw taps automatically. Volume per scene: `KEY_GAIN` (`type`, `unlock`, `track`). Softened at build time by `KEY_SOFTENING` in `scripts/build.mjs` (lower `cutoffHz` for a duller click, longer `attackMs` for a softer start). How busy the typing is: the `step` in `UNLOCK_KEYS` and `TRACK_KEYS` (seconds between clicks). |
 | Space bar (both paws) | `sfx/space.wav` | Every space in `TYPED_TEXT`; volume `KEY_GAIN.type`. |
 | Pop (cat arrives, end card) | made in `src/sfx-synth.mjs` (`pop`) | Follows `ARRIVE_BEATS.land` (the moment the cat lands after springing up) and `END_BEATS.cat` automatically (the same constants the cat's tweens use). |
 | Whoosh (each word card) | `src/sfx-synth.mjs` (`whoosh`) | Follows each card's `CARDS` `start` automatically. |
