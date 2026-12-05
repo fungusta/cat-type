@@ -1,6 +1,6 @@
 # Cat and item animations — design
 
-Status: draft for Peter's review, 2026-12-06.
+Status: approved by Peter, 2026-12-06.
 
 ## Intent
 
