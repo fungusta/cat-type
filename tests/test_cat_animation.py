@@ -131,3 +131,125 @@ class ItemMotionTests(unittest.TestCase):
         for pose in POSES:
             for frame in (1, 2, 3):
                 self.assertIn(FrameState(pose=pose, motion=(("back", frame),)), states)
+
+
+def fast_typing(d, start, seconds, step=0.05):
+    """Feed fast typing: an excited pose every step, returning the states."""
+    states = []
+    t = start
+    while t < start + seconds:
+        d.record_key(t, "left")
+        states.append((t, d.frame_state(t, "excited", fading=False)))
+        t = round(t + step, 6)
+    return states
+
+
+class BurstTests(unittest.TestCase):
+    def test_fire_needs_a_streak_then_plays_every_frame_with_an_open_mouth(self):
+        d = director({"back": "dragon-wings"})
+        d.appear(10.0)
+        self.assertIsNone(d.frame_state(11.0, "excited", fading=False).burst)
+        states = fast_typing(d, 11.0, 3.0, step=0.02)
+        fire = [(t, s) for t, s in states if s.burst == "dragon-wings"]
+        self.assertTrue(fire)
+        self.assertGreaterEqual(fire[0][0] - 11.0, 1.5)
+        self.assertTrue(all(s.mouth_open for _, s in fire))
+        self.assertEqual(sorted({s.burst_frame for _, s in fire}), list(range(8)))
+
+    def test_fire_cools_down(self):
+        d = director({"back": "dragon-wings"})
+        d.appear(10.0)
+        states = fast_typing(d, 10.2, 9.0, step=0.02)
+        starts = [t for (t, s), (_, previous) in zip(states[1:], states)
+                  if s.burst and not previous.burst]
+        self.assertEqual(len(starts), 1, starts)
+
+    def test_slow_typing_never_breathes_fire(self):
+        d = director({"back": "dragon-wings"})
+        d.appear(10.0)
+        for i in range(60):
+            t = 10.2 + i * 0.1
+            d.record_key(t, "left")
+            pose = "excited" if i % 10 < 4 else "tap-left"
+            if i % 10 == 9:
+                t += 0.5
+            self.assertIsNone(d.frame_state(t, pose, fading=False).burst)
+
+    def test_side_and_below_come_from_appear(self):
+        d = director({"back": "dragon-wings"})
+        d.appear(10.0, side="left", below=True)
+        fire = [s for _, s in fast_typing(d, 10.2, 2.5, step=0.02) if s.burst]
+        self.assertTrue(fire)
+        self.assertTrue(all(s.side == "left" and s.below for s in fire))
+        quiet = d.frame_state(30.0, "idle", fading=False)
+        self.assertEqual((quiet.side, quiet.below), ("right", False))
+
+    def test_no_burst_starts_during_pop_in_or_fading(self):
+        d = director({"hat": "wizard-hat"})
+        d.appear(10.0)
+        d.record_key(10.05, "stomp")
+        self.assertIsNone(d.frame_state(10.1, "excited", fading=False).burst)
+        self.assertEqual(d.frame_state(10.2, "idle", fading=False).burst, "wizard-hat",
+                         "it waited out the pop-in")
+        d.frame_state(10.8, "idle", fading=False)  # finished at 10.7
+        d.record_key(13.3, "stomp")
+        self.assertIsNone(d.frame_state(13.31, "idle", fading=True).burst)
+        d.record_key(14.6, "stomp")
+        self.assertEqual(d.frame_state(14.61, "excited", fading=False).burst, "wizard-hat")
+        self.assertEqual(d.frame_state(14.8, "idle", fading=True).burst, "wizard-hat",
+                         "a started burst finishes during the fade")
+
+    def test_one_burst_at_a_time_and_waiting_bursts_expire(self):
+        d = director({"hat": "wizard-hat", "glasses": "heart-glasses"})
+        d.appear(10.0)
+        for i in range(49):
+            d.record_key(10.2 + i * 0.01, "left")
+        d.record_key(11.0, "stomp")  # 50th gesture: hearts and sparkles together
+        first = d.frame_state(11.01, "excited", fading=False).burst
+        self.assertEqual(first, "wizard-hat", "rarer item goes first")
+        playing = {d.frame_state(11.01 + i * 0.02, "idle", fading=False).burst for i in range(25)}
+        self.assertNotIn("heart-glasses", playing)
+        # Hearts waited more than 1 s for the gap: dropped, not played late.
+        later = {d.frame_state(13.6 + i * 0.05, "idle", fading=False).burst for i in range(40)}
+        self.assertNotIn("heart-glasses", later)
+
+    def test_gap_separates_bursts(self):
+        d = director({"hat": "wizard-hat"})
+        d.appear(10.0)
+        d.record_key(11.0, "stomp")
+        d.frame_state(11.0, "excited", fading=False)
+        end = next(t for t in (11.0 + i * 0.01 for i in range(200))
+                   if d.frame_state(t, "idle", fading=False).burst is None)
+        d.record_key(end + 1.0, "stomp")
+        self.assertIsNone(d.frame_state(end + 1.01, "excited", fading=False).burst)
+        d.record_key(end + 2.6, "stomp")
+        self.assertEqual(d.frame_state(end + 2.61, "excited", fading=False).burst, "wizard-hat")
+
+    def test_likely_states_include_burst_frames(self):
+        d = director({"back": "dragon-wings"})
+        d.appear(10.0, side="left")
+        states = set(d.likely_states())
+        for frame in range(8):
+            self.assertIn(FrameState(pose="excited", mouth_open=True, burst="dragon-wings",
+                                     burst_frame=frame, side="left"), states)
+
+    def test_party_hat_confetti_on_every_hundredth_gesture(self):
+        d = director({"hat": "party-hat"})
+        d.appear(10.0)
+        for i in range(99):
+            d.record_key(10.2 + i * 0.1, "left")
+        self.assertIsNone(d.frame_state(20.0, "idle", fading=False).burst)
+        d.record_key(20.05, "left")
+        self.assertEqual(d.frame_state(20.1, "tap-left", fading=False).burst, "party-hat")
+
+    def test_headphone_notes_repeat_on_their_period(self):
+        d = director({"ears": "headphones"})
+        d.appear(10.0)
+        starts, previous = [], None
+        for i in range(1300):
+            t = 10.0 + i * 0.01
+            burst = d.frame_state(t, "idle", fading=False).burst
+            if burst and not previous:
+                starts.append(round(t, 2))
+            previous = burst
+        self.assertEqual(starts, [14.0, 18.0, 22.0])

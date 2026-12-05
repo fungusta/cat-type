@@ -122,6 +122,47 @@ def _add_accessory(root: ET.Element, source: Path, accessory_id: str, slot: str)
         raise ValueError("Cat artwork has no paw layer for foreground accessories")
 
 
+@lru_cache(maxsize=32)
+def _effect_frames(path: Path) -> dict[str, ET.Element]:
+    root = ET.fromstring(path.read_text(encoding="utf-8"))
+    return {
+        element.get("id"): element
+        for element in root.iter()
+        if (element.get("id") or "").startswith("frame-")
+    }
+
+
+def _burst_svg(source: Path, state: FrameState, geometry: OverlayGeometry) -> str:
+    """One burst frame on the margin canvas, above the cat.
+
+    Effects are drawn for the right-hand side; the left side mirrors them
+    about the cat's centre line. Below the caret, nothing may rise above the
+    cat's own box, so the frame is clipped to it.
+    """
+    path = source.parent.parent / "effects" / f"{state.burst}.svg"
+    frame = _effect_frames(path).get(f"frame-{state.burst_frame}")
+    if frame is None:
+        raise ValueError(f"{path.name} has no frame-{state.burst_frame}")
+    root = ET.Element(f"{SVG}svg", {
+        "viewBox": " ".join(f"{value:.6f}" for value in geometry.view_box),
+        "width": str(geometry.width),
+        "height": str(geometry.height),
+    })
+    layer = ET.SubElement(root, f"{SVG}g", {"id": "burst"})
+    if state.below:
+        definitions = ET.SubElement(root, f"{SVG}defs")
+        clip = ET.SubElement(definitions, f"{SVG}clipPath", {
+            "id": "burst-below", "clipPathUnits": "userSpaceOnUse",
+        })
+        ET.SubElement(clip, f"{SVG}rect", {"x": "-60", "y": "0", "width": "240", "height": "200"})
+        layer.set("clip-path", "url(#burst-below)")
+    target = layer
+    if state.side == "left":
+        target = ET.SubElement(layer, f"{SVG}g", {"transform": "translate(120 0) scale(-1 1)"})
+    target.append(frame)
+    return ET.tostring(root, encoding="unicode")
+
+
 def _with_headroom(svg: str, size: int, top: int) -> str:
     """Extend the canvas upward by ``top`` pixels at an intrinsic pixel size."""
     root = ET.fromstring(svg)
@@ -287,6 +328,13 @@ def _cached_vector_png(
     canvas = Image.new("RGBA", (geometry.width, geometry.height))
     with Image.open(BytesIO(cat)) as image:
         canvas.paste(image.convert("RGBA"), (geometry.left, 0))
+    if state is not None and state.burst is not None:
+        effect = resvg_py.svg_to_bytes(
+            svg_string=_burst_svg(source, state, geometry),
+            skip_system_fonts=True,
+        )
+        with Image.open(BytesIO(effect)) as image:
+            canvas.alpha_composite(image.convert("RGBA"))
     output = BytesIO()
     canvas.save(output, format="PNG")
     return output.getvalue()

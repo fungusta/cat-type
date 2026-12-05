@@ -26,6 +26,10 @@ TIMINGS = {
     "stomp": ((0.08, 4), (0.16, 3)),
     "flap_period": 0.6,
     "flap_period_fast": 0.35,
+    "burst_fps": 12,
+    "burst_wait": 1.0,
+    "burst_gap": 2.5,
+    "streak_break": 0.4,
 }
 
 # (sx, sy) scale about the cat's baseline centre (60, 102).
@@ -51,6 +55,35 @@ ITEM_MOTIONS: dict[str, MotionSpec] = {
     "golden-wings": MotionSpec("flap", 4),
     "butterfly-wings": MotionSpec("flap", 4),
 }
+
+
+@dataclass(frozen=True)
+class BurstSpec:
+    trigger: str  # "streak" | "keys" | "stomp" | "every"
+    value: float  # streak seconds, gestures, or period seconds
+    frames: int
+    cooldown: float = 0.0
+    open_mouth: bool = False
+
+
+# Short effects that fly off an item. Only one plays at a time.
+ITEM_BURSTS: dict[str, BurstSpec] = {
+    "dragon-wings": BurstSpec("streak", 1.5, 8, cooldown=8.0, open_mouth=True),
+    "golden-wings": BurstSpec("every", 5.0, 5),
+    "wizard-hat": BurstSpec("stomp", 0, 6),
+    "crown": BurstSpec("every", 5.0, 5),
+    "chef-hat": BurstSpec("every", 6.0, 8),
+    "party-hat": BurstSpec("keys", 100, 8),
+    "star-glasses": BurstSpec("every", 5.0, 5),
+    "heart-glasses": BurstSpec("keys", 50, 8),
+    "headphones": BurstSpec("every", 4.0, 8),
+    "sunglasses": BurstSpec("every", 5.0, 5),
+}
+# Rarer first: when two bursts are ready together, the rarer one plays.
+BURST_PRIORITY = (
+    "dragon-wings", "golden-wings", "wizard-hat", "crown", "chef-hat",
+    "party-hat", "star-glasses", "heart-glasses", "headphones", "sunglasses",
+)
 
 
 @dataclass(frozen=True)
@@ -102,6 +135,11 @@ class AnimationDirector:
             for slot, item in sorted(self._outfit.items())
             if item in ITEM_MOTIONS
         }
+        self._bursts = {
+            item: ITEM_BURSTS[item]
+            for item in self._outfit.values()
+            if item in ITEM_BURSTS
+        }
 
     def appear(self, now: float, *, side: str = "right", below: bool = False) -> None:
         self._appeared_at = now
@@ -114,8 +152,26 @@ class AnimationDirector:
         self._below = below
         self._flap_phase = 0.0
         self._clock = now
+        self._keys = 0
+        self._pending: dict[str, float] = {}
+        self._playing: tuple[str, float] | None = None
+        self._last_burst_end = float("-inf")
+        self._cooldown_until: dict[str, float] = {}
+        self._fast_since: float | None = None
+        self._last_fast = float("-inf")
+        self._next_every = {
+            item: now + spec.value
+            for item, spec in self._bursts.items()
+            if spec.trigger == "every"
+        }
 
     def record_key(self, now: float, gesture: str) -> None:
+        self._keys = getattr(self, "_keys", 0) + 1
+        for item, spec in self._bursts.items():
+            if spec.trigger == "keys" and self._keys % int(spec.value) == 0:
+                self._trigger(item, now)
+            elif spec.trigger == "stomp" and gesture == "stomp":
+                self._trigger(item, now)
         if gesture == "stomp":
             self._stomp_at = now
         if gesture == "erase":
@@ -136,11 +192,18 @@ class AnimationDirector:
         period = TIMINGS["flap_period_fast" if pose == "excited" else "flap_period"]
         # Integrate the phase so a change of speed never jumps the wings.
         self._flap_phase = (getattr(self, "_flap_phase", 0.0) + elapsed / period) % 1.0
+        burst, burst_frame = self._burst(now, pose, fading)
+        spec = ITEM_BURSTS.get(burst) if burst else None
         return FrameState(
             pose=pose,
             eyes=self._eyes(now),
+            mouth_open=bool(spec and spec.open_mouth),
             squash=self._squash(now),
             motion=self._motion(),
+            burst=burst,
+            burst_frame=burst_frame,
+            side=self._side if burst else "right",
+            below=self._below if burst else False,
         )
 
     def likely_states(self) -> tuple[FrameState, ...]:
@@ -155,7 +218,77 @@ class AnimationDirector:
                 for pose in POSES
                 for frame in range(1, spec.frames)
             )
+        for item, burst in self._bursts.items():
+            states.extend(
+                FrameState(
+                    pose="excited" if burst.trigger == "streak" else "idle",
+                    mouth_open=burst.open_mouth,
+                    burst=item,
+                    burst_frame=frame,
+                    side=getattr(self, "_side", "right"),
+                    below=getattr(self, "_below", False),
+                )
+                for frame in range(burst.frames)
+            )
         return tuple(states)
+
+    def _trigger(self, item: str, now: float) -> None:
+        playing = getattr(self, "_playing", None)
+        if playing is not None and playing[0] == item:
+            return
+        if now < self._cooldown_until.get(item, float("-inf")):
+            return
+        # A fresh trigger restarts the wait.
+        self._pending[item] = now
+
+    def _burst(self, now: float, pose: str, fading: bool) -> tuple[str | None, int]:
+        if not hasattr(self, "_pending"):
+            return None, 0
+        self._track_triggers(now, pose)
+        fps = TIMINGS["burst_fps"]
+        if self._playing is not None:
+            item, started = self._playing
+            frame = int((now - started) * fps)
+            if frame < ITEM_BURSTS[item].frames:
+                return item, max(0, frame)
+            self._playing = None
+            self._last_burst_end = started + ITEM_BURSTS[item].frames / fps
+        self._pending = {
+            item: at for item, at in self._pending.items()
+            if now - at <= TIMINGS["burst_wait"]
+        }
+        popping_in = now - self._appeared_at < TIMINGS["pop_in"][-1][0]
+        if (
+            not self._pending
+            or fading
+            or popping_in
+            or now - self._last_burst_end < TIMINGS["burst_gap"]
+        ):
+            return None, 0
+        item = min(self._pending, key=BURST_PRIORITY.index)
+        del self._pending[item]
+        spec = ITEM_BURSTS[item]
+        self._playing = (item, now)
+        self._cooldown_until[item] = now + spec.frames / fps + spec.cooldown
+        return item, 0
+
+    def _track_triggers(self, now: float, pose: str) -> None:
+        if pose == "excited":
+            if self._fast_since is None:
+                self._fast_since = now
+            self._last_fast = now
+        elif now - self._last_fast > TIMINGS["streak_break"]:
+            self._fast_since = None
+        for item, spec in self._bursts.items():
+            if (
+                spec.trigger == "streak"
+                and self._fast_since is not None
+                and now - self._fast_since >= spec.value
+            ):
+                self._trigger(item, now)
+            elif spec.trigger == "every" and now >= self._next_every.get(item, float("inf")):
+                self._trigger(item, now)
+                self._next_every[item] = now + spec.value
 
     def _motion(self) -> tuple[tuple[str, int], ...]:
         frames = []
