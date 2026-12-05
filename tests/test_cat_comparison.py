@@ -68,7 +68,7 @@ class PreviewTests(unittest.TestCase):
 
     def test_tk_keys_use_portable_keyboard_classification(self):
         cases = (
-            ("Return", "\r", "right"),
+            ("Return", "\r", "stomp"),
             ("Control_L", "", "left"),
             ("Control_R", "", "right"),
             ("KP_1", "1", "right"),
@@ -76,7 +76,7 @@ class PreviewTests(unittest.TestCase):
             ("Escape", "\x1b", "left"),
             ("Prior", "", "right"),
             ("Next", "", "right"),
-            ("BackSpace", "\x08", "right"),
+            ("BackSpace", "\x08", "erase"),
             ("Shift_L", "", "left"),
             ("Shift_R", "", "right"),
             ("space", " ", "both"),

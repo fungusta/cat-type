@@ -105,7 +105,11 @@ VK_RMENU = 0xA5
 VK_Q = 0x51
 LLKHF_EXTENDED = 0x01
 
-PawAction = Literal["left", "right", "both", "alternate"]
+# Cat gestures, never key names: Enter stomps and Backspace erases, the way
+# space already means both paws.
+PawAction = Literal["left", "right", "both", "alternate", "stomp", "erase"]
+VK_RETURN = 0x0D
+VK_BACK = 0x08
 UpdateHandoffStage = Literal["prepare", "start"]
 
 LEFT_WINDOWS_KEYS = frozenset(
@@ -864,6 +868,10 @@ def classify_windows_key(
 ) -> PawAction:
     if vk_code == 0x20:
         return "both"
+    if vk_code == VK_RETURN:
+        return "stomp"
+    if vk_code == VK_BACK:
+        return "erase"
     if vk_code == 0x10:
         return "right" if scan_code == 0x36 else "left"
     if vk_code in (VK_CONTROL, VK_MENU):
@@ -888,6 +896,10 @@ def classify_portable_key(key: object) -> PawAction:
     char = getattr(key, "char", None)
     if char == " ":
         return "both"
+    if char in ("\r", "\n"):
+        return "stomp"
+    if char in ("\b", "\x7f"):
+        return "erase"
     if isinstance(char, str):
         if char.lower() in LEFT_PORTABLE_CHARACTERS:
             return "left"
@@ -897,6 +909,10 @@ def classify_portable_key(key: object) -> PawAction:
     name = getattr(key, "name", None)
     if name == "space":
         return "both"
+    if name == "enter":
+        return "stomp"
+    if name == "backspace":
+        return "erase"
     if name in LEFT_PORTABLE_KEYS:
         return "left"
     if name in RIGHT_PORTABLE_KEYS or (
@@ -942,6 +958,7 @@ class AnimationState:
     ) -> None:
         self.last_key_at = now
         self._tap_count += 1
+        paw = {"stomp": "both", "erase": "right"}.get(paw, paw)
         self._paw = (
             "left" if self._tap_count % 2 else "right"
         ) if paw == "alternate" else paw

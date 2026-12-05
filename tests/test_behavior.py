@@ -85,6 +85,20 @@ class KeyboardClassificationTests(unittest.TestCase):
             with self.subTest(key=vars(key)):
                 self.assertEqual(classify_portable_key(key), expected)
 
+    def test_enter_and_backspace_are_gestures_not_key_names(self) -> None:
+        self.assertEqual(classify_windows_key(0x0D), "stomp")
+        self.assertEqual(classify_windows_key(0x08), "erase")
+        self.assertEqual(classify_portable_key(FakePortableKey(name="enter")), "stomp")
+        self.assertEqual(classify_portable_key(FakePortableKey(char="\r")), "stomp")
+        self.assertEqual(classify_portable_key(FakePortableKey(name="backspace")), "erase")
+
+    def test_gestures_map_onto_existing_poses(self) -> None:
+        state = AnimationState()
+        state.record_key(1.0, "stomp")
+        self.assertEqual(state.frame_name(1.01), "excited")
+        state.record_key(2.0, "erase")
+        self.assertEqual(state.frame_name(2.01), "tap-right")
+
     def test_shifted_semicolon_stays_on_the_right(self) -> None:
         self.assertEqual(
             classify_portable_key(FakePortableKey(char=":")),
