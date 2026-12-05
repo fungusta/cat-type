@@ -55,10 +55,31 @@ test("the sentence fills in and stays", () => {
   assert.equal(frameState(6.9).typedChars, TYPED_TEXT.length);
 });
 
-test("looks change on schedule", () => {
-  const looks = [0, 8.59, 8.6, 12.5, 13.5, 15.0, 17.5, 24].map((t) => frameState(t).look);
-  assert.deepEqual(looks, ["plain", "plain", "ginger", "crownCape", "plain", "party", "crownWings", "brand"]);
+test("looks change on schedule outside the customise scene", () => {
+  const looks = [0, 8.59, 13.5, 15.0, 17.5, 24].map((t) => frameState(t).look);
+  assert.deepEqual(looks, ["plain", "plain", "plain", "party", "crownWings", "brand"]);
   for (const { look } of LOOK_CHANGES) assert.ok(LOOKS[look], look);
+});
+
+const [customiseFrom, customiseTo] = SCENES.customise;
+const customiseChanges = LOOK_CHANGES.filter((change) => change.t > customiseFrom && change.t < customiseTo);
+
+test("the customise scene changes look slow to fast, exponentially", () => {
+  assert.ok(customiseChanges.length >= 14, `${customiseChanges.length} changes`);
+  const gaps = customiseChanges.slice(1).map((change, i) => change.t - customiseChanges[i].t);
+  const ratios = gaps.slice(1).map((gap, i) => gap / gaps[i]);
+  assert.ok(ratios.every((r) => r < 1 && Math.abs(r - ratios[0]) < 1e-9), ratios.join(","));
+  assert.ok(gaps[0] >= 0.5 && gaps.at(-1) <= 0.1, `${gaps[0]} → ${gaps.at(-1)}`);
+  assert.ok(customiseChanges.at(-1).t <= customiseTo - 0.3, "the last look holds a moment");
+});
+
+test("the customise scene shows many different cats and outfits", () => {
+  const looks = customiseChanges.map((change) => LOOKS[change.look]);
+  assert.ok(new Set(looks.map((look) => look.cat)).size >= 5);
+  const outfits = looks.map((look) => JSON.stringify(look.outfit));
+  assert.equal(new Set(outfits).size, outfits.length, "an outfit repeats");
+  assert.ok(looks.every((look) => Object.keys(look.outfit).length > 0), "every look wears something");
+  assert.ok(looks.slice(1).every((look, i) => look.cat !== looks[i].cat), "the same cat twice in a row");
 });
 
 test("the counter reaches each target as its outfit unlocks", () => {

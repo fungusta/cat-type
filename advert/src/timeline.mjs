@@ -28,26 +28,51 @@ export const CARDS = [
 
 export const TYPED_TEXT = "Type with a friend.";
 
+// The "Customise it." scene runs through these looks in order, slow to fast (see CUSTOMISE_PACE).
+// Each is a cat colour and an outfit; no two cats in a row share a colour.
+const CUSTOMISE_LOOKS = {
+  cowboy: { cat: "ginger", outfit: { hat: "cowboy-hat" } },
+  scholar: { cat: "black-white", outfit: { glasses: "round-glasses", neck: "bow-tie" } },
+  wizard: { cat: "brown-tabby", outfit: { hat: "wizard-hat" } },
+  cool: { cat: "charcoal", outfit: { glasses: "sunglasses", neck: "red-bandana" } },
+  island: { cat: "white", outfit: { neck: "flower-lei", ears: "daisy-clip" } },
+  chef: { cat: "gray", outfit: { hat: "chef-hat" } },
+  dj: { cat: "ginger", outfit: { ears: "headphones", glasses: "heart-glasses" } },
+  frog: { cat: "brown-tabby", outfit: { hat: "frog-hat" } },
+  sailor: { cat: "black-white", outfit: { hat: "sailor-hat", neck: "bell-collar" } },
+  hero: { cat: "charcoal", outfit: { back: "superhero-cape", glasses: "aviator-goggles" } },
+  angler: { cat: "white", outfit: { hat: "fishing-hat", neck: "fish-necklace" } },
+  dapper: { cat: "gray", outfit: { neck: "tuxedo", glasses: "pixel-glasses" } },
+  laurel: { cat: "ginger", outfit: { hat: "laurel-wreath", neck: "suit-and-tie" } },
+  partyStar: { cat: "brown-tabby", outfit: { hat: "party-hat", glasses: "star-glasses" } },
+  golden: { cat: "charcoal", outfit: { back: "golden-wings", ears: "leaf-sprout" } },
+  royal: { cat: "gray", outfit: { hat: "crown", back: "royal-cape" } },
+};
+
 export const LOOKS = {
   plain: { cat: "gray", outfit: {} },
-  ginger: { cat: "ginger", outfit: {} },
-  blackWhite: { cat: "black-white", outfit: {} },
-  wizard: { cat: "gray", outfit: { hat: "wizard-hat" } },
-  shades: { cat: "gray", outfit: { glasses: "sunglasses", neck: "red-bandana" } },
-  crownCape: { cat: "gray", outfit: { hat: "crown", back: "royal-cape" } },
+  ...CUSTOMISE_LOOKS,
   party: { cat: "gray", outfit: { hat: "party-hat" } },
   crown: { cat: "gray", outfit: { hat: "crown" } },
   crownWings: { cat: "gray", outfit: { hat: "crown", back: "dragon-wings" } },
   brand: { cat: "gray", outfit: { hat: "beanie", neck: "bow-tie" } },
 };
 
+// Customise pace: the first change at `first`, the last at `last`, and each gap `ratio` times the
+// one before, so the looks start slow and speed up exponentially.
+const CUSTOMISE_PACE = { first: 8.6, last: 12.6, ratio: 0.84 };
+
+function customiseChanges() {
+  const keys = Object.keys(CUSTOMISE_LOOKS);
+  const { first, last, ratio } = CUSTOMISE_PACE;
+  const gaps = keys.length - 1;
+  const firstGap = ((last - first) * (1 - ratio)) / (1 - ratio ** gaps);
+  return keys.map((look, i) => ({ t: first + (firstGap * (1 - ratio ** i)) / (1 - ratio), look }));
+}
+
 export const LOOK_CHANGES = [
   { t: 0, look: "plain" },
-  { t: 8.6, look: "ginger" },
-  { t: 9.5, look: "blackWhite" },
-  { t: 10.4, look: "wizard" },
-  { t: 11.2, look: "shades" },
-  { t: 11.9, look: "crownCape" },
+  ...customiseChanges(),
   { t: 13, look: "plain" },
   { t: 15.0, look: "party" },
   { t: 16.2, look: "crown" },

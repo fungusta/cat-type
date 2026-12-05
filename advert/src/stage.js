@@ -306,10 +306,10 @@ function frameDriver(tl) {
  * A quick squeeze and settle that starts and ends at rest, so seeking either way leaves no residue.
  * immediateRender is off so building the timeline does not leave the target squeezed before `at`.
  */
-function pop(tl, target, at, squeezed, settle) {
+function pop(tl, target, at, squeezed, settle, press = 0.07) {
   const quiet = { immediateRender: false };
-  tl.fromTo(target, { scaleX: 1, scaleY: 1 }, { ...squeezed, ...quiet, duration: 0.07, ease: "power2.out" }, at);
-  tl.fromTo(target, squeezed, { scaleX: 1, scaleY: 1, ...quiet, duration: settle, ease: "back.out(3)" }, at + 0.07);
+  tl.fromTo(target, { scaleX: 1, scaleY: 1 }, { ...squeezed, ...quiet, duration: press, ease: "power2.out" }, at);
+  tl.fromTo(target, squeezed, { scaleX: 1, scaleY: 1, ...quiet, duration: settle, ease: "back.out(3)" }, at + press);
 }
 
 /** Each card's words rise about 40 px and fade in as its clip starts. */
@@ -379,9 +379,13 @@ function typeScene(tl) {
 /** Scene 4 (8-13 s): the cat, centred and large (applyFrame), squashes as each outfit lands. */
 function customiseScene(tl) {
   const [start, end] = TIMES.customise;
-  for (const change of LOOK_CHANGES.filter((change) => change.t > start && change.t < end)) {
-    pop(tl, "#cat-rig", change.t, { scaleX: 1.12, scaleY: 0.88 }, 0.18);
-  }
+  const changes = LOOK_CHANGES.filter((change) => change.t > start && change.t < end);
+  changes.forEach((change, i) => {
+    // Each squash must finish before the next change, so the fast ones get shorter squashes.
+    const room = (changes[i + 1]?.t ?? end) - change.t - 1 / 60;
+    const press = Math.min(0.07, room * 0.3);
+    pop(tl, "#cat-rig", change.t, { scaleX: 1.12, scaleY: 0.88 }, Math.min(0.18, room - press), press);
+  });
 }
 
 /** Scene 6 (14-18 s): the counter climbs (applyFrame); each tile pops as it unlocks. */
