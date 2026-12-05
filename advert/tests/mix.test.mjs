@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mixCues, parseWav, encodeWav, soften } from "../src/mix.mjs";
+import { mixCues, parseWav, encodeWav, soften, peakTo } from "../src/mix.mjs";
 
 const sound = Float32Array.from([0.5, 0.25, 0.125]);
 
@@ -89,4 +89,12 @@ test("soften is repeatable and never louder", () => {
   assert.deepEqual(soften(input, SOFT), out);
   const peak = (a) => a.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
   assert.ok(peak(out) <= peak(input));
+});
+
+test("peakTo brings a sound to one peak, keeping its shape", () => {
+  const input = Float32Array.from([0, 0.1, -0.4, 0.2]);
+  const out = peakTo(input, 0.8);
+  assert.ok(Math.abs(Math.max(...out.map(Math.abs)) - 0.8) < 1e-6);
+  assert.ok(Math.abs(out[1] / out[2] - input[1] / input[2]) < 1e-6);
+  assert.deepEqual([...peakTo(new Float32Array(3), 0.8)], [0, 0, 0]);
 });

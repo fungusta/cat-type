@@ -55,6 +55,13 @@ export function soften(samples, { sampleRate, cutoffHz, attackMs }) {
   return out;
 }
 
+/** Scales a sound so its loudest sample is `peak`, keeping its shape. A silent sound stays silent. */
+export function peakTo(samples, peak) {
+  const loudest = samples.reduce((max, value) => Math.max(max, Math.abs(value)), 0);
+  const scale = loudest > 0 ? peak / loudest : 0;
+  return samples.map((value) => value * scale);
+}
+
 /** Adds each cue's sound at round(t * sampleRate) times its gain, then scales the mix down if its peak passes 0.89. */
 export function mixCues(cues, sounds, { sampleRate, duration }) {
   const out = new Float32Array(Math.round(duration * sampleRate));
