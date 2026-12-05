@@ -350,6 +350,9 @@ html, body { margin: 0; background: var(--cream); }
   transform-origin: 50% 100%;
 }
 
+/* No toe beans in the advert: Peter finds them ugly, and the app's hide-on-tap made them flicker. */
+.cat .cat-pads { display: none; }
+
 .cat .cat-mouth-excited { display: none; }
 .cat.is-excited .cat-mouth-idle { display: none; }
 .cat.is-excited .cat-mouth-excited { display: inline; }
