@@ -36,6 +36,14 @@ const CAT_SPOTS = {
 };
 const TYPED_LINE_SCENES = new Set(["arrive", "type"]);
 
+// Burst lines round the cat as it lands: how long they last (s), their angles (degrees, 0 = right,
+// negative = up), the point they spread from, and how far out (px) each line starts and ends.
+const BURST = 0.33;
+const BURST_ANGLES = [-170, -145, -120, -100, -80, -60, -35, -10];
+const BURST_CENTRE = { x: 960, y: 500 };
+const BURST_START = { inner: 345, outer: 420, width: 15 };
+const BURST_END = { inner: 430, outer: 465, width: 6 };
+
 // The website's padlock and a matching tick, for the tile badges.
 const PADLOCK = '<svg class="badge-lock" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M5 7V5a3 3 0 0 1 6 0v2h.5A1.5 1.5 0 0 1 13 8.5v5a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 13.5v-5A1.5 1.5 0 0 1 4.5 7H5Zm1.5 0h3V5a1.5 1.5 0 0 0-3 0v2Z"/></svg>';
 const TICK = '<svg class="badge-tick" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M3.5 8.5l3 3 6-7"/></svg>';
@@ -58,6 +66,7 @@ export function applyFrame(t) {
   const state = frameState(t);
   const scene = sceneAt(t);
   applyCat(state, scene);
+  applyBurst(t);
   applyTypedLine(state, scene);
   applyUnlockUi(state, scene);
   applyTrackUi(state, scene);
@@ -75,6 +84,28 @@ function applyCat(state, scene) {
   }
   const spot = CAT_SPOTS[scene] ?? HOME;
   stage.catSpot.style.transform = `translate(${spot.x}px, ${spot.y}px) scale(${spot.scale})`;
+}
+
+/** Draws the burst lines for time t: hidden outside [land, land + BURST), else spreading and fading. */
+function applyBurst(t) {
+  const progress = (t - ARRIVE_BEATS.land) / BURST;
+  const showing = progress >= 0 && progress < 1;
+  stage.burst.svg.style.visibility = showing ? "visible" : "hidden";
+  const eased = 1 - (1 - Math.min(1, Math.max(0, progress))) ** 2;
+  const at = (from, to) => from + (to - from) * eased;
+  const inner = at(BURST_START.inner, BURST_END.inner);
+  const outer = at(BURST_START.outer, BURST_END.outer);
+  stage.burst.lines.forEach((line, i) => {
+    const angle = (BURST_ANGLES[i] * Math.PI) / 180;
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+    line.setAttribute("x1", BURST_CENTRE.x + dx * inner);
+    line.setAttribute("y1", BURST_CENTRE.y + dy * inner);
+    line.setAttribute("x2", BURST_CENTRE.x + dx * outer);
+    line.setAttribute("y2", BURST_CENTRE.y + dy * outer);
+    line.setAttribute("stroke-width", at(BURST_START.width, BURST_END.width));
+    line.setAttribute("opacity", 1 - eased);
+  });
 }
 
 function applyTypedLine(state, scene) {
@@ -107,6 +138,7 @@ async function setup() {
     stats: [...document.querySelectorAll("#stats dd[data-stat]")],
     barFills: renderBars(),
     endCard: document.getElementById("end-card"),
+    burst: renderBurst(),
   };
   document.getElementById("typed-ghost").textContent = TYPED_TEXT;
   assertDurations();
@@ -188,6 +220,18 @@ function renderBars() {
     chart.append(bar);
     return bar.querySelector(".bar-fill");
   });
+}
+
+/** One line per BURST_ANGLES entry in #burst. */
+function renderBurst() {
+  const svg = document.getElementById("burst");
+  const lines = BURST_ANGLES.map(() => {
+    const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+    line.setAttribute("class", "burst-line");
+    svg.append(line);
+    return line;
+  });
+  return { svg, lines };
 }
 
 /** One .look per LOOKS key in #cat-rig, each dressed by renderCat. */
