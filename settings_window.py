@@ -459,6 +459,7 @@ class SettingsWindow:
             value=self._label_for(PLACEMENT_LABELS, settings.placement)
         )
         self.launch_at_startup = tk.BooleanVar(value=settings.launch_at_startup)
+        self.animations = tk.BooleanVar(value=settings.animations)
         self.keystroke_count_text = tk.StringVar(
             value=f"{self.usage_metrics.total_keystrokes:,}"
         )
@@ -505,6 +506,7 @@ class SettingsWindow:
             self.fade_seconds,
             self.placement,
             self.launch_at_startup,
+            self.animations,
             self.metrics_view,
             *self.outfit_vars.values(),
         ):
@@ -2907,6 +2909,19 @@ class SettingsWindow:
         )
         self.enabled_toggle.pack(fill="x")
         self._divider(content, color="#F1ECE7").pack(fill="x", pady=10)
+        self.animations_toggle = Toggle(
+            content,
+            variable=self.animations,
+            title="Animate my cat",
+            description="Blinks, stomps, and item effects like dragon fire.",
+            background=self.CARD,
+            accent=self.ACCENT,
+            ink=self.INK,
+            title_font=self.fonts["control"],
+            description_font=self.fonts["small"],
+        )
+        self.animations_toggle.pack(fill="x")
+        self._divider(content, color="#F1ECE7").pack(fill="x", pady=10)
         self.launch_at_startup_toggle = Toggle(
             content,
             variable=self.launch_at_startup,
@@ -3615,6 +3630,7 @@ class SettingsWindow:
             fade_seconds=round(self.fade_seconds.get(), 1),
             placement=PLACEMENT_LABELS[self.placement.get()],
             launch_at_startup=self.launch_at_startup.get(),
+            animations=self.animations.get(),
             metrics_view=self.metrics_view.get(),
             **self._selected_outfit(),
         ).normalized()
