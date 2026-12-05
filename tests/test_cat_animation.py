@@ -210,13 +210,52 @@ class BurstTests(unittest.TestCase):
     def test_slow_typing_never_breathes_fire(self):
         d = director({"back": "dragon-wings"})
         d.appear(10.0)
+        for i in range(40):  # about 36 words a minute, even when the pose is excited
+            t = 10.2 + i * 0.33
+            d.record_key(t, ("left", "right")[i % 2])
+            self.assertIsNone(d.frame_state(t, "excited", fading=False).burst)
+
+    def test_fire_at_a_steady_seventy_words_a_minute(self):
+        d = director({"back": "dragon-wings"})
+        d.appear(10.0)
+        bursts = set()
+        for i in range(25):
+            t = 10.2 + i * 0.17
+            d.record_key(t, ("left", "right")[i % 2])
+            bursts.add(d.frame_state(t, ("tap-left", "tap-right")[i % 2], fading=False).burst)
+        self.assertIn("dragon-wings", bursts)
+
+    def test_holding_backspace_never_breathes_fire(self):
+        d = director({"back": "dragon-wings"})
+        d.appear(10.0)
+        for i in range(80):
+            t = 10.2 + i * 0.05
+            d.record_key(t, "erase")
+            self.assertIsNone(d.frame_state(t, "excited", fading=False).burst)
+
+    def test_keys_before_the_cat_first_appears_are_counted_safely(self):
+        d = director({"hat": "wizard-hat", "glasses": "heart-glasses", "back": "dragon-wings"})
         for i in range(60):
-            t = 10.2 + i * 0.1
-            d.record_key(t, "left")
-            pose = "excited" if i % 10 < 4 else "tap-left"
-            if i % 10 == 9:
-                t += 0.5
-            self.assertIsNone(d.frame_state(t, pose, fading=False).burst)
+            d.record_key(1.0 + i * 0.01, ("stomp", "left", "erase")[i % 3])
+        d.appear(5.0)
+        self.assertEqual(d.frame_state(5.5, "idle", fading=False).pose, "idle")
+
+    def test_hours_of_typing_with_no_caret_keep_memory_flat(self):
+        d = director({"back": "dragon-wings"})
+        for i in range(20000):
+            d.record_key(1.0 + i * 0.1, "left")
+        self.assertLessEqual(len(d._typed), 11)
+
+    def test_key_count_carries_across_appearances(self):
+        d = director({"hat": "party-hat"})
+        d.appear(10.0)
+        for i in range(60):
+            d.record_key(10.2 + i * 0.1, "left")
+        d.frame_state(16.5, "idle", fading=False)
+        d.appear(30.0)  # the cat hid during a pause, then came back
+        for i in range(40):
+            d.record_key(30.2 + i * 0.1, "left")
+        self.assertEqual(d.frame_state(34.15, "tap-left", fading=False).burst, "party-hat")
 
     def test_side_and_below_come_from_appear(self):
         d = director({"back": "dragon-wings"})

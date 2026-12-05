@@ -31,7 +31,9 @@ TIMINGS = {
     "burst_fps": 12,
     "burst_wait": 1.0,
     "burst_gap": 2.5,
-    "streak_break": 0.4,
+    # A typing streak: this many keys (not erases) within the window.
+    "streak_keys": 5,
+    "streak_window": 1.0,
     "flutter_hold": 0.5,
     "flutter_step": 0.1,
     # (ends at, size) after a key: big, then small, then rest.
@@ -140,13 +142,15 @@ class AnimationDirector:
         rng: random.Random | None = None,
     ) -> None:
         self._rng = rng or random.Random()
-        self.set_outfit(outfit)
-        self._appeared_at = float("-inf")
-        self._stomp_at = float("-inf")
-        self._next_blink_at = float("inf")
-        self._blink_at = float("-inf")
-        self._oops_at = float("-inf")
         self._erases: deque[float] = deque(maxlen=TIMINGS["oops_keys"])
+        self._typed: deque[float] = deque()
+        # Kept across appearances: the keystroke count and cooldowns.
+        self._keys = 0
+        self._cooldown_until: dict[str, float] = {}
+        self._dropped: set[str] = set()
+        self.set_outfit(outfit)
+        self._reset(float("-inf"))
+        self._next_blink_at = float("inf")
 
     def set_outfit(self, outfit: Mapping[str, str]) -> None:
         self._outfit = {slot: item for slot, item in outfit.items() if item and item != "none"}
@@ -162,6 +166,10 @@ class AnimationDirector:
         }
 
     def appear(self, now: float, *, side: str = "right", below: bool = False) -> None:
+        self._reset(now, side=side, below=below)
+
+    def _reset(self, now: float, *, side: str = "right", below: bool = False) -> None:
+        """Start a fresh appearance; before the first one ``now`` is -inf."""
         self._appeared_at = now
         self._stomp_at = float("-inf")
         self._blink_at = float("-inf")
@@ -172,12 +180,9 @@ class AnimationDirector:
         self._below = below
         self._flap_phase = 0.0
         self._clock = now
-        self._keys = 0
         self._pending: dict[str, float] = {}
         self._playing: tuple[str, float] | None = None
         self._last_burst_end = float("-inf")
-        self._cooldown_until: dict[str, float] = {}
-        self._dropped: set[str] = set()
         self._fast_since: float | None = None
         self._last_fast = float("-inf")
         self._swing_at = float("-inf")
@@ -189,7 +194,11 @@ class AnimationDirector:
         }
 
     def record_key(self, now: float, gesture: str) -> None:
-        self._keys = getattr(self, "_keys", 0) + 1
+        self._keys += 1
+        if gesture != "erase":
+            self._typed.append(now)
+        while self._typed and now - self._typed[0] > TIMINGS["streak_window"]:
+            self._typed.popleft()
         self._swing_at = now
         if gesture == "left":
             self._swing_side = "left"
@@ -215,11 +224,12 @@ class AnimationDirector:
             self._erases.clear()
 
     def frame_state(self, now: float, pose: str, *, fading: bool) -> FrameState:
-        elapsed = max(0.0, now - getattr(self, "_clock", now))
-        self._clock = max(now, getattr(self, "_clock", now))
+        clock = self._clock if self._clock > float("-inf") else now
+        elapsed = max(0.0, now - clock)
+        self._clock = max(now, clock)
         period = TIMINGS["flap_period_fast" if pose == "excited" else "flap_period"]
         # Integrate the phase so a change of speed never jumps the wings.
-        self._flap_phase = (getattr(self, "_flap_phase", 0.0) + elapsed / period) % 1.0
+        self._flap_phase = (self._flap_phase + elapsed / period) % 1.0
         burst, burst_frame = self._burst(now, pose, fading)
         spec = ITEM_BURSTS.get(burst) if burst else None
         eyes = self._eyes(now)
@@ -254,15 +264,15 @@ class AnimationDirector:
                     mouth_open=burst.open_mouth,
                     burst=item,
                     burst_frame=frame,
-                    side=getattr(self, "_side", "right"),
-                    below=getattr(self, "_below", False),
+                    side=self._side,
+                    below=self._below,
                 )
                 for frame in range(burst.frames)
             )
         return tuple(states)
 
     def _trigger(self, item: str, now: float) -> None:
-        playing = getattr(self, "_playing", None)
+        playing = self._playing
         if playing is not None and playing[0] == item:
             return
         if now < self._cooldown_until.get(item, float("-inf")):
@@ -271,8 +281,6 @@ class AnimationDirector:
         self._pending[item] = now
 
     def _burst(self, now: float, pose: str, fading: bool) -> tuple[str | None, int]:
-        if not hasattr(self, "_pending"):
-            return None, 0
         self._track_triggers(now, pose)
         fps = TIMINGS["burst_fps"]
         if self._playing is not None:
@@ -305,10 +313,13 @@ class AnimationDirector:
 
     def _track_triggers(self, now: float, pose: str) -> None:
         if pose == "excited":
+            self._last_fast = now
+        while self._typed and now - self._typed[0] > TIMINGS["streak_window"]:
+            self._typed.popleft()
+        if len(self._typed) >= TIMINGS["streak_keys"]:
             if self._fast_since is None:
                 self._fast_since = now
-            self._last_fast = now
-        elif now - self._last_fast > TIMINGS["streak_break"]:
+        else:
             self._fast_since = None
         for item, spec in self._bursts.items():
             if (
@@ -328,10 +339,10 @@ class AnimationDirector:
             if spec.kind == "flap":
                 frame = int(self._flap_phase * spec.frames) % spec.frames
             elif spec.kind == "flutter":
-                if now - getattr(self, "_last_fast", float("-inf")) < TIMINGS["flutter_hold"]:
+                if now - self._last_fast < TIMINGS["flutter_hold"]:
                     frame = 1 + int(now / TIMINGS["flutter_step"]) % 2
             elif spec.kind == "swing":
-                size = _step(TIMINGS["swing"], now - getattr(self, "_swing_at", float("-inf")))
+                size = _step(TIMINGS["swing"], now - self._swing_at)
                 if size:
                     frame = SWING_FRAMES[(self._swing_side, size)]
             elif spec.kind == "bob":
