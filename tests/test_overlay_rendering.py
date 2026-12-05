@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 from PIL import Image, ImageTk
 from cat_settings import AppSettings
-from cat_artwork import load_frame
+from cat_artwork import load_frame, overlay_geometry
 from achievements import AchievementStore
 
 if sys.platform == "win32":
@@ -111,7 +111,7 @@ class OverlayRenderingTests(unittest.TestCase):
                         app._show(snapshot, at)
                         app.root.update()
                         self.assertEqual(app._last_rendered_frame, (variant, expected))
-                        capture = self._capture_window(app.root.winfo_id(), 120, 120)
+                        capture = self._capture_window(app.root.winfo_id(), app.frame_width, app.frame_height)
                         coat = load_frame(ASSETS_ROOT, variant, expected, 120).getpixel((60, 50))[:3]
                         self.assertGreater(sum(pixel == coat for pixel in _pixel_data(capture)), 1000)
                         self._assert_no_green_fringe(capture)
@@ -134,12 +134,15 @@ class OverlayRenderingTests(unittest.TestCase):
                     app._show(CaretSnapshot(now, ScreenRect(400, 300, 402, 320), "vector-size"), now)
                     app.root.update()
                     size = round(120 * percent / 100)
-                    self.assertEqual((app.frame_width, app.frame_height), (size, size))
+                    g = overlay_geometry(size)
+                    self.assertEqual((app.frame_width, app.frame_height), (g.width, g.height))
                     self.assertEqual(app.label.cget("image"), str(app.frames["white"]["tap-left"]))
                     hwnd = app.root.winfo_id()
                     style = win32gui.GetWindowLong(hwnd, -20)
                     self.assertTrue(style & 0x20, "SVG overlay must let mouse input pass through")
-                    self._assert_no_green_fringe(self._capture_window(app.root.winfo_id(), size, size))
+                    self._assert_no_green_fringe(
+                        self._capture_window(app.root.winfo_id(), g.width, g.height)
+                    )
                 finally:
                     self._close_app(app)
 
@@ -168,7 +171,8 @@ class OverlayRenderingTests(unittest.TestCase):
                 now,
             )
             self.assertEqual(app._active_variant, "gray")
-            self.assertEqual((app.frame_width, app.frame_height), (120, 120))
+            g = overlay_geometry(120)
+            self.assertEqual((app.frame_width, app.frame_height), (g.width, g.height))
 
             app._hide()
             app.animation.record_key(now + 2.0)

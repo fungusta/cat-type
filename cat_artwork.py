@@ -130,7 +130,7 @@ def posed_svg(
     neck: object = "none",
     back: object = "none",
     ears: object = "none",
-    canvas: OverlayGeometry | None = None,
+
 ) -> str:
     """Derive a pose from the master without changing the editable source."""
     if name not in POSE_NAMES:
@@ -157,12 +157,6 @@ def posed_svg(
     _add_accessory(root, source, glasses_id, "glasses")
     _add_accessory(root, source, hat_id, "hat")
     _add_accessory(root, source, ears_id, "ears")
-    if canvas is not None:
-        # Intrinsic pixel size: resvg would otherwise re-derive one side from
-        # the aspect ratio and could round it a pixel away.
-        root.set("viewBox", " ".join(f"{value:.6f}" for value in canvas.view_box))
-        root.set("width", str(canvas.width))
-        root.set("height", str(canvas.height))
     return ET.tostring(root, encoding="unicode")
 
 
@@ -190,20 +184,24 @@ def vector_png(
 def _cached_vector_png(
     source: Path, name: str, size: int, outfit: tuple[str, ...], margin: bool = False,
 ) -> bytes:
-    if margin:
-        return resvg_py.svg_to_bytes(
-            svg_string=posed_svg(
-                source, name, **dict(zip(ACCESSORY_SLOTS, outfit)),
-                canvas=overlay_geometry(size),
-            ),
-            skip_system_fonts=True,
-        )
-    return resvg_py.svg_to_bytes(
+    cat = resvg_py.svg_to_bytes(
         svg_string=posed_svg(source, name, **dict(zip(ACCESSORY_SLOTS, outfit))),
         width=size,
         height=size,
         skip_system_fonts=True,
     )
+    if not margin:
+        return cat
+    # Paste the cat's own square into the margin canvas rather than shifting
+    # the drawing: resvg anti-aliases clipped markings differently when the
+    # viewBox moves sideways, and the cat must stay pixel-identical.
+    geometry = overlay_geometry(size)
+    canvas = Image.new("RGBA", (geometry.width, geometry.height))
+    with Image.open(BytesIO(cat)) as image:
+        canvas.paste(image.convert("RGBA"), (geometry.left, geometry.top))
+    output = BytesIO()
+    canvas.save(output, format="PNG")
+    return output.getvalue()
 
 
 def load_frame(

@@ -22,7 +22,13 @@ from ctypes import wintypes
 
 from PIL import Image, ImageTk
 
-from cat_artwork import BASE_SIZE, frame_source_path, load_frame, vector_png
+from cat_artwork import (
+    BASE_SIZE,
+    frame_source_path,
+    load_frame,
+    overlay_geometry,
+    vector_png,
+)
 from achievements import AchievementStore, AchievementTracker
 from cat_accessories import ACCESSORY_BY_ID, ACCESSORY_SLOTS, Accessory
 from app_version import APP_VERSION, IS_BETA_BUILD
@@ -608,6 +614,20 @@ def choose_overlay_position(
     return x, y
 
 
+def overlay_window_position(
+    caret: ScreenRect,
+    cat_size: int,
+    work_area: ScreenRect,
+    placement: str = "above-right",
+) -> tuple[int, int]:
+    """Place the cat's own box as before; the window's margin hangs around it."""
+    x, y = choose_overlay_position(
+        caret, cat_size, cat_size, work_area, placement=placement
+    )
+    geometry = overlay_geometry(cat_size)
+    return x - geometry.left, y - geometry.top
+
+
 def make_window_non_interactive(hwnd: int) -> None:
     """Keep the overlay topmost without taking focus or pointer input."""
     if not IS_WINDOWS:
@@ -712,6 +732,7 @@ class _MacOSNativeOverlaySurface:
         self._tk_content_view: object | None = None
         self._image_view: object | None = None
         self._images: dict[tuple[str, str, int], object] = {}
+        self._cat_size = BASE_SIZE
         self.hat = "none"
         self.glasses = "none"
         self.neck = "none"
@@ -724,6 +745,11 @@ class _MacOSNativeOverlaySurface:
         if outfit != tuple(getattr(self, slot) for slot in ACCESSORY_SLOTS):
             for slot, value in zip(ACCESSORY_SLOTS, outfit):
                 setattr(self, slot, value)
+            self._images.clear()
+
+    def set_cat_size(self, points: int) -> None:
+        if points != self._cat_size:
+            self._cat_size = points
             self._images.clear()
 
     @property
@@ -781,10 +807,7 @@ class _MacOSNativeOverlaySurface:
         from AppKit import NSImage
 
         # Render every cat at backing-pixel size, including Retina displays.
-        size = max(1, round(
-            self._image_view.bounds().size.width
-            * self._window.backingScaleFactor()
-        ))
+        size = max(1, round(self._cat_size * self._window.backingScaleFactor()))
         key = (variant, frame_name, size)
         image = self._images.get(key)
         if image is None:
@@ -795,6 +818,7 @@ class _MacOSNativeOverlaySurface:
                 frame_name,
                 size,
                 **{slot: getattr(self, slot) for slot in ACCESSORY_SLOTS},
+                margin=True,
             )
             image = NSImage.alloc().initWithData_(
                 NSData.dataWithBytes_length_(png, len(png))
@@ -1840,6 +1864,7 @@ class CatTypeApp:
         self.frames = self._load_frames(
             self.settings.size_percent, (self._active_variant,),
         )
+        self.cat_size = max(1, round(BASE_SIZE * self.settings.size_percent / 100))
         self.frame_width = self.frames[self._active_variant]["idle"].width()
         self.frame_height = self.frames[self._active_variant]["idle"].height()
         self.label = tk.Label(
@@ -1860,6 +1885,7 @@ class CatTypeApp:
                 self.root.title()
             )
             self._macos_overlay_surface.set_outfit(**self.settings.outfit())
+            self._macos_overlay_surface.set_cat_size(self.cat_size)
         if activation_policy is not None:
             activation_policy[1](_NSAPPLICATION_ACTIVATION_POLICY_PROHIBITED)
 
@@ -2964,10 +2990,9 @@ class CatTypeApp:
 
         if self._anchor_position is None:
             area = work_area_for(snapshot.rect)
-            self._anchor_position = choose_overlay_position(
+            self._anchor_position = overlay_window_position(
                 snapshot.rect,
-                self.frame_width,
-                self.frame_height,
+                self.cat_size,
                 area,
                 placement=self.settings.placement,
             )
@@ -3099,8 +3124,9 @@ class CatTypeApp:
                 APP_DIR / "assets",
                 variant,
                 frame_name,
-                self.frame_width,
+                self.cat_size,
                 color_key_safe=True,
+                margin=True,
                 **{slot: getattr(self.settings, slot, "none") for slot in ACCESSORY_SLOTS},
             ) as source:
                 alpha = source.convert("RGBA").getchannel("A")
@@ -3149,6 +3175,7 @@ class CatTypeApp:
                     load_frame(
                         ASSETS_ROOT, variant, name, size,
                         color_key_safe=IS_WINDOWS or IS_LINUX,
+                        margin=True,
                         **{slot: getattr(self.settings, slot, "none") for slot in ACCESSORY_SLOTS},
                     ),
                     master=self.root,
@@ -3382,8 +3409,10 @@ class CatTypeApp:
                 self._hide()
             self.frames = self._load_frames(self.settings.size_percent, (self._active_variant,))
             surface = getattr(self, "_macos_overlay_surface", None)
+            self.cat_size = max(1, round(BASE_SIZE * self.settings.size_percent / 100))
             if surface is not None:
                 surface.set_outfit(**self.settings.outfit())
+                surface.set_cat_size(self.cat_size)
             self.frame_width = self.frames[self._active_variant]["idle"].width()
             self.frame_height = self.frames[self._active_variant]["idle"].height()
             self.label.configure(

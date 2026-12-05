@@ -56,6 +56,7 @@ class VectorPlatformSurfaceTests(unittest.TestCase):
                 self.image = image
 
         surface = cat_type._MacOSNativeOverlaySurface("test")
+        surface.set_cat_size(120)
         surface._window = SimpleNamespace(backingScaleFactor=lambda: 2)
         surface._tk_content_view = object()
         surface._image_view = view = NativeImageView()
@@ -68,23 +69,27 @@ class VectorPlatformSurfaceTests(unittest.TestCase):
         with patch.dict(sys.modules, modules):
             for variant in CAT_VARIANTS:
                 with self.subTest(variant=variant):
-                    view.width = 120
+                    surface.set_cat_size(120)
                     surface.set_frame(variant, "tap-left")
                     first_image = view.image
-                    self.assertEqual(first_image.pixels.size, (240, 240))
+                    g = cat_type.overlay_geometry(240)
+                    self.assertEqual(first_image.pixels.size, (g.width, g.height))
                     self.assertEqual(first_image.pixels.getpixel((0, 0))[3], 0)
-                    self.assertEqual(first_image.pixels.getpixel((120, 80))[3], 255)
+                    self.assertEqual(
+                        first_image.pixels.getpixel((g.left + 120, g.top + 80))[3], 255
+                    )
                     surface.set_frame(variant, "tap-left")
                     self.assertIs(view.image, first_image)
-                    view.width = 210
+                    surface.set_cat_size(210)
                     surface.set_frame(variant, "tap-left")
-                    self.assertEqual(view.image.pixels.size, (420, 420))
+                    g = cat_type.overlay_geometry(420)
+                    self.assertEqual(view.image.pixels.size, (g.width, g.height))
                     self.assertIsNot(view.image, first_image)
                     surface.set_outfit("crown", "round-glasses")
                     surface.set_frame(variant, "tap-left")
                     dressed = cat_type.load_frame(
                         cat_type.ASSETS_ROOT, variant, "tap-left", 420,
-                        hat="crown", glasses="round-glasses",
+                        hat="crown", glasses="round-glasses", margin=True,
                     )
                     self.assertEqual(view.image.pixels.tobytes(), dressed.tobytes())
                     surface.set_outfit("none", "none")
@@ -106,7 +111,7 @@ class VectorPlatformSurfaceTests(unittest.TestCase):
             settings=AppSettings(),
             _x_display=native_display,
             root=SimpleNamespace(winfo_id=lambda: 123),
-            frame_width=210,
+            cat_size=210,
             debug=True,
         )
         modules = {
@@ -120,10 +125,11 @@ class VectorPlatformSurfaceTests(unittest.TestCase):
         self.assertEqual(rectangles_by_kind[2], [])
         bounds = rectangles_by_kind[0]
         self.assertGreater(len(bounds), 100)
-        self.assertTrue(all(0 <= x < 210 and 0 <= y < 210 and x + width <= 210
+        g = cat_type.overlay_geometry(210)
+        self.assertTrue(all(0 <= x < g.width and 0 <= y < g.height and x + width <= g.width
                             for x, y, width, height in bounds))
         self.assertFalse(any(x == 0 and y == 0 for x, y, width, height in bounds))
-        self.assertTrue(any(y == 70 and x <= 105 < x + width
+        self.assertTrue(any(y == g.top + 70 and x <= g.left + 105 < x + width
                             for x, y, width, height in bounds))
 
     def test_linux_shape_matches_binary_display_alpha_and_excludes_soft_edge(self):
@@ -141,7 +147,7 @@ class VectorPlatformSurfaceTests(unittest.TestCase):
             settings=AppSettings(hat="crown", glasses="round-glasses"),
             _x_display=native_display,
             root=SimpleNamespace(winfo_id=lambda: 123),
-            frame_width=120,
+            cat_size=120,
             debug=True,
         )
         modules = {
@@ -155,7 +161,8 @@ class VectorPlatformSurfaceTests(unittest.TestCase):
                 with patch.dict(sys.modules, modules), patch.object(cat_type, "IS_LINUX", True):
                     cat_type.CatTypeApp._shape_linux_overlay(app, variant, "idle")
 
-                mask = Image.new("1", (120, 120))
+                g = cat_type.overlay_geometry(120)
+                mask = Image.new("1", (g.width, g.height))
                 mask_pixels = mask.load()
                 for x, y, width, height in rectangles_by_kind[0]:
                     for row in range(y, y + height):
@@ -169,11 +176,12 @@ class VectorPlatformSurfaceTests(unittest.TestCase):
                     color_key_safe=True,
                     hat=app.settings.hat,
                     glasses=app.settings.glasses,
+                    margin=True,
                 )
                 expected = displayed.getchannel("A").point(lambda alpha: 1 if alpha else 0, "1")
                 self.assertEqual(mask.tobytes(), expected.tobytes())
-                self.assertTrue(all(mask.getpixel(point) == 0
-                                    for point in self.soft_edge_pixels(
+                self.assertTrue(all(mask.getpixel((x + g.left, y + g.top)) == 0
+                                    for x, y in self.soft_edge_pixels(
                                         variant, hat=app.settings.hat, glasses=app.settings.glasses)))
 
     def test_linux_tk_vector_frames_use_binary_alpha(self):
@@ -198,8 +206,9 @@ class VectorPlatformSurfaceTests(unittest.TestCase):
                         set(_pixel_data(displayed.getchannel("A"))),
                         {0, 255},
                     )
-                    self.assertTrue(all(displayed.getpixel(point)[3] == 0
-                                        for point in self.soft_edge_pixels(
+                    g = cat_type.overlay_geometry(120)
+                    self.assertTrue(all(displayed.getpixel((x + g.left, y + g.top))[3] == 0
+                                        for x, y in self.soft_edge_pixels(
                                             variant, hat=app.settings.hat, glasses=app.settings.glasses)))
 
         finally:

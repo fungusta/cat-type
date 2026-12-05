@@ -157,10 +157,10 @@ class OverlayMarginTests(unittest.TestCase):
 
     def test_margin_frame_keeps_cat_pixels_identical(self):
         import cat_artwork as art
-        for size in (72, 120, 210):
-            with self.subTest(size=size):
-                plain = art.load_frame(ASSETS, "ginger", "excited", size, back="dragon-wings", hat="crown")
-                wide = art.load_frame(ASSETS, "ginger", "excited", size, back="dragon-wings", hat="crown", margin=True)
+        for variant, size in ((v, s) for v in CAT_VARIANTS for s in (72, 120, 210)):
+            with self.subTest(variant=variant, size=size):
+                plain = art.load_frame(ASSETS, variant, "excited", size, back="dragon-wings", hat="crown")
+                wide = art.load_frame(ASSETS, variant, "excited", size, back="dragon-wings", hat="crown", margin=True)
                 g = art.overlay_geometry(size)
                 self.assertEqual(wide.size, (g.width, g.height))
                 self.assertEqual(

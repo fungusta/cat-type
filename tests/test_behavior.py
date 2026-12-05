@@ -21,7 +21,10 @@ from cat_type import (
     classify_portable_key,
     classify_windows_key,
     choose_overlay_position,
+    overlay_window_position,
 )
+from cat_artwork import overlay_geometry
+from cat_settings import VALID_PLACEMENTS
 from macos_pointer import RecentPointerClick
 from usage_metrics import UsageMetrics
 
@@ -1304,6 +1307,27 @@ class OverlayPositionTests(unittest.TestCase):
             choose_overlay_position(caret, 88, 88, work),
             (208, 126),
         )
+
+    def test_margin_window_keeps_the_cat_where_it_was(self) -> None:
+        area = ScreenRect(0, 0, 1920, 1080)
+        carets = (
+            ScreenRect(400, 300, 402, 320),
+            ScreenRect(2, 4, 4, 24),
+            ScreenRect(1915, 1060, 1917, 1078),
+        )
+        for caret in carets:
+            for placement in VALID_PLACEMENTS:
+                for size in (72, 120, 210):
+                    with self.subTest(caret=caret, placement=placement, size=size):
+                        g = overlay_geometry(size)
+                        x, y = overlay_window_position(caret, size, area, placement)
+                        self.assertEqual(
+                            (x + g.left, y + g.top),
+                            choose_overlay_position(
+                                caret, size, size, area, placement=placement
+                            ),
+                        )
+
 
 class AnimationStateTests(unittest.TestCase):
     def test_startup_feedback_does_not_count_toward_rapid_typing(self) -> None:
