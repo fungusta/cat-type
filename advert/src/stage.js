@@ -3,8 +3,8 @@
 //
 // Two layers set what is on screen:
 // - applyFrame(t) sets everything that frameState(t) and the current scene decide (look, paws,
-//   face, typed text, where the cat stands, what part of the stage shows, counter, tiles,
-//   stats and bars).
+//   face, typed text, where the cat stands, what part of the stage shows, burst lines, counter,
+//   tiles, stats and bars).
 //   A frame driver tween re-runs it on every seek, so frames can be asked for in any order.
 // - Scene functions add their own tweens (camera, pops, caret, squashes, hop, heart) to the timeline at
 //   fixed times. GSAP only tweens elements and properties that applyFrame never sets.
@@ -25,6 +25,9 @@ const CARET_BLINK = 0.5;
 // How long the cat's hello blink takes (s).
 const BLINK = 0.16;
 const TYPE_START = presses().find((press) => press.scene === "type").t;
+const TYPE_END = presses().filter((press) => press.scene === "type").at(-1).t;
+// One idle blink while the typed line holds (s).
+const IDLE_BLINK = 5.7;
 
 // Where #cat-spot puts the cat in each scene, as a move (px) and a scale about the cat's centre.
 const HOME = { x: 0, y: 0, scale: 1 };
@@ -242,12 +245,11 @@ function renderLooks() {
     return renderCat(element, look, `look-${key}`, "assets/").then((svg) => {
       const pawLeft = svg.querySelector(".cat-paw-left");
       const pawRight = svg.querySelector(".cat-paw-right");
-      // The app hides the toe beans while a paw is down, which flickers in video. Here each paw's
-      // beans move inside the paw instead, so they stay on and squash down with it.
+      // The app hides the toe beans while a paw is down, which flickers in video. The advert never
+      // hides them: they sit inside their paw group, so they squash down with the paw. Check that.
       for (const [paw, side] of [[pawLeft, "left"], [pawRight, "right"]]) {
         const pads = svg.querySelector(`[id$="pads-${side}"]`);
-        if (!paw || !pads) throw new Error(`look ${key} has no ${side} paw or toe beans`);
-        paw.append(pads);
+        if (!paw || !pads || !paw.contains(pads)) throw new Error(`look ${key}: the ${side} toe beans are not inside the ${side} paw`);
       }
       return { key, element, svg, pawLeft, pawRight };
     });
@@ -338,22 +340,38 @@ function catArrives(tl, start) {
   const below = { y: 140, scaleX: 0.6, scaleY: 1.3 };
   const above = { y: -30, scaleX: 0.85, scaleY: 1.15 };
   const landed = { y: 0, scaleX: 1.18, scaleY: 0.82 };
-  // The eyes of whichever look is worn at the blink. GSAP sets SVG transform origins itself, so
-  // no CSS transform-box may be set on them (it would move GSAP's origin and drop the eyes).
-  const eyes = `.look[data-look="${frameState(b.blink).look}"] .cat-eyes`;
-  const centred = { transformOrigin: "50% 50%" };
   tl.set("#cat-rig", { opacity: 0, ...below }, start);
   tl.set("#cat-rig", { opacity: 1 }, b.rise);
   tl.fromTo("#cat-rig", below, { ...above, ...quiet, duration: b.peak - b.rise, ease: "power2.out" }, b.rise);
   tl.fromTo("#cat-rig", above, { ...landed, ...quiet, duration: b.land - b.peak, ease: "power2.in" }, b.peak);
   tl.fromTo("#cat-rig", { scaleX: landed.scaleX, scaleY: landed.scaleY }, { scaleX: 1, scaleY: 1, ...quiet, duration: b.rest - b.land, ease: "elastic.out(1, 0.45)" }, b.land);
-  tl.fromTo(eyes, { scaleY: 1, ...centred }, { scaleY: 0.12, ...centred, ...quiet, duration: BLINK / 2, ease: "power1.in" }, b.blink);
-  tl.fromTo(eyes, { scaleY: 0.12, ...centred }, { scaleY: 1, ...centred, ...quiet, duration: BLINK / 2, ease: "power1.out" }, b.blink + BLINK / 2);
+  blinkEyes(tl, b.blink);
 }
 
-/** Scene 2 (2-7 s): the sentence types itself (applyFrame); the caret stops blinking and follows it. */
+/**
+ * One blink at time `at`, on the eyes of whichever look is worn then. GSAP sets SVG transform
+ * origins itself, so no CSS transform-box may be set on the eyes (it would drop them off the face).
+ */
+function blinkEyes(tl, at) {
+  const eyes = `.look[data-look="${frameState(at).look}"] .cat-eyes`;
+  const centred = { transformOrigin: "50% 50%" };
+  const quiet = { immediateRender: false };
+  tl.fromTo(eyes, { scaleY: 1, ...centred }, { scaleY: 0.12, ...centred, ...quiet, duration: BLINK / 2, ease: "power1.in" }, at);
+  tl.fromTo(eyes, { scaleY: 0.12, ...centred }, { scaleY: 1, ...centred, ...quiet, duration: BLINK / 2, ease: "power1.out" }, at + BLINK / 2);
+}
+
+/**
+ * Scene 2 (2-7 s): the sentence types itself (applyFrame); the caret stays on and follows it while
+ * typing, then blinks again while the finished line holds, and the cat blinks once, so the hold
+ * never looks like a frozen frame.
+ */
 function typeScene(tl) {
+  const [, end] = TIMES.type;
   tl.set("#caret", { opacity: 1 }, TYPE_START);
+  for (let t = TYPE_END + CARET_BLINK, on = false; t < end; t += CARET_BLINK, on = !on) {
+    tl.set("#caret", { opacity: on ? 1 : 0 }, t);
+  }
+  blinkEyes(tl, IDLE_BLINK);
 }
 
 /** Scene 4 (8-13 s): the cat, centred and large (applyFrame), squashes as each outfit lands. */
