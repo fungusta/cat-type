@@ -1302,6 +1302,8 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             "Show my cat while I type",
             "Keep the companion visible as you work.",
             "Soft fade",
+            "Animate my cat",
+            "Blinks, stomps, and item effects like dragon fire.",
             "Start Cat Type when I sign in",
             "Have the companion ready when your day starts.",
             "Today",
