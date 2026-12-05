@@ -22,6 +22,7 @@ TEST_MODULES = (
     "tests.test_behavior",
     "tests.test_settings",
     "tests.test_cat_artwork",
+    "tests.test_cat_animation",
     "tests.test_achievements",
     "tests.test_achievements_layout",
     "tests.test_accessory_artwork",
