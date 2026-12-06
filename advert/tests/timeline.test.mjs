@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ARRIVE_BEATS, burstAt, CARDS, DURATION, END_BEATS, LOOKS, LOOK_CHANGES, SCENES, STATS, TYPED_TEXT, UNLOCKS, frameState, pawFor, presses, soundCues } from "../src/timeline.mjs";
+import { ARRIVE_BEATS, burstAt, CARDS, DURATION, END_BEATS, LOOKS, LOOK_CHANGES, SCENES, STATS, TYPED_TEXT, UNLOCKS, cardsIn, cutDuration, cutTime, frameState, fullTime, pawFor, presses, soundCues } from "../src/timeline.mjs";
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
 
@@ -235,4 +235,35 @@ test("each paw's toe beans hide only while that paw is down", () => {
   const space = presses().find((p) => p.paw === "both");
   const both = frameState(space.t);
   assert.deepEqual([both.beansLeft, both.beansRight], [false, false]);
+});
+
+test("the full cut is the whole advert, unchanged", () => {
+  assert.equal(cutDuration("full"), DURATION);
+  for (const t of [0, 5, 18.5, 26.9]) assert.equal(fullTime("full", t), t);
+  assert.deepEqual(soundCues("full"), soundCues());
+  assert.deepEqual(cardsIn("full"), CARDS);
+});
+
+test("the short cut leaves out the track card and stats scene", () => {
+  assert.equal(cutDuration("short"), DURATION - 5);
+  assert.equal(fullTime("short", 17.99), 17.99);
+  assert.equal(fullTime("short", 18), SCENES.end[0]);
+  assert.equal(fullTime("short", cutDuration("short")), DURATION);
+  assert.equal(cutTime("short", 20), null);
+  assert.equal(cutTime("short", END_BEATS.cat), END_BEATS.cat - 5);
+  assert.deepEqual(cardsIn("short").map((card) => card.id), ["card-customise", "card-unlock"]);
+});
+
+test("the short cut's sounds are the full cut's, minus the stats scene, moved up", () => {
+  const short = soundCues("short");
+  const kept = soundCues().filter((cue) => cue.t < SCENES.cardTrack[0] || cue.t >= SCENES.end[0]);
+  assert.equal(short.length, kept.length);
+  short.forEach((cue, i) => assert.deepEqual(cue, { ...kept[i], t: cutTime("short", kept[i].t) }));
+  assert.ok(!short.some((cue) => cue.sound === "tick" || cue.sound === "whoosh" && cue.t >= 18 - 1e-9));
+  assert.deepEqual(short.filter((cue) => cue.sound === "pop").map((cue) => cue.t), [ARRIVE_BEATS.land, END_BEATS.cat - 5]);
+});
+
+test("unknown cuts are refused", () => {
+  assert.throws(() => cutDuration("long"), /unknown cut "long"/);
+  assert.throws(() => soundCues("long"), /unknown cut "long"/);
 });

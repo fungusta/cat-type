@@ -11,9 +11,13 @@
 // To add a scene, write a function that takes the timeline and add it to SCENES below.
 //
 // HyperFrames shows and hides the clips (#scene-stage and the .card sections) by their data-start.
+//
+// The page plays one cut of the advert (CUTS in timeline.mjs), named by #root's data-cut (the build
+// sets it; "full" if missing). The timeline above is always built in full-advert time; for a cut that
+// leaves stretches out, cutTimeline plays the kept stretches back to back.
 
 import { renderCat } from "../../site/js/cat.js";
-import { ARRIVE_BEATS, burstAt, CARDS, DURATION, END, END_BEATS, LOOKS, LOOK_CHANGES, SCENES as TIMES, STATS, TYPED_TEXT, UNLOCKS, WIDTH, frameState, presses } from "./timeline.mjs";
+import { ARRIVE_BEATS, burstAt, CARDS, CUTS, DURATION, END, END_BEATS, LOOKS, LOOK_CHANGES, SCENES as TIMES, STATS, TYPED_TEXT, UNLOCKS, WIDTH, cardsIn, cutDuration, cutTime, frameState, presses } from "./timeline.mjs";
 
 // Camera scale for the wide opening shot; 1 is the close shot the CSS lays out.
 const CAMERA_WIDE = 0.6;
@@ -49,6 +53,8 @@ const TILE_ART_PAD = 6;
 // Clear space each word card keeps on either side of the frame.
 const CARD_MARGIN = 120;
 
+const CUT = document.getElementById("root")?.dataset.cut ?? "full";
+
 let looks = [];
 let typed = null;
 let stage = {};
@@ -76,8 +82,9 @@ function applyCat(state, scene) {
     look.element.style.visibility = look.key === state.look ? "visible" : "hidden";
     look.pawLeft.style.transform = `scaleY(${1 - 0.34 * state.pawLeft})`;
     look.pawRight.style.transform = `scaleY(${1 - 0.34 * state.pawRight})`;
-    look.beansLeft.style.visibility = state.beansLeft ? "visible" : "hidden";
-    look.beansRight.style.visibility = state.beansRight ? "visible" : "hidden";
+    // "inherit", not "visible": a visible child would show through its hidden look.
+    look.beansLeft.style.visibility = state.beansLeft ? "inherit" : "hidden";
+    look.beansRight.style.visibility = state.beansRight ? "inherit" : "hidden";
     look.svg.classList.toggle("is-excited", state.excited);
   }
   const spot = CAT_SPOTS[scene] ?? HOME;
@@ -158,19 +165,20 @@ async function setup() {
   assertStatsFit();
 }
 
-/** Throws, naming it, unless the root, #scene-stage and #soundtrack each last DURATION seconds. */
+/** Throws, naming it, unless the root, #scene-stage and #soundtrack each last as long as the cut. */
 function assertDurations() {
+  const duration = cutDuration(CUT);
   for (const id of ["root", "scene-stage", "soundtrack"]) {
     const element = document.getElementById(id);
-    if (!element || Number(element.dataset.duration) !== DURATION) {
-      throw new Error(`#${id} must have data-duration="${DURATION}" (DURATION in timeline.mjs)`);
+    if (!element || Number(element.dataset.duration) !== duration) {
+      throw new Error(`#${id} must have data-duration="${duration}" for the ${CUT} cut (CUTS in timeline.mjs)`);
     }
   }
 }
 
-/** Puts each card's words into its section, checking the section's clip timing matches CARDS. */
+/** Puts each card's words into its section, checking the section's clip timing matches the cut's CARDS. */
 function fillCards() {
-  for (const card of CARDS) {
+  for (const card of cardsIn(CUT)) {
     const section = document.getElementById(card.id);
     if (!section || Number(section.dataset.start) !== card.start || Number(section.dataset.duration) !== card.duration) {
       throw new Error(`#${card.id} must be a .card clip with data-start="${card.start}" data-duration="${card.duration}"`);
@@ -192,7 +200,7 @@ function textWidth(element, text = element.textContent, withPadding = false) {
 function assertCardsFit() {
   const limit = WIDTH - 2 * CARD_MARGIN;
   const lines = [
-    ...CARDS.map((card) => [card.id, document.querySelector(`#${card.id} .card-text`)]),
+    ...cardsIn(CUT).map((card) => [card.id, document.querySelector(`#${card.id} .card-text`)]),
     ...["end-title", "end-line", "end-url"].map((id) => [id, document.getElementById(id)]),
   ];
   for (const [id, element] of lines) {
@@ -312,9 +320,9 @@ function pop(tl, target, at, squeezed, settle, press = 0.07) {
   tl.fromTo(target, squeezed, { scaleX: 1, scaleY: 1, ...quiet, duration: settle, ease: "back.out(3)" }, at + press);
 }
 
-/** Each card's words rise about 40 px and fade in as its clip starts. */
+/** Each card's words rise about 40 px and fade in as its clip starts (cards the cut shows only). */
 function cardWords(tl) {
-  for (const card of CARDS) {
+  for (const card of CARDS.filter((card) => cutTime(CUT, card.start) !== null)) {
     tl.fromTo(`#${card.id} .card-text`, { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 0.25, ease: "power2.out" }, card.start);
   }
 }
@@ -436,6 +444,24 @@ function endScene(tl) {
 
 const SCENES = [cardWords, arriveScene, typeScene, customiseScene, unlockScene, trackScene, endScene];
 
+/**
+ * The timeline the renderer seeks: the full one for the full cut, or one that scrubs the full
+ * timeline through each kept stretch in turn. Seeking it to any time, either way, leaves the full
+ * timeline at the matching full-advert time (later stretches render last going forward, earlier
+ * ones last going back).
+ */
+function cutTimeline(tl) {
+  const stretches = CUTS[CUT].keep;
+  if (stretches.length === 1 && stretches[0][0] === 0 && stretches[0][1] === DURATION) return tl;
+  const cut = gsap.timeline({ paused: true });
+  let at = 0;
+  for (const [from, to] of stretches) {
+    cut.add(tl.tweenFromTo(from, to, { ease: "none", immediateRender: false }), at);
+    at += to - from;
+  }
+  return cut;
+}
+
 async function main() {
   await setup();
   const tl = gsap.timeline({ paused: true });
@@ -444,7 +470,7 @@ async function main() {
   applyFrame(0);
   window.__advert = { applyFrame };
   window.__timelines = window.__timelines || {};
-  window.__timelines.advert = tl;
+  window.__timelines.advert = cutTimeline(tl);
 }
 
 main().catch((error) => {
