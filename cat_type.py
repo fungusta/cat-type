@@ -1842,7 +1842,7 @@ class CatTypeApp:
                 else None
             ),
         )
-        self._last_rendered_frame: tuple[str, str] | None = None
+        self._last_rendered_frame: tuple[str, FrameState] | None = None
         self._last_key_at = 0.0
         self._hook_failed = False
         self._last_debug_at = 0.0
