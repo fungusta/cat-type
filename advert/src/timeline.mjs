@@ -20,6 +20,15 @@ export const SCENES = {
   end: [23, 27],
 };
 
+// The advert comes in two cuts. Each keeps stretches of the full advert ([from, to) in full-advert
+// seconds) and plays them back to back. "short" leaves out the "Track your productivity." card and
+// the stats scene, so the end card follows the unlocks straight away. Everything else in this file
+// is in full-advert time; fullTime and cutTime convert.
+export const CUTS = {
+  full: { keep: [[0, 27]] },
+  short: { keep: [[0, 18], [23, 27]] },
+};
+
 export const CARDS = [
   { id: "card-customise", text: "Customise it.", start: 7, duration: 1 },
   { id: "card-unlock", text: "Unlock new outfits.", start: 13, duration: 1 },
@@ -281,7 +290,52 @@ export function frameState(t) {
   };
 }
 
-export function soundCues() {
+function keptStretches(cut) {
+  const stretches = CUTS[cut]?.keep;
+  if (!stretches) throw new Error(`unknown cut "${cut}"`);
+  return stretches;
+}
+
+/** How long a cut runs (s). */
+export function cutDuration(cut) {
+  return keptStretches(cut).reduce((sum, [from, to]) => sum + to - from, 0);
+}
+
+/** The full-advert time shown at time t of a cut. */
+export function fullTime(cut, t) {
+  let start = 0;
+  const stretches = keptStretches(cut);
+  for (const [i, [from, to]] of stretches.entries()) {
+    const end = start + to - from;
+    if (t < end || i === stretches.length - 1) return from + t - start;
+    start = end;
+  }
+}
+
+/** The time in a cut at which full-advert time t is shown, or null when the cut leaves t out. */
+export function cutTime(cut, t) {
+  let start = 0;
+  const stretches = keptStretches(cut);
+  for (const [i, [from, to]] of stretches.entries()) {
+    if (t >= from && (t < to || (i === stretches.length - 1 && t === to))) return start + t - from;
+    start += to - from;
+  }
+  return null;
+}
+
+/** The word cards a cut shows, each with its start moved to cut time. */
+export function cardsIn(cut) {
+  return CARDS.filter((card) => cutTime(cut, card.start) !== null).map((card) => ({ ...card, start: cutTime(cut, card.start) }));
+}
+
+/** Every sound cue of a cut, in cut time: cues the cut leaves out are dropped. */
+export function soundCues(cut = "full") {
+  return fullSoundCues()
+    .filter((cue) => cutTime(cut, cue.t) !== null)
+    .map((cue) => ({ ...cue, t: cutTime(cut, cue.t) }));
+}
+
+function fullSoundCues() {
   const sceneIndex = { type: 0, unlock: 0, track: 0 };
   const keyCues = presses().map((press) => {
     const index = sceneIndex[press.scene]++;

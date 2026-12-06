@@ -5,8 +5,11 @@
   "scripts": {
     "test": "node --test tests/",
     "build": "node scripts/build.mjs",
-    "snap": "DO_NOT_TRACK=1 hyperframes snapshot build --no-end --at",
-    "render": "DO_NOT_TRACK=1 hyperframes render build -o out/cat-type-advert.mp4 --fps 60 --quality high"
+    "snap": "DO_NOT_TRACK=1 hyperframes snapshot build/full --no-end --at",
+    "snap:short": "DO_NOT_TRACK=1 hyperframes snapshot build/short --no-end --at",
+    "render": "npm run render:full && npm run render:short",
+    "render:full": "DO_NOT_TRACK=1 hyperframes render build/full -o out/cat-type-advert.mp4 --fps 60 --quality high",
+    "render:short": "DO_NOT_TRACK=1 hyperframes render build/short -o out/cat-type-advert-short.mp4 --fps 60 --quality high"
   },
   "devDependencies": {
     "@fontsource/nunito": "^5.3.0",

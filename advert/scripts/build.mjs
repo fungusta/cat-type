@@ -1,5 +1,6 @@
-// Assembles the advert into a self-contained HyperFrames project: page, styles,
-// bundled script, GSAP, fonts, the cat artwork the advert uses and one soundtrack WAV.
+// Assembles the advert into self-contained HyperFrames projects, one per cut (CUTS in
+// src/timeline.mjs) in build/<cut>/: page, styles, bundled script, GSAP, fonts, the cat artwork the
+// advert uses and the cut's soundtrack WAV (lofi music under the sound effects).
 
 import { existsSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -7,9 +8,10 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
-import { DURATION, LOOKS, SAMPLE_RATE, UNLOCKS, soundCues } from "../src/timeline.mjs";
+import { CUTS, LOOKS, SAMPLE_RATE, UNLOCKS, cardsIn, cutDuration, soundCues } from "../src/timeline.mjs";
 import { encodeWav, mixCues, parseWav, peakTo, soften } from "../src/mix.mjs";
-import { SYNTHS } from "../src/sfx-synth.mjs";
+import { effectSounds, room } from "../src/effects.mjs";
+import { music } from "../src/music.mjs";
 
 const advertDir = fileURLToPath(new URL("../", import.meta.url));
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -18,7 +20,7 @@ const defaultOutDir = resolve(advertDir, "build");
 const modulesDir = join(advertDir, "node_modules");
 const RECORDED_SOUNDS = ["key-1", "key-2", "key-3", "key-4", "key-5", "key-6", "space"];
 // How much the recorded key clicks are softened before mixing (see soften in src/mix.mjs).
-const KEY_SOFTENING = { cutoffHz: 2500, attackMs: 4 };
+const KEY_SOFTENING = { cutoffHz: 1600, attackMs: 6 };
 // Every softened click is brought back to this peak, so KEY_GAIN alone sets how loud each one is.
 const KEY_PEAK = 0.8;
 const FONTS = ["nunito-latin-700-normal.woff2", "nunito-latin-800-normal.woff2"];
@@ -51,7 +53,7 @@ export function assertPublishable(looks, extraIds, catalog) {
   }
 }
 
-/** Builds the project into outDir (default advert/build) and returns its path. */
+/** Builds every cut into outDir/<cut> (outDir defaults to advert/build) and returns outDir. */
 export async function build({ outDir = defaultOutDir } = {}) {
   assertSafeOutDir(outDir);
   assertPublishable(LOOKS, UNLOCKS.map((unlock) => unlock.id), readCatalog(repoRoot));
@@ -62,14 +64,38 @@ export async function build({ outDir = defaultOutDir } = {}) {
   }
 
   await rm(out, { recursive: true, force: true });
-  for (const [from, to] of copies) {
-    await mkdir(dirname(join(out, to)), { recursive: true });
-    await copyFile(from, join(out, to));
+  const page = await readFile(join(srcDir, "index.html"), "utf8");
+  for (const cut of Object.keys(CUTS)) {
+    const cutDir = join(out, cut);
+    for (const [from, to] of copies) {
+      await mkdir(dirname(join(cutDir, to)), { recursive: true });
+      await copyFile(from, join(cutDir, to));
+    }
+    await writeFile(join(cutDir, "index.html"), pageFor(page, cut));
+    await esbuild.build({ entryPoints: [join(srcDir, "stage.js")], bundle: true, format: "iife", outfile: join(cutDir, "js/advert.js"), supported: { "template-literal": false }, logLevel: "warning" });
+    await mkdir(join(cutDir, "sfx"), { recursive: true });
+    await writeFile(join(cutDir, "sfx/soundtrack.wav"), await soundtrack(cut));
   }
-  await esbuild.build({ entryPoints: [join(srcDir, "stage.js")], bundle: true, format: "iife", outfile: join(out, "js/advert.js"), supported: { "template-literal": false }, logLevel: "warning" });
-  await mkdir(join(out, "sfx"), { recursive: true });
-  await writeFile(join(out, "sfx/soundtrack.wav"), await soundtrack());
   return out;
+}
+
+/**
+ * src/index.html (the full cut) adapted to a cut: the root names the cut, the root, #scene-stage and
+ * #soundtrack last the cut's length, and only the word cards the cut shows remain, at their cut-time
+ * starts. Throws if the page does not have the markup this expects.
+ */
+export function pageFor(html, cut) {
+  const duration = cutDuration(cut);
+  const shown = new Map(cardsIn(cut).map((card) => [card.id, card]));
+  const timed = /(id="(root|scene-stage|soundtrack)"[^>]*? data-duration=")[^"]*"/g;
+  if ([...html.matchAll(timed)].map((match) => match[2]).join() !== "root,scene-stage,soundtrack") {
+    throw new Error("src/index.html needs data-duration on #root, #scene-stage and #soundtrack");
+  }
+  return html
+    .replace(timed, `$1${duration}"`)
+    .replace('<div id="root"', `<div id="root" data-cut="${cut}"`)
+    .replace(/\n\s*<section class="clip card" id="([^"]+)"[^>]*>.*?<\/section>/g, (section, id) =>
+      shown.has(id) ? section.replace(/data-start="[^"]*"/, `data-start="${shown.get(id).start}"`) : "");
 }
 
 /** Throws unless outDir is exactly advert/build or a folder strictly inside the OS temp directory. Touches no files. */
@@ -90,7 +116,6 @@ function plannedCopies() {
   const cats = new Set(Object.values(LOOKS).map((look) => look.cat));
   const accessories = new Set([...Object.values(LOOKS).flatMap((look) => Object.values(look.outfit)), ...UNLOCKS.map((unlock) => unlock.id)]);
   return [
-    [join(srcDir, "index.html"), "index.html"],
     [join(srcDir, "advert.css"), "advert.css"],
     [join(modulesDir, "gsap/dist/gsap.min.js"), "js/gsap.min.js"],
     ...FONTS.map((font) => [join(modulesDir, "@fontsource/nunito/files", font), `fonts/${font}`]),
@@ -104,14 +129,20 @@ function recordedSound(name) {
   return join(advertDir, "sfx", `${name}.wav`);
 }
 
-/** Mixes every cue over the advert's duration into one PCM16 mono WAV. */
-async function soundtrack() {
-  const sounds = Object.fromEntries(Object.entries(SYNTHS).map(([name, synth]) => [name, synth()]));
+/**
+ * A cut's soundtrack as one PCM16 mono WAV: the sound effects (key clicks included) mixed and put
+ * through the room, with the music under them. mixCues scales the result down if it would clip.
+ */
+async function soundtrack(cut) {
+  const keys = {};
   for (const name of RECORDED_SOUNDS) {
     const file = recordedSound(name);
-    sounds[name] = peakTo(soften(parseWav(await readFile(file), file), { sampleRate: SAMPLE_RATE, ...KEY_SOFTENING }), KEY_PEAK);
+    keys[name] = peakTo(soften(parseWav(await readFile(file), file), { sampleRate: SAMPLE_RATE, ...KEY_SOFTENING }), KEY_PEAK);
   }
-  return encodeWav(mixCues(soundCues(), sounds, { sampleRate: SAMPLE_RATE, duration: DURATION }), SAMPLE_RATE);
+  const options = { sampleRate: SAMPLE_RATE, duration: cutDuration(cut) };
+  const { cues, sounds } = effectSounds(soundCues(cut), keys);
+  const effects = room(mixCues(cues, sounds, options));
+  return encodeWav(mixCues([{ t: 0, sound: "effects", gain: 1 }, { t: 0, sound: "music", gain: 1 }], { effects, music: music(cut) }, options), SAMPLE_RATE);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

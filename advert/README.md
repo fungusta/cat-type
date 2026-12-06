@@ -1,6 +1,6 @@
 # Cat Type advert
 
-This folder renders the 27-second Cat Type advert video (1920x1080, 60 fps MP4 with sound) using the [HyperFrames](https://hyperframes.heygen.com) CLI: an HTML page with a GSAP timeline is seeked frame by frame in headless Chrome and encoded with FFmpeg. It is separate from the desktop app and from `site/`.
+This folder renders the Cat Type advert (1920x1080, 60 fps MP4 with lofi music and sound effects) in two cuts: the full 27-second advert, and a 22-second short cut without the "Track your productivity." card and stats scene. It uses the [HyperFrames](https://hyperframes.heygen.com) CLI: an HTML page with a GSAP timeline is seeked frame by frame in headless Chrome and encoded with FFmpeg. It is separate from the desktop app and from `site/`.
 
 Run every command from this folder. You need Node and FFmpeg (`brew install ffmpeg`); HyperFrames uses the installed Google Chrome.
 
@@ -9,15 +9,15 @@ Run every command from this folder. You need Node and FFmpeg (`brew install ffmp
 | Command | What it does |
 | --- | --- |
 | `npm test` | Runs the unit tests in `tests/` (`node --test tests/`). |
-| `npm run build` | Builds the composition into `build/` (`node scripts/build.mjs`). |
-| `npm run snap -- 0.5,1.5` | Captures still PNGs of `build/` at the given seconds. |
-| `npm run render` | Renders `build/` to `out/cat-type-advert.mp4` at 60 fps, high quality. |
+| `npm run build` | Builds both cuts into `build/full/` and `build/short/` (`node scripts/build.mjs`). |
+| `npm run snap -- 0.5,1.5` | Captures still PNGs of the full cut at the given seconds (`npm run snap:short -- …` for the short cut, in its own seconds). |
+| `npm run render` | Renders both cuts at 60 fps, high quality: `out/cat-type-advert.mp4` (full) and `out/cat-type-advert-short.mp4` (short). `npm run render:full` or `render:short` renders one. |
 
 `build/`, `out/`, `renders/` and `node_modules/` are generated and never committed.
 
 ## Changing the advert
 
-Almost everything you might want to change is a constant near the top of `src/timeline.mjs`. Times are in seconds from the start of the video (0 to 27). After any change, rebuild and look at stills before re-rendering (see "Rebuild, preview and re-render" below).
+Almost everything you might want to change is a constant near the top of `src/timeline.mjs`. Times are in seconds from the start of the full advert (0 to 27), and the short cut follows automatically. After any change, rebuild and look at stills before re-rendering (see "Rebuild, preview and re-render" below).
 
 | To change | Edit | Notes |
 | --- | --- | --- |
@@ -28,7 +28,8 @@ Almost everything you might want to change is a constant near the top of `src/ti
 | Which outfit is worn when, and in what order | `CUSTOMISE_LOOKS`, `CUSTOMISE_PACE`, `LOOK_CHANGES` | The "Customise it." scene (8–13 s) runs through `CUSTOMISE_LOOKS` in order: add, remove or reorder looks there (no two cats in a row may share a colour, and no outfit may repeat). `CUSTOMISE_PACE` sets the first and last change and the `ratio` each gap shrinks by (below 1 = slow to fast). Every change gets a squash and a swap sound automatically. Outside that scene, `LOOK_CHANGES` lists `{ t, look }` in time order. |
 | The three unlocks (14–18 s) | `UNLOCKS` | `t`, accessory `id`, the name shown, and the keystroke `target`. The keystroke counter climbs from 0 at the start of the unlock scene through each `target` at its `t` (`COUNTER_POINTS` follows automatically), and each unlock gets a chime. |
 | The stats (19–23 s) | `STATS` | The seven daily bars (`week`, `labels`) and the all-time total; `today` (the last bar) and `last7` (the sum of the bars) follow from `week` automatically. The page stops with an error if a total is too wide for its box. |
-| Scene timing | `SCENES` | Start and end of each scene. Typing, bar and beat timings sit below it (`TYPE_START`, `TYPE_SPAN`, `UNLOCK_KEYS`, `TRACK_KEYS`, `STATS_FROM`, `STATS_TO`, `BAR_START`, `BAR_STAGGER`, `BAR_GROW`, `ARRIVE_BEATS`, `END_BEATS`). Changing the total length (`DURATION`, 27) also needs the three `data-duration="27"` values in `src/index.html`; the page stops with an error naming the element if one disagrees. |
+| The cuts | `CUTS` | Each cut keeps stretches of the full advert (`keep`, `[from, to)` in full-advert seconds) and plays them back to back; `short` keeps `[0, 18]` and `[23, 27]`. The build makes one project per cut, setting the page's lengths and dropping the word cards the cut leaves out, and the page plays the kept stretches in turn. A new cut also needs an arrangement in `ARRANGEMENTS` in `src/music.mjs`, so its music ends on its own final chord. |
+| Scene timing | `SCENES` | Start and end of each scene. Typing, bar and beat timings sit below it (`TYPE_START`, `TYPE_SPAN`, `UNLOCK_KEYS`, `TRACK_KEYS`, `STATS_FROM`, `STATS_TO`, `BAR_START`, `BAR_STAGGER`, `BAR_GROW`, `ARRIVE_BEATS`, `END_BEATS`). Changing the total length (`DURATION`, 27) also needs `CUTS` and the three `data-duration="27"` values in `src/index.html` (the build sets them for each cut from there); the page stops with an error naming the element if one disagrees. |
 
 ### Word card text size
 
@@ -36,34 +37,37 @@ The three word cards share one text size (150 px, `.card-text` in `src/advert.cs
 
 ### Sounds
 
-The soundtrack is mixed by `npm run build` into `build/sfx/soundtrack.wav` from the cue lists in `src/timeline.mjs`. Every sound is placed from the same constant the picture uses, so moving a beat moves its sound too.
+Each cut's soundtrack is mixed by `npm run build` into `build/<cut>/sfx/soundtrack.wav`: the sound effects, placed from the cue lists in `src/timeline.mjs`, with the music under them. Every effect is placed from the same constant the picture uses, so moving a beat moves its sound too.
 
-| Sound | File | Where its timing and volume live |
+**Music** (`src/music.mjs`): a lofi tune made in code (electric piano, soft bass, half-time drums, a little record crackle), original and licence-free. It is 120 BPM in C major with 2 s bars whose downbeats land just after the cards at 7 and 13 s and the end card. `MELODY` is the tune (one bar per line, in eighths), `ARRANGEMENTS` the chords and bars per cut (the short cut's bar 17 is a half bar that resolves as its end card arrives), and `music()` shapes the level: it dips to `TYPING_DIP` while the cat types and fades out over the last 1.4 s. `MUSIC_GAIN` sets how loud it sits under the effects.
+
+**Sound effects** (`src/effects.mjs`): soft instruments tuned to the music, all put through one small warm room (`room`) so they sound recorded in the same place.
+
+| Sound | Made from | Where its timing and volume live |
 | --- | --- | --- |
-| Key clicks (one per paw tap) | `sfx/key-1.wav` … `sfx/key-6.wav`, taken in turn | Follows the paw taps automatically. Volume per scene: `KEY_GAIN` (`type`, `unlock`, `track`). Softened at build time by `KEY_SOFTENING` in `scripts/build.mjs` (lower `cutoffHz` for a duller click, longer `attackMs` for a softer start). How busy the typing is: the `step` in `UNLOCK_KEYS` and `TRACK_KEYS` (seconds between clicks). |
+| Key clicks (one per paw tap) | `sfx/key-1.wav` … `sfx/key-6.wav`, taken in turn | Follows the paw taps automatically. Volume per scene: `KEY_GAIN` (`type`, `unlock`, `track`). Muffled at build time by `KEY_SOFTENING` in `scripts/build.mjs` (lower `cutoffHz` for a duller click, longer `attackMs` for a softer start). How busy the typing is: the `step` in `UNLOCK_KEYS` and `TRACK_KEYS` (seconds between clicks). |
 | Space bar (both paws) | `sfx/space.wav` | Every space in `TYPED_TEXT`; volume `KEY_GAIN.type`. |
-| Pop (cat arrives, end card) | made in `src/sfx-synth.mjs` (`pop`) | Follows `ARRIVE_BEATS.land` (the moment the cat lands after springing up) and `END_BEATS.cat` automatically (the same constants the cat's tweens use). |
-| Whoosh (each word card) | `src/sfx-synth.mjs` (`whoosh`) | Follows each card's `CARDS` `start` automatically. |
-| Swap (outfit changes) | `src/sfx-synth.mjs` (`swap`) | Follows the `LOOK_CHANGES` inside the customise scene automatically. |
-| Chime (each unlock) | `src/sfx-synth.mjs` (`chime`) | Follows `UNLOCKS` automatically. |
-| Tick (each stats bar) | `src/sfx-synth.mjs` (`tick`) | Follows `BAR_START` and `BAR_STAGGER` automatically. |
+| Pop (cat arrives, end card): a soft bloop sliding down onto C | `bloop` | Follows `ARRIVE_BEATS.land` and `END_BEATS.cat` automatically (the same constants the cat's tweens use). |
+| Swell (each word card): the card's chord played backwards, peaking on the beat | `swell`, `SWELL_CHORDS` | Follows each card's `CARDS` `start` automatically; starts `SWELL_LEAD` early. |
+| Swap (outfit changes): kalimba notes climbing a scale | `kalimba`, `SWAP_NOTES` | Follows the `LOOK_CHANGES` inside the customise scene automatically; quietens as it climbs (`SWAP_TAPER`). |
+| Chime (each unlock): a rolled vibraphone chord that lifts each time | `vibes`, `CHIME_CHORDS` | Follows `UNLOCKS` automatically. |
+| Tick (each stats bar): a rising kalimba run | `kalimba`, `TICK_NOTES` | Follows `BAR_START` and `BAR_STAGGER` automatically. |
 
-When a scene moves, these still have to move by hand: `SCENES`, `CARDS` plus the matching clip attributes in `src/index.html`, `LOOK_CHANGES`, `UNLOCKS`, the key schedules (`TYPE_START`, `UNLOCK_KEYS`, `TRACK_KEYS`), `END_BEATS`, and `CAT_SPOTS` in `src/stage.js` if a layout changes; then check stills.
+When a scene moves, these still have to move by hand: `SCENES`, `CARDS` plus the matching clip attributes in `src/index.html`, `LOOK_CHANGES`, `UNLOCKS`, the key schedules (`TYPE_START`, `UNLOCK_KEYS`, `TRACK_KEYS`), `END_BEATS`, `CUTS`, `CAT_SPOTS` in `src/stage.js` if a layout changes, and the music in `src/music.mjs` if the cards move off its downbeats; then check stills.
 
-Each `SCENE_CUES` row has a `gain` (1 is the sound's own level). To swap a key click, replace the file with a 48000 Hz mono 16-bit WAV (the build refuses anything else) and note its source in `SOUNDS.md`. If the mix gets too loud it is scaled down as a whole, so nothing clips.
+Each `SCENE_CUES` row has a `gain` (1 is the sound's own level), and `LEVEL` in `src/effects.mjs` scales each kind of sound. To swap a key click, replace the file with a 48000 Hz mono 16-bit WAV (the build refuses anything else) and note its source in `SOUNDS.md`. If the mix gets too loud it is scaled down as a whole, so nothing clips.
 
 ### Rebuild, preview and re-render
 
 1. `npm test` — the timeline checks.
-2. `npm run build` — rebuilds `build/` (page, artwork, soundtrack). Stops with a message if an outfit uses an unknown or secret accessory.
+2. `npm run build` — rebuilds `build/full/` and `build/short/` (page, artwork, soundtrack). Stops with a message if an outfit uses an unknown or secret accessory.
 3. `npm run snap -- 6.5,7.5,13.5 -o renders/check` — stills at the seconds you name, plus `contact-sheet.jpg`, in `renders/check/`. Open them to check the change before a full render.
-4. `npm run render` — writes `out/cat-type-advert.mp4` (about 1.5 minutes on an 8 GB Mac; see the low-memory note below).
-5. Optional sound check: `ffmpeg -y -i out/cat-type-advert.mp4 -ar 48000 -ac 1 -c:a pcm_s16le out/audio.wav && node scripts/check-sync.mjs out/audio.wav 1.5` prints when the first key click is heard after 1.5 s; it should be about `2.300`, when the first paw goes down. `node scripts/check-sync.mjs out/audio.wav 23.0` should print about `23.100` (the end-card pop).
+   For the short cut, `npm run snap:short -- 17.9,18.2 -o renders/check-short` (its seconds: the end card starts at 18).
+4. `npm run render` — writes `out/cat-type-advert.mp4` and `out/cat-type-advert-short.mp4` (about 1–1.5 minutes each on an 8 GB Mac; see the low-memory note below).
 
 ### Not done yet
 
 - An upright, phone-shaped (9:16) version. The advert is 1920x1080 only.
-- Music. The soundtrack is sound effects only.
 
 ## Snapshots
 
