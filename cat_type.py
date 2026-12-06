@@ -996,6 +996,7 @@ class AnimationState:
         self.hide_after = hide_after
         self.fade_seconds = min(max(0.0, fade_seconds), hide_after)
         self.last_key_at = 0.0
+        self._keep_until = float("-inf")
         self._tap_count = 0
         self._paw: PawAction = "left"
         self._recent: deque[float] = deque(maxlen=6)
@@ -1019,8 +1020,18 @@ class AnimationState:
         ) if paw == "alternate" else paw
         self._recent.append(now)
 
+    def keep_visible_until(self, until: float) -> None:
+        """Hold the cat at full strength until ``until`` (an animation's end)."""
+        self._keep_until = until
+
+    def _visible_until(self) -> float:
+        return max(
+            self.last_key_at + self.hide_after,
+            self._keep_until + self.fade_seconds,
+        )
+
     def is_visible(self, now: float) -> bool:
-        return self.last_key_at > 0 and now - self.last_key_at < self.hide_after
+        return self.last_key_at > 0 and now < self._visible_until()
 
     def opacity(self, now: float) -> float:
         if not self.is_visible(now):
@@ -1028,11 +1039,10 @@ class AnimationState:
         if self.fade_seconds == 0:
             return 1.0
 
-        elapsed = now - self.last_key_at
-        fade_starts_at = self.hide_after - self.fade_seconds
-        if elapsed <= fade_starts_at:
+        remaining = self._visible_until() - now
+        if remaining >= self.fade_seconds:
             return 1.0
-        return max(0.0, (self.hide_after - elapsed) / self.fade_seconds)
+        return max(0.0, remaining / self.fade_seconds)
 
     def frame_name(self, now: float) -> str:
         if now - self.last_key_at > 0.16:
@@ -3265,9 +3275,12 @@ class CatTypeApp:
         director = getattr(self, "director", None)
         if not self.settings.animations or director is None:
             return FrameState(pose=pose)
-        return director.frame_state(
+        state = director.frame_state(
             now, pose, fading=self.animation.opacity(now) < 1.0,
         )
+        # Whatever has started plays to its end before the cat fades away.
+        self.animation.keep_visible_until(director.busy_until())
+        return state
 
     def _render_animated_frame(self, variant: str, state: FrameState) -> ImageTk.PhotoImage:
         return ImageTk.PhotoImage(

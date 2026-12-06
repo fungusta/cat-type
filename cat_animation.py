@@ -41,6 +41,11 @@ TIMINGS = {
     "bob_every": 3.0,
     "bob": 0.4,
     "echo_delay": 0.15,
+    # Once started an animation always plays to its end; then it rests this
+    # long before it can start again.
+    "swing_cooldown": 0.2,
+    "stomp_cooldown": 0.25,
+    "oops_cooldown": 1.0,
 }
 
 # (sx, sy) scale about the cat's baseline centre (60, 102).
@@ -174,6 +179,7 @@ class AnimationDirector:
         self._stomp_at = float("-inf")
         self._blink_at = float("-inf")
         self._oops_at = float("-inf")
+        self._blink_waiting = False
         self._erases.clear()
         self._next_blink_at = now + self._rng.uniform(*TIMINGS["blink_every"])
         self._side = side
@@ -187,6 +193,14 @@ class AnimationDirector:
         self._last_fast = float("-inf")
         self._swing_at = float("-inf")
         self._swing_side = "right"
+        self._swing_ready_at = now
+        self._squash_ready_at = now + TIMINGS["pop_in"][-1][0]
+        self._oops_ready_at = now
+        self._bob_at = float("-inf")
+        self._next_bob_at = now + TIMINGS["bob_every"]
+        self._flutter_from: float | None = None
+        self._flutter_end = float("-inf")
+        self._fading = False
         self._next_every = {
             item: now + spec.value
             for item, spec in self._bursts.items()
@@ -199,25 +213,34 @@ class AnimationDirector:
             self._typed.append(now)
         while self._typed and now - self._typed[0] > TIMINGS["streak_window"]:
             self._typed.popleft()
-        self._swing_at = now
-        if gesture == "left":
-            self._swing_side = "left"
-        elif gesture in ("right", "erase"):
-            self._swing_side = "right"
+        if now >= self._swing_ready_at and not self._items_held(now):
+            # A swing plays out in full; keys during it or its cooldown
+            # neither restart it nor change its side.
+            if gesture == "left":
+                self._swing_side = "left"
+            elif gesture in ("right", "erase"):
+                self._swing_side = "right"
+            self._swing_at = now
+            self._swing_ready_at = now + TIMINGS["swing"][-1][0] + TIMINGS["swing_cooldown"]
         for item, spec in self._bursts.items():
             if spec.trigger == "keys" and self._keys % int(spec.value) == 0:
                 self._trigger(item, now)
             elif spec.trigger == "stomp" and gesture == "stomp":
                 self._trigger(item, now)
-        if gesture == "stomp":
+        if gesture == "stomp" and now >= self._squash_ready_at:
             self._stomp_at = now
+            self._squash_ready_at = now + TIMINGS["stomp"][-1][0] + TIMINGS["stomp_cooldown"]
         if gesture == "erase":
             self._erases.append(now)
             if (
                 len(self._erases) == TIMINGS["oops_keys"]
                 and now - self._erases[0] <= TIMINGS["oops_window"]
             ):
-                self._oops_at = now
+                if now >= self._oops_ready_at:
+                    # A blink already under way finishes first.
+                    start = max(now, self._blink_at + TIMINGS["blink"])
+                    self._oops_at = start
+                    self._oops_ready_at = start + TIMINGS["oops"] + TIMINGS["oops_cooldown"]
                 self._erases.clear()
         else:
             # Only an unbroken run of erasing counts as an oops.
@@ -227,20 +250,27 @@ class AnimationDirector:
         clock = self._clock if self._clock > float("-inf") else now
         elapsed = max(0.0, now - clock)
         self._clock = max(now, clock)
-        period = TIMINGS["flap_period_fast" if pose == "excited" else "flap_period"]
-        # Integrate the phase so a change of speed never jumps the wings.
-        self._flap_phase = (self._flap_phase + elapsed / period) % 1.0
-        burst, burst_frame = self._burst(now, pose, fading)
-        spec = ITEM_BURSTS.get(burst) if burst else None
-        eyes = self._eyes(now)
+        self._fading = fading
+        self._end_finished_burst(now)
+        self._track_triggers(now, pose)
+        playing = self._playing is not None
+        if not playing:
+            # Wings hold still at rest while a burst plays, then carry on.
+            period = TIMINGS["flap_period_fast" if pose == "excited" else "flap_period"]
+            self._flap_phase = (self._flap_phase + elapsed / period) % 1.0
+        eyes = self._eyes(now, hold=playing or fading)
         squash = self._squash(now)
-        motion = self._motion(now)
-        # Items rest through brief moments (a blink, a squash, a burst), so
-        # those few pictures don't multiply by every item position.
-        if burst or squash or eyes != "open":
-            motion = ()
-        if burst:
-            eyes = "open"
+        motion = self._motion(now, hold=self._items_held(now) or fading)
+        if (
+            not playing
+            and self._burst_ready(now)
+            and not motion
+            and eyes == "open"
+            and not self._echo_due(now)
+        ):
+            self._start_burst(now)
+        burst, burst_frame = self._burst(now)
+        spec = ITEM_BURSTS.get(burst) if burst else None
         return FrameState(
             pose=pose,
             eyes=eyes,
@@ -252,6 +282,28 @@ class AnimationDirector:
             side=self._side if burst else "right",
             below=self._below if burst else False,
         )
+
+    def busy_until(self) -> float:
+        """When everything already under way ends (endless flapping aside)."""
+        ends = [
+            self._appeared_at + TIMINGS["pop_in"][-1][0],
+            self._stomp_at + TIMINGS["stomp"][-1][0],
+            self._oops_at + TIMINGS["oops"],
+            self._blink_at + TIMINGS["blink"],
+        ]
+        kinds = {spec.kind for spec in self._motions.values()}
+        if "echo-blink" in kinds:
+            ends.append(self._blink_at + TIMINGS["echo_delay"] + TIMINGS["blink"])
+        if "swing" in kinds:
+            ends.append(self._swing_at + TIMINGS["swing"][-1][0])
+        if "bob" in kinds:
+            ends.append(self._bob_at + TIMINGS["bob"])
+        if self._flutter_from is not None:
+            ends.append(self._flutter_end)
+        if self._playing is not None:
+            item, started = self._playing
+            ends.append(started + ITEM_BURSTS[item].frames / TIMINGS["burst_fps"])
+        return max(ends)
 
     def likely_states(self) -> tuple[FrameState, ...]:
         states = [
@@ -294,36 +346,47 @@ class AnimationDirector:
         # A fresh trigger restarts the wait.
         self._pending[item] = now
 
-    def _burst(self, now: float, pose: str, fading: bool) -> tuple[str | None, int]:
-        self._track_triggers(now, pose)
-        fps = TIMINGS["burst_fps"]
-        if self._playing is not None:
-            item, started = self._playing
-            frame = int((now - started) * fps)
-            if frame < ITEM_BURSTS[item].frames:
-                return item, max(0, frame)
+    def _end_finished_burst(self, now: float) -> None:
+        if self._playing is None:
+            return
+        item, started = self._playing
+        ends_at = started + ITEM_BURSTS[item].frames / TIMINGS["burst_fps"]
+        if now >= ends_at:
             self._playing = None
-            self._last_burst_end = started + ITEM_BURSTS[item].frames / fps
+            self._last_burst_end = ends_at
+
+    def _burst_ready(self, now: float) -> bool:
+        """A waiting burst could start now, once items and eyes are at rest."""
         for item, at in list(self._pending.items()):
             if now - at > TIMINGS["burst_wait"]:
                 # A burst that missed its turn goes first next time.
                 del self._pending[item]
                 self._dropped.add(item)
         popping_in = now - self._appeared_at < TIMINGS["pop_in"][-1][0]
-        if (
-            not self._pending
-            or fading
-            or popping_in
-            or now - self._last_burst_end < TIMINGS["burst_gap"]
-        ):
-            return None, 0
+        return bool(
+            self._pending
+            and not self._fading
+            and not popping_in
+            and now - self._last_burst_end >= TIMINGS["burst_gap"]
+        )
+
+    def _items_held(self, now: float) -> bool:
+        """Items start no new motion while a burst plays or is about to."""
+        return self._playing is not None or self._burst_ready(now)
+
+    def _start_burst(self, now: float) -> None:
         item = min(self._pending, key=lambda i: (i not in self._dropped, BURST_PRIORITY.index(i)))
         del self._pending[item]
         self._dropped.discard(item)
         spec = ITEM_BURSTS[item]
         self._playing = (item, now)
-        self._cooldown_until[item] = now + spec.frames / fps + spec.cooldown
-        return item, 0
+        self._cooldown_until[item] = now + spec.frames / TIMINGS["burst_fps"] + spec.cooldown
+
+    def _burst(self, now: float) -> tuple[str | None, int]:
+        if self._playing is None:
+            return None, 0
+        item, started = self._playing
+        return item, max(0, int((now - started) * TIMINGS["burst_fps"]))
 
     def _track_triggers(self, now: float, pose: str) -> None:
         if pose == "excited":
@@ -346,22 +409,25 @@ class AnimationDirector:
                 self._trigger(item, now)
                 self._next_every[item] = now + spec.value
 
-    def _motion(self, now: float) -> tuple[tuple[str, int], ...]:
+    def _motion(self, now: float, *, hold: bool) -> tuple[tuple[str, int], ...]:
+        """Item frames. ``hold`` stops new motions starting; ones under way finish."""
         frames = []
         for slot, spec in self._motions.items():
             frame = 0
             if spec.kind == "flap":
                 frame = int(self._flap_phase * spec.frames) % spec.frames
             elif spec.kind == "flutter":
-                if now - self._last_fast < TIMINGS["flutter_hold"]:
-                    frame = 1 + int(now / TIMINGS["flutter_step"]) % 2
+                frame = self._flutter(now, hold=hold)
             elif spec.kind == "swing":
                 size = _step(TIMINGS["swing"], now - self._swing_at)
                 if size:
                     frame = SWING_FRAMES[(self._swing_side, size)]
             elif spec.kind == "bob":
-                elapsed = now - self._appeared_at
-                if elapsed >= TIMINGS["bob_every"] and elapsed % TIMINGS["bob_every"] < TIMINGS["bob"]:
+                if now >= self._next_bob_at and not hold and now - self._bob_at >= TIMINGS["bob"]:
+                    late = now - self._next_bob_at
+                    self._bob_at = self._next_bob_at if late < TIMINGS["bob"] else now
+                    self._next_bob_at = self._bob_at + TIMINGS["bob_every"]
+                if 0 <= now - self._bob_at < TIMINGS["bob"]:
                     frame = 1
             elif spec.kind == "echo-blink":
                 since = now - self._blink_at - TIMINGS["echo_delay"]
@@ -371,12 +437,45 @@ class AnimationDirector:
                 frames.append((slot, frame))
         return tuple(frames)
 
-    def _eyes(self, now: float) -> str:
+    def _flutter(self, now: float, *, hold: bool) -> int:
+        """Whole flutter cycles while typing fast; the last one always finishes."""
+        step = TIMINGS["flutter_step"]
+        cycle = 2 * step
+        if self._flutter_from is not None and now >= self._flutter_end:
+            self._flutter_from = None
+        if now - self._last_fast < TIMINGS["flutter_hold"] and not hold:
+            if self._flutter_from is None:
+                self._flutter_from = now
+            whole = int((now - self._flutter_from) / cycle) + 1
+            self._flutter_end = self._flutter_from + whole * cycle
+        if self._flutter_from is None:
+            return 0
+        return 1 + int((now - self._flutter_from) / step) % 2
+
+    def _echo_due(self, now: float) -> bool:
+        if "echo-blink" not in {spec.kind for spec in self._motions.values()}:
+            return False
+        return now - self._blink_at < TIMINGS["echo_delay"] + TIMINGS["blink"]
+
+    def _eyes(self, now: float, *, hold: bool) -> str:
         if 0 <= now - self._oops_at < TIMINGS["oops"]:
             return "oops"
-        while now >= self._next_blink_at:
-            self._blink_at = self._next_blink_at
-            self._next_blink_at = self._blink_at + self._rng.uniform(*TIMINGS["blink_every"])
+        if 0 <= now - self._blink_at < TIMINGS["blink"]:
+            return "blink"
+        if now < self._next_blink_at:
+            return "open"
+        if hold or now < self._oops_at + TIMINGS["oops"]:
+            # A blink waits while a burst plays, the cat fades, or an oops is due.
+            self._blink_waiting = True
+            return "open"
+        if self._blink_waiting:
+            self._blink_waiting = False
+            self._blink_at = now
+            self._next_blink_at = now + self._rng.uniform(*TIMINGS["blink_every"])
+        else:
+            while now >= self._next_blink_at:
+                self._blink_at = self._next_blink_at
+                self._next_blink_at = self._blink_at + self._rng.uniform(*TIMINGS["blink_every"])
         if 0 <= now - self._blink_at < TIMINGS["blink"]:
             return "blink"
         return "open"
