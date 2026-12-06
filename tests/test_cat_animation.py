@@ -31,13 +31,22 @@ class CatAnimationTests(unittest.TestCase):
             [1, 2, 3, 0],
         )
 
-    def test_stomp_squashes_and_overrides_pop_in(self):
+    def test_stomp_squashes_then_settles(self):
+        d = director()
+        d.appear(10.0)
+        d.record_key(11.0, "stomp")
+        self.assertEqual(d.frame_state(11.01, "excited", fading=False).squash, 4)
+        self.assertEqual(d.frame_state(11.1, "excited", fading=False).squash, 3)
+        self.assertEqual(d.frame_state(11.2, "idle", fading=False).squash, 0)
+
+    def test_enter_during_the_pop_in_lets_the_pop_in_finish(self):
         d = director()
         d.appear(10.0)
         d.record_key(10.05, "stomp")
-        self.assertEqual(d.frame_state(10.06, "excited", fading=False).squash, 4)
-        self.assertEqual(d.frame_state(10.15, "excited", fading=False).squash, 3)
-        self.assertEqual(d.frame_state(10.25, "idle", fading=False).squash, 0)
+        self.assertEqual(
+            [d.frame_state(10.0 + t, "excited", fading=False).squash for t in (0.07, 0.13, 0.2)],
+            [2, 3, 0],
+        )
 
     def test_blink_happens_within_the_window_and_lasts_120ms(self):
         d = director()
@@ -144,7 +153,7 @@ class ItemMotionTests(unittest.TestCase):
         d.record_key(12.0, "erase")
         self.assertEqual(frame(12.05), 3)
         d.record_key(13.0, "stomp")
-        self.assertEqual([frame(13.05), frame(13.2)], [0, 4], "rests during the squash, keeps its side")
+        self.assertEqual([frame(13.05), frame(13.2)], [3, 4], "keeps swinging through the squash")
 
     def test_clips_swing_like_the_bell(self):
         for item in ("leaf-sprout", "daisy-clip", "sunflower-clip"):
@@ -169,16 +178,14 @@ class ItemMotionTests(unittest.TestCase):
         self.assertEqual(frog[round(blink + 0.2, 2)], 1)
         self.assertEqual(frog[round(blink + 0.4, 2)], 0)
 
-    def test_items_rest_during_blinks_squashes_and_bursts(self):
+    def test_items_rest_and_eyes_stay_open_during_bursts(self):
         d = director({"back": "dragon-wings", "neck": "bell-collar"})
         d.appear(10.0)
         seen = [s for _, s in scan(d, 10.0, 16.0)]
         seen += [s for _, s in fast_typing(d, 16.0, 3.0, step=0.05)]
         for s in seen:
-            if s.burst or s.squash or s.eyes != "open":
-                self.assertEqual(s.motion, (), s)
             if s.burst:
-                self.assertEqual(s.eyes, "open", s)
+                self.assertEqual((s.motion, s.eyes), ((), "open"), s)
         self.assertTrue(any(s.burst for s in seen) and any(s.eyes == "blink" for s in seen))
 
     def test_likely_states_cover_squashes_oops_and_bursts_in_every_pose(self):
@@ -369,3 +376,145 @@ class BurstTests(unittest.TestCase):
                 starts.append(round(t, 2))
             previous = burst
         self.assertEqual(starts, [14.0, 18.0, 22.0])
+
+
+def typing(d, start, seconds, gap, pose="tap-left", gestures=("left", "right"), step=0.01):
+    """Type a key every ``gap`` seconds and sample every ``step``; returns (t, state)."""
+    states, t, next_key, n = [], start, start, 0
+    while t < start + seconds:
+        if t >= next_key:
+            d.record_key(t, gestures[n % len(gestures)])
+            n += 1
+            next_key = round(next_key + gap, 6)
+        states.append((t, d.frame_state(t, pose, fading=False)))
+        t = round(t + step, 6)
+    return states
+
+
+def runs(states, value):
+    """Lengths (in samples) of each unbroken run where value(state) is truthy."""
+    lengths, count = [], 0
+    for _, state in states:
+        if value(state):
+            count += 1
+        elif count:
+            lengths.append(count)
+            count = 0
+    return lengths
+
+
+class RunToCompletionTests(unittest.TestCase):
+    """Once an animation starts, nothing cuts it short; then it cools down."""
+
+    def test_more_typing_never_restarts_a_swing(self):
+        d = director({"neck": "bell-collar"})
+        d.appear(10.0)
+        frame = lambda t: dict(d.frame_state(t, "tap-left", fading=False).motion).get("neck", 0)
+        d.record_key(11.0, "left")
+        self.assertEqual(frame(11.05), 1)
+        d.record_key(11.08, "right")
+        self.assertEqual([frame(11.09), frame(11.2), frame(11.31)], [1, 2, 0], "the first swing finishes")
+
+    def test_a_swing_cools_down_before_the_next(self):
+        d = director({"neck": "bell-collar"})
+        d.appear(10.0)
+        frame = lambda t: dict(d.frame_state(t, "tap-left", fading=False).motion).get("neck", 0)
+        d.record_key(11.0, "left")
+        frame(11.31)
+        d.record_key(11.4, "right")
+        self.assertEqual(frame(11.42), 0, "still cooling down")
+        d.record_key(11.55, "right")
+        self.assertEqual(frame(11.57), 3)
+
+    def test_steady_typing_only_shows_whole_swings(self):
+        for gap in (0.06, 0.13, 0.25, 0.4):
+            with self.subTest(gap=gap):
+                d = director({"neck": "bell-collar", "ears": "daisy-clip"})
+                d.appear(10.0)
+                states = typing(d, 10.3, 6.0, gap)
+                for slot in ("neck", "ears"):
+                    swings = runs(states, lambda s: dict(s.motion).get(slot, 0))
+                    self.assertTrue(swings)
+                    self.assertTrue(all(29 <= n <= 31 for n in swings), (slot, swings))
+
+    def test_a_stomp_finishes_before_another_and_then_cools_down(self):
+        d = director()
+        d.appear(10.0)
+        squash = lambda t: d.frame_state(t, "excited", fading=False).squash
+        d.record_key(11.0, "stomp")
+        d.record_key(11.1, "stomp")
+        self.assertEqual([squash(11.12), squash(11.17)], [3, 0], "the second Enter did not restart it")
+        d.record_key(11.3, "stomp")
+        self.assertEqual(squash(11.31), 0, "still cooling down")
+        d.record_key(11.45, "stomp")
+        self.assertEqual(squash(11.46), 4)
+
+    def test_oops_plays_once_in_full_then_cools_down(self):
+        d = director()
+        d.appear(10.0)
+        eyes = lambda t: d.frame_state(t, "idle", fading=False).eyes
+        for t in (11.0, 11.1, 11.2, 11.3):
+            d.record_key(t, "erase")
+        for t in (11.4, 11.5, 11.6, 11.7):
+            d.record_key(t, "erase")
+        self.assertEqual([eyes(11.85), eyes(11.95)], ["oops", "open"], "not extended by more Backspaces")
+        for t in (12.1, 12.2, 12.3, 12.4):
+            d.record_key(t, "erase")
+        self.assertNotEqual(eyes(12.45), "oops", "still cooling down")
+        for t in (13.0, 13.1, 13.2, 13.3):
+            d.record_key(t, "erase")
+        self.assertEqual(eyes(13.35), "oops")
+
+    def test_items_keep_moving_through_blinks_and_squashes(self):
+        d = director({"back": "dragon-wings", "neck": "bell-collar"})
+        d.appear(10.0)
+        states = [s for _, s in scan(d, 10.0, 16.0)]
+        self.assertTrue(any(s.eyes == "blink" and dict(s.motion).get("back") for s in states))
+        d.record_key(16.5, "left")
+        d.record_key(16.55, "stomp")
+        s = d.frame_state(16.56, "excited", fading=False)
+        self.assertEqual((s.squash, dict(s.motion).get("neck")), (4, 1))
+
+    def test_wings_finish_each_beat_and_bursts_wait_for_them(self):
+        d = director({"back": "dragon-wings"})
+        d.appear(10.0)
+        states = typing(d, 10.3, 12.0, 0.13, pose="excited")
+        self.assertTrue(any(s.burst for _, s in states))
+        frames = [dict(s.motion).get("back", 0) for _, s in states]
+        for before, after in zip(frames, frames[1:]):
+            self.assertIn(after, (before, (before + 1) % 4), "the wings never snap back mid-beat")
+        for (_, before), (_, after) in zip(states, states[1:]):
+            if after.burst and not before.burst:
+                self.assertEqual(after.motion, (), "a burst starts with the wings at rest")
+                self.assertIn(before.motion, ((), (("back", 3),)), "after a finished beat")
+
+    def test_a_cape_finishes_its_flutter_and_a_glint_still_gets_its_turn(self):
+        d = director({"back": "royal-cape", "hat": "crown"})
+        d.appear(10.0)
+        states = typing(d, 10.3, 12.0, 0.06, pose="excited")
+        flutters = runs(states, lambda s: dict(s.motion).get("back", 0))
+        self.assertTrue(flutters)
+        self.assertTrue(all(n % 20 in (0, 1, 19) for n in flutters), flutters)
+        self.assertTrue(any(s.burst == "crown" for _, s in states), "the glint is not starved")
+
+    def test_bobs_and_frog_blinks_play_whole(self):
+        d = director({"back": "fishing-rod", "hat": "frog-hat"})
+        d.appear(10.0)
+        states = list(scan(d, 10.0, 30.0))
+        bobs = runs(states, lambda s: dict(s.motion).get("back", 0))
+        frogs = runs(states, lambda s: dict(s.motion).get("hat", 0))
+        self.assertTrue(bobs and frogs)
+        self.assertTrue(all(39 <= n <= 41 for n in bobs), bobs)
+        self.assertTrue(all(11 <= n <= 13 for n in frogs), frogs)
+
+    def test_busy_until_covers_a_playing_burst_but_not_endless_flapping(self):
+        d = director({"back": "dragon-wings"})
+        d.appear(10.0)
+        self.assertLess(d.busy_until(), 10.5, "flapping alone never keeps the cat up")
+        states = typing(d, 10.3, 6.0, 0.13, pose="excited")
+        start = next(t for t, s in states if s.burst)
+        d2 = director({"back": "dragon-wings"})
+        d2.appear(10.0)
+        for t, _ in typing(d2, 10.3, start - 10.3 + 0.011, 0.13, pose="excited"):
+            pass
+        self.assertGreaterEqual(d2.busy_until(), start + 8 / 12 - 0.02)

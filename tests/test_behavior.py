@@ -779,11 +779,25 @@ class OverlayAnimationWiringTests(unittest.TestCase):
     def test_frame_state_follows_the_director(self) -> None:
         app = self.make_app()
         app.director.appear(10.0)
-        app.animation.record_key(10.0, "stomp")
-        app.director.record_key(10.0, "stomp")
+        app.animation.record_key(11.0, "stomp")
+        app.director.record_key(11.0, "stomp")
         self.assertEqual(
-            app._frame_state(10.01), FrameState(pose="excited", squash=4)
+            app._frame_state(11.01), FrameState(pose="excited", squash=4)
         )
+
+    def test_the_cat_stays_up_until_a_started_burst_finishes(self) -> None:
+        app = self.make_app()
+        app.animation = AnimationState(hide_after=0.3, fade_seconds=0.2)
+        app.director = AnimationDirector({"hat": "wizard-hat"})
+        app.director.appear(10.0)
+        app.animation.record_key(11.6, "stomp")
+        app.director.record_key(11.6, "stomp")
+        self.assertEqual(app._frame_state(11.6).burst, "wizard-hat")
+        # Without a keep the cat fades at 11.7 and hides at 11.9; the
+        # sparkles (6 frames at 12 fps) end at 12.1.
+        self.assertEqual(app.animation.opacity(12.05), 1.0)
+        self.assertTrue(app.animation.is_visible(12.2))
+        self.assertFalse(app.animation.is_visible(12.35))
 
     def test_frame_state_is_still_when_animations_are_off(self) -> None:
         app = self.make_app(animations=False)
@@ -1443,6 +1457,23 @@ class OverlayPositionTests(unittest.TestCase):
 
 
 class AnimationStateTests(unittest.TestCase):
+    def test_keep_visible_until_delays_the_fade_and_hide(self) -> None:
+        animation = AnimationState(hide_after=0.9, fade_seconds=0.35)
+        animation.record_key(10.0, "left")
+        animation.keep_visible_until(11.5)
+        self.assertEqual(animation.opacity(11.4), 1.0)
+        self.assertTrue(animation.is_visible(11.8))
+        self.assertLess(animation.opacity(11.7), 1.0)
+        self.assertFalse(animation.is_visible(11.86))
+
+    def test_keep_visible_until_never_shortens_the_normal_hold(self) -> None:
+        animation = AnimationState(hide_after=0.9, fade_seconds=0.35)
+        animation.record_key(10.0, "left")
+        animation.keep_visible_until(10.1)
+        self.assertEqual(animation.opacity(10.5), 1.0)
+        self.assertTrue(animation.is_visible(10.85))
+        self.assertFalse(animation.is_visible(10.95))
+
     def test_startup_feedback_does_not_count_toward_rapid_typing(self) -> None:
         animation = AnimationState()
         animation.show_startup(1.0)
