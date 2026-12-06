@@ -78,6 +78,15 @@ class AppSettingsTests(unittest.TestCase):
                 "columns",
             )
 
+    def test_animations_setting_defaults_on_and_round_trips(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.json"
+            path.write_text('{"enabled": true}', encoding="utf-8")
+            self.assertTrue(SettingsStore(path).load().animations)
+            SettingsStore(path).save(AppSettings(animations=False))
+            self.assertFalse(SettingsStore(path).load().animations)
+        self.assertIs(AppSettings(animations=0).normalized().animations, False)
+
     def test_store_round_trips_vector_cat_style(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "settings.json"

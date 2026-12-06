@@ -261,6 +261,11 @@ class AccessoryArtworkTests(unittest.TestCase):
         self.assertIn('project_root / "assets" / "accessories"', spec)
         self.assertIn('"assets/accessories"', spec)
 
+    def test_packaging_includes_effect_vectors(self):
+        spec = (ASSETS.parent / "CatType.spec").read_text(encoding="utf-8")
+        self.assertIn('project_root / "assets" / "effects"', spec)
+        self.assertIn('"assets/effects"', spec)
+
     def test_hat_composes_above_glasses(self):
         import cat_artwork as art
 

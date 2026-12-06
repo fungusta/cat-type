@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 from PIL import Image, ImageTk
 from cat_settings import AppSettings
-from cat_artwork import load_frame
+from cat_artwork import load_frame, overlay_geometry
 from achievements import AchievementStore
 
 if sys.platform == "win32":
@@ -74,19 +74,28 @@ class OverlayRenderingTests(unittest.TestCase):
                     self.assertEqual((app.settings.hat, app.settings.glasses), ("crown", "round-glasses"))
                     size = round(120 * percent / 100)
                     displayed = ImageTk.getimage(app.frames["white"]["idle"]).convert("RGBA")
+                    outfit = {"hat": "crown", "glasses": "round-glasses"}
                     expected = load_frame(
                         ASSETS_ROOT, "white", "idle", size, color_key_safe=True,
-                        hat="crown", glasses="round-glasses",
+                        margin=True, **outfit,
                     )
                     self.assertEqual(displayed.tobytes(), expected.tobytes())
                     now = time.monotonic()
                     app.animation.record_key(now)
                     app._show(CaretSnapshot(now, ScreenRect(400, 300, 402, 320), "outfit-test"), now)
                     app.root.update()
-                    capture = self._capture_window(app.root.winfo_id(), size, size)
+                    # The window shows the animation state the app chose (the
+                    # pop-in squash on first appearance), margin included.
+                    _, state = app._last_rendered_frame
+                    expected = load_frame(
+                        ASSETS_ROOT, "white", state.pose, size, color_key_safe=True,
+                        margin=True, state=state, **outfit,
+                    )
+                    g = overlay_geometry(size)
+                    capture = self._capture_window(app.root.winfo_id(), g.width, g.height)
                     # Compare interior opaque crown pixels in the actual native window.
                     gold_pixels = [
-                        (index % size, index // size)
+                        (index % g.width, index // g.width)
                         for index, (red, green, blue, alpha) in enumerate(_pixel_data(expected))
                         if alpha == 255 and red > 200 and 100 < green < 230 and blue < 100
                     ]
@@ -110,15 +119,17 @@ class OverlayRenderingTests(unittest.TestCase):
                         snapshot = CaretSnapshot(at, ScreenRect(400, 300, 402, 320), "vector-test")
                         app._show(snapshot, at)
                         app.root.update()
-                        self.assertEqual(app._last_rendered_frame, (variant, expected))
-                        capture = self._capture_window(app.root.winfo_id(), 120, 120)
+                        rendered_variant, state = app._last_rendered_frame
+                        self.assertEqual((rendered_variant, state.pose), (variant, expected))
+                        capture = self._capture_window(app.root.winfo_id(), app.frame_width, app.frame_height)
                         coat = load_frame(ASSETS_ROOT, variant, expected, 120).getpixel((60, 50))[:3]
                         self.assertGreater(sum(pixel == coat for pixel in _pixel_data(capture)), 1000)
                         self._assert_no_green_fringe(capture)
                         captures[expected] = capture.tobytes()
                     self.assertEqual(len(set(captures.values())), 3)
                     app._show(snapshot, at + 0.2)
-                    self.assertEqual(app._last_rendered_frame, (variant, "idle"))
+                    rendered_variant, state = app._last_rendered_frame
+                    self.assertEqual((rendered_variant, state.pose), (variant, "idle"))
                     app._show(snapshot, at + 1.325)
                     self.assertAlmostEqual(float(app.root.wm_attributes("-alpha")), 0.5, places=1)
                 finally:
@@ -134,12 +145,17 @@ class OverlayRenderingTests(unittest.TestCase):
                     app._show(CaretSnapshot(now, ScreenRect(400, 300, 402, 320), "vector-size"), now)
                     app.root.update()
                     size = round(120 * percent / 100)
-                    self.assertEqual((app.frame_width, app.frame_height), (size, size))
-                    self.assertEqual(app.label.cget("image"), str(app.frames["white"]["tap-left"]))
+                    g = overlay_geometry(size)
+                    self.assertEqual((app.frame_width, app.frame_height), (g.width, g.height))
+                    _, state = app._last_rendered_frame
+                    self.assertEqual(state.pose, "tap-left")
+                    self.assertEqual(app.label.cget("image"), str(app._overlay_image("white", state)))
                     hwnd = app.root.winfo_id()
                     style = win32gui.GetWindowLong(hwnd, -20)
                     self.assertTrue(style & 0x20, "SVG overlay must let mouse input pass through")
-                    self._assert_no_green_fringe(self._capture_window(app.root.winfo_id(), size, size))
+                    self._assert_no_green_fringe(
+                        self._capture_window(app.root.winfo_id(), g.width, g.height)
+                    )
                 finally:
                     self._close_app(app)
 
@@ -168,7 +184,8 @@ class OverlayRenderingTests(unittest.TestCase):
                 now,
             )
             self.assertEqual(app._active_variant, "gray")
-            self.assertEqual((app.frame_width, app.frame_height), (120, 120))
+            g = overlay_geometry(120)
+            self.assertEqual((app.frame_width, app.frame_height), (g.width, g.height))
 
             app._hide()
             app.animation.record_key(now + 2.0)

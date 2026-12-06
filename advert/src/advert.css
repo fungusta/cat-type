@@ -86,13 +86,31 @@ html, body { margin: 0; background: var(--cream); }
 }
 
 /* The ghost holds the whole sentence so the line is centred on its final width; the live text types over it from the left. */
+/* Burst lines that shoot out round the cat as it lands; stage.js draws them for each frame. */
+#burst {
+  position: absolute;
+  inset: 0;
+  width: 1920px;
+  height: 1080px;
+  overflow: visible;
+}
+
+.burst-line {
+  stroke: #302a33;
+  stroke-linecap: round;
+}
+
+.burst-dot {
+  fill: #ef6f95;
+}
+
 #typed-line {
   position: absolute;
   top: 780px;
   left: 50%;
   transform: translateX(-50%);
   display: grid;
-  font-size: 72px;
+  font-size: 110px;
   font-weight: 800;
   line-height: 1.2;
   white-space: pre;

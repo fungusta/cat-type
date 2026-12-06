@@ -21,7 +21,13 @@ from cat_type import (
     classify_portable_key,
     classify_windows_key,
     choose_overlay_position,
+    overlay_window_position,
+    burst_direction,
 )
+from cat_animation import AnimationDirector, FrameState
+from overlay_frames import FrameCache
+from cat_artwork import overlay_geometry
+from cat_settings import VALID_PLACEMENTS
 from macos_pointer import RecentPointerClick
 from usage_metrics import UsageMetrics
 
@@ -81,6 +87,20 @@ class KeyboardClassificationTests(unittest.TestCase):
         for key, expected in cases:
             with self.subTest(key=vars(key)):
                 self.assertEqual(classify_portable_key(key), expected)
+
+    def test_enter_and_backspace_are_gestures_not_key_names(self) -> None:
+        self.assertEqual(classify_windows_key(0x0D), "stomp")
+        self.assertEqual(classify_windows_key(0x08), "erase")
+        self.assertEqual(classify_portable_key(FakePortableKey(name="enter")), "stomp")
+        self.assertEqual(classify_portable_key(FakePortableKey(char="\r")), "stomp")
+        self.assertEqual(classify_portable_key(FakePortableKey(name="backspace")), "erase")
+
+    def test_gestures_map_onto_existing_poses(self) -> None:
+        state = AnimationState()
+        state.record_key(1.0, "stomp")
+        self.assertEqual(state.frame_name(1.01), "excited")
+        state.record_key(2.0, "erase")
+        self.assertEqual(state.frame_name(2.01), "tap-right")
 
     def test_shifted_semicolon_stays_on_the_right(self) -> None:
         self.assertEqual(
@@ -747,6 +767,102 @@ class CatTypeKeyActivityTests(unittest.TestCase):
         )
 
 
+class OverlayAnimationWiringTests(unittest.TestCase):
+    @staticmethod
+    def make_app(animations: bool = True) -> CatTypeApp:
+        app = CatTypeApp.__new__(CatTypeApp)
+        app.settings = AppSettings(animations=animations)
+        app.animation = AnimationState(hide_after=1.5, fade_seconds=0.35)
+        app.director = AnimationDirector({})
+        return app
+
+    def test_frame_state_follows_the_director(self) -> None:
+        app = self.make_app()
+        app.director.appear(10.0)
+        app.animation.record_key(10.0, "stomp")
+        app.director.record_key(10.0, "stomp")
+        self.assertEqual(
+            app._frame_state(10.01), FrameState(pose="excited", squash=4)
+        )
+
+    def test_frame_state_is_still_when_animations_are_off(self) -> None:
+        app = self.make_app(animations=False)
+        app.director.appear(10.0)
+        app.animation.record_key(10.0, "stomp")
+        app.director.record_key(10.0, "stomp")
+        self.assertEqual(app._frame_state(10.01), FrameState(pose="excited"))
+
+    def test_key_activity_reaches_the_director(self) -> None:
+        app = CatTypeKeyActivityTests.make_app()
+        app.director = Mock()
+        app._handle_key_activity(10.0, "erase")
+        app.director.record_key.assert_called_once_with(10.0, "erase")
+
+    def test_warming_renders_bytes_without_holding_pictures(self) -> None:
+        import cat_artwork
+        from overlay_frames import FrameCache
+
+        app = self.make_app()
+        app.director = AnimationDirector({"back": "dragon-wings"})
+        app.director.appear(10.0)
+        app.cat_size = 30
+        app._active_variant = "gray"
+        app._shutting_down = False
+        app._macos_overlay_surface = None
+        app.root = Mock()
+        app.animated_frames = FrameCache(lambda variant, state: object(), capacity=4)
+        cat_artwork._cached_vector_png.cache_clear()
+        app._warm_animated_frames()
+        while app.root.after_idle.called:
+            app.root.after_idle.reset_mock()
+            app._warm_step()
+        self.assertEqual(app.animated_frames.renders, 0, "no decoded pictures to evict")
+        likely = [s for s in app.director.likely_states() if not s.still]
+        self.assertGreaterEqual(cat_artwork._cached_vector_png.cache_info().currsize, len(likely))
+
+    def test_bursts_point_away_from_the_caret(self) -> None:
+        caret = ScreenRect(400, 300, 402, 320)
+        area = ScreenRect(0, 0, 1920, 1080)
+        expected = {
+            "above-right": ("right", False),
+            "above-left": ("left", False),
+            "below-right": ("right", True),
+            "below-left": ("left", True),
+        }
+        for placement, direction in expected.items():
+            with self.subTest(placement=placement):
+                x, y = overlay_window_position(caret, 120, area, placement)
+                self.assertEqual(burst_direction(caret, (x, y), 120), direction)
+
+
+class OpaqueRunTests(unittest.TestCase):
+    def test_runs_match_a_pixel_by_pixel_scan(self) -> None:
+        from PIL import Image
+
+        from cat_type import ASSETS_ROOT, opaque_runs
+        from cat_artwork import load_frame
+        from cat_animation import FrameState as State
+
+        frame = load_frame(
+            ASSETS_ROOT, "gray", "tap-left", 150, color_key_safe=True, margin=True,
+            state=State(pose="tap-left", eyes="blink"), back="dragon-wings", hat="crown",
+        )
+        alpha = frame.getchannel("A")
+        expected, pixels = [], alpha.load()
+        for y in range(alpha.height):
+            start = None
+            for x in range(alpha.width + 1):
+                opaque = x < alpha.width and pixels[x, y] > 0
+                if opaque and start is None:
+                    start = x
+                elif not opaque and start is not None:
+                    expected.append((start, y, x - start, 1))
+                    start = None
+        self.assertEqual(opaque_runs(alpha), expected)
+        self.assertEqual(opaque_runs(Image.new("L", (5, 3))), [])
+        self.assertEqual(opaque_runs(Image.new("L", (5, 2), 9)), [(0, 0, 5, 1), (0, 1, 5, 1)])
+
+
 class CatTypeTickRenderingTests(unittest.TestCase):
     @staticmethod
     def make_app(
@@ -1304,6 +1420,27 @@ class OverlayPositionTests(unittest.TestCase):
             choose_overlay_position(caret, 88, 88, work),
             (208, 126),
         )
+
+    def test_margin_window_keeps_the_cat_where_it_was(self) -> None:
+        area = ScreenRect(0, 0, 1920, 1080)
+        carets = (
+            ScreenRect(400, 300, 402, 320),
+            ScreenRect(2, 4, 4, 24),
+            ScreenRect(1915, 1060, 1917, 1078),
+        )
+        for caret in carets:
+            for placement in VALID_PLACEMENTS:
+                for size in (72, 120, 210):
+                    with self.subTest(caret=caret, placement=placement, size=size):
+                        g = overlay_geometry(size)
+                        x, y = overlay_window_position(caret, size, area, placement)
+                        self.assertEqual(
+                            (x + g.left, y + g.top),
+                            choose_overlay_position(
+                                caret, size, size, area, placement=placement
+                            ),
+                        )
+
 
 class AnimationStateTests(unittest.TestCase):
     def test_startup_feedback_does_not_count_toward_rapid_typing(self) -> None:

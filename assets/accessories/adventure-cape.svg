@@ -3,9 +3,11 @@
   <desc>Editable forest-green short shoulder cape with gold trim and a front clasp. It follows the cat's cropped silhouette instead of hanging below it.</desc>
   <g id="adventure-cape">
     <g id="adventure-cape-back" stroke="#273630" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-      <path fill="#4d9480" d="M26 57 Q17 64 8 76 L7 99 Q16 104 30 102 L42 79 Z M94 57 Q103 64 112 76 L113 99 Q104 104 90 102 L78 79 Z"/>
-      <path fill="#326959" stroke="none" d="M13 75 L10 97 Q19 101 28 99 L38 80 Z M107 75 L110 97 Q101 101 92 99 L82 80 Z"/>
-      <path fill="none" stroke="#e8c279" stroke-width="2.2" d="M8 96 Q18 102 30 99 M112 96 Q102 102 90 99"/>
+      <g data-motion-frames=";translate(0 57) skewX(4) scale(1 0.95) translate(0 -57);translate(0 57) skewX(-4) scale(1 0.95) translate(0 -57)">
+        <path fill="#4d9480" d="M26 57 Q17 64 8 76 L7 99 Q16 104 30 102 L42 79 Z M94 57 Q103 64 112 76 L113 99 Q104 104 90 102 L78 79 Z"/>
+        <path fill="#326959" stroke="none" d="M13 75 L10 97 Q19 101 28 99 L38 80 Z M107 75 L110 97 Q101 101 92 99 L82 80 Z"/>
+        <path fill="none" stroke="#e8c279" stroke-width="2.2" d="M8 96 Q18 102 30 99 M112 96 Q102 102 90 99"/>
+      </g>
     </g>
     <g id="adventure-cape-front" data-render-layer="front" data-clip-to-body="true" stroke="#273630" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
       <path fill="#326959" d="M8 70 Q24 78 46 82 L41 94 Q20 91 5 83 Z M112 70 Q96 78 74 82 L79 94 Q100 91 115 83 Z"/>

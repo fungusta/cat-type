@@ -1062,6 +1062,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         controls = (self.settings_window.cat_style_control,
                     self.settings_window.placement_control,
                     self.settings_window.enabled_toggle.switch,
+                    self.settings_window.animations_toggle.switch,
                     self.settings_window.launch_at_startup_toggle.switch)
         for control in controls:
             with self.subTest(control=control):
@@ -1301,6 +1302,8 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             "Show my cat while I type",
             "Keep the companion visible as you work.",
             "Soft fade",
+            "Animate my cat",
+            "Blinks, stomps, and item effects like dragon fire.",
             "Start Cat Type when I sign in",
             "Have the companion ready when your day starts.",
             "Today",
@@ -2650,6 +2653,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
                 ("hold_seconds", 0.5, 0.5),
                 ("placement", "Below · left", "below-left"),
                 ("launch_at_startup", True, True),
+                ("animations", False, False),
             )
             for field, value, expected in cases:
                 with self.subTest(field=field, value=value):

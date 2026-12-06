@@ -142,3 +142,139 @@ class CatArtworkTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OverlayMarginTests(unittest.TestCase):
+    def test_overlay_geometry_has_whole_pixel_margins(self):
+        import cat_artwork as art
+        for size in (72, 120, 210):
+            g = art.overlay_geometry(size)
+            self.assertEqual((g.width, g.height), (size + 2 * g.left, size + g.top))
+        self.assertEqual(
+            art.overlay_geometry(120),
+            art.OverlayGeometry(192, 150, 36, 30, (-36.0, -30.0, 192.0, 150.0)),
+        )
+
+    def test_margin_frame_keeps_cat_pixels_identical(self):
+        import cat_artwork as art
+        for variant, size in ((v, s) for v in CAT_VARIANTS for s in (72, 120, 210)):
+            with self.subTest(variant=variant, size=size):
+                plain = art.load_frame(ASSETS, variant, "excited", size, back="dragon-wings", hat="crown")
+                wide = art.load_frame(ASSETS, variant, "excited", size, back="dragon-wings", hat="crown", margin=True)
+                g = art.overlay_geometry(size)
+                self.assertEqual(wide.size, (g.width, g.height))
+                self.assertEqual(
+                    wide.crop((g.left, g.top, g.left + size, g.top + size)).tobytes(),
+                    plain.tobytes(),
+                )
+                # Nothing is drawn in the margin without animation.
+                self.assertEqual(wide.crop((0, 0, g.width, g.top)).getextrema()[3], (0, 0))
+                self.assertEqual(wide.crop((0, 0, g.left, g.height)).getextrema()[3], (0, 0))
+
+
+class RenderedBytesCacheTests(unittest.TestCase):
+    def test_hundreds_of_animation_pictures_stay_rendered_as_bytes(self):
+        """Decoded pictures are few; their bytes are kept, so a re-decode never re-renders."""
+        from unittest.mock import patch
+
+        import cat_artwork
+        from cat_animation import FrameState
+
+        source = cat_artwork.frame_source_path(ASSETS, "gray", "idle")
+        poses = ("idle", "tap-left", "tap-right")
+        states = [FrameState(pose=poses[n // 225], burst="crown", burst_frame=n % 5,
+                             squash=n // 5 % 5, eyes=("open", "blink", "oops")[n // 25 % 3],
+                             motion=(("back", 1 + n // 75 % 3),))
+                  for n in range(600)]
+        self.assertEqual(len(set(states)), 600)
+        cat_artwork._cached_vector_png.cache_clear()
+        for state in states:
+            cat_artwork.vector_png(cat_artwork.frame_source_path(ASSETS, "gray", state.pose),
+                                   state.pose, 24, back="dragon-wings", margin=True, state=state)
+        renders = []
+        real = cat_artwork.resvg_py.svg_to_bytes
+        with patch.object(cat_artwork.resvg_py, "svg_to_bytes",
+                          side_effect=lambda **kw: renders.append(1) or real(**kw)):
+            cat_artwork.vector_png(source, "idle", 24, back="dragon-wings", margin=True, state=states[0])
+        self.assertEqual(renders, [])
+
+
+class FrameStateDrawingTests(unittest.TestCase):
+    def setUp(self):
+        import cat_artwork
+        from cat_animation import FrameState
+        self.art = cat_artwork
+        self.State = FrameState
+
+    def test_blink_changes_only_the_eye_area(self):
+        for variant in CAT_VARIANTS:
+            with self.subTest(variant=variant):
+                still = self.art.load_frame(ASSETS, variant, "idle", 120)
+                blink = self.art.load_frame(ASSETS, variant, "idle", 120, state=self.State(eyes="blink"))
+                box = ImageChops.difference(still, blink).getbbox(alpha_only=False)
+                self.assertIsNotNone(box)
+                self.assertTrue(box[0] >= 34 and box[2] <= 87 and box[1] >= 55 and box[3] <= 70, box)
+
+    def test_oops_squints_and_sweats_inside_the_canvas(self):
+        for variant in CAT_VARIANTS:
+            with self.subTest(variant=variant):
+                still = self.art.load_frame(ASSETS, variant, "tap-right", 120, hat="crown")
+                oops = self.art.load_frame(
+                    ASSETS, variant, "tap-right", 120, hat="crown",
+                    state=self.State(pose="tap-right", eyes="oops"),
+                )
+                box = ImageChops.difference(still, oops).getbbox(alpha_only=False)
+                self.assertIsNotNone(box)
+                self.assertGreater(box[2], 95, "the sweat drop sits beside the head")
+                alpha = oops.getchannel("A")
+                self.assertEqual(alpha.crop((0, 0, 120, 1)).getextrema(), (0, 0))
+
+    def test_open_mouth_matches_the_excited_mouth_without_moving_paws(self):
+        idle = self.art.load_frame(ASSETS, "gray", "idle", 120)
+        opened = self.art.load_frame(ASSETS, "gray", "idle", 120, state=self.State(mouth_open=True))
+        box = ImageChops.difference(idle, opened).getbbox(alpha_only=False)
+        self.assertIsNotNone(box)
+        self.assertTrue(box[1] >= 60 and box[3] <= 80, box)
+
+    def test_squash_keeps_the_baseline_and_lowers_the_top(self):
+        plain = self.art.load_frame(ASSETS, "gray", "excited", 120, hat="party-hat")
+        squashed = self.art.load_frame(
+            ASSETS, "gray", "excited", 120, hat="party-hat",
+            state=self.State(pose="excited", squash=4),
+        )
+        top = lambda image: image.getchannel("A").getbbox()[1]
+        bottom = lambda image: image.getchannel("A").getbbox()[3]
+        self.assertGreater(top(squashed), top(plain))
+        self.assertEqual(bottom(squashed), bottom(plain))
+
+    def test_still_state_matches_today_for_every_cat(self):
+        for variant in CAT_VARIANTS:
+            with self.subTest(variant=variant):
+                source = self.art.frame_source_path(ASSETS, variant, "tap-left")
+                self.assertEqual(
+                    self.art.vector_png(source, "tap-left", 120, state=self.State(pose="tap-left")),
+                    self.art.vector_png(source, "tap-left", 120),
+                )
+
+    def test_mismatched_state_pose_is_rejected(self):
+        source = self.art.frame_source_path(ASSETS, "gray", "idle")
+        with self.assertRaises(ValueError):
+            self.art.posed_svg(source, "idle", state=self.State(pose="excited"))
+
+    def test_every_squash_step_keeps_every_item_unclipped(self):
+        from cat_accessories import ACCESSORIES
+        from cat_animation import SQUASH
+        g = self.art.overlay_geometry(120)
+        for item in ACCESSORIES:
+            for step in SQUASH:
+                if not step:
+                    continue
+                pose = "excited" if step == 4 else "idle"
+                with self.subTest(item=item.id, step=step):
+                    alpha = self.art.load_frame(
+                        ASSETS, "gray", pose, 120, margin=True,
+                        state=self.State(pose=pose, squash=step), **{item.slot: item.id},
+                    ).getchannel("A")
+                    for box in ((0, 0, g.width, 1), (g.left, 0, g.left + 1, g.height),
+                                (g.left + 119, 0, g.left + 120, g.height)):
+                        self.assertEqual(alpha.crop(box).getextrema(), (0, 0), box)

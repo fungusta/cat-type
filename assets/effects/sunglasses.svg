@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="150" viewBox="-36 -30 192 150">
+  <title>Sunglasses glint</title>
+  <g id="frame-0">
+    <path fill="#ffffff" stroke="#302e3b" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" d="M85 54 L85.4 55.6 L87 56 L85.4 56.4 L85 58 L84.6 56.4 L83 56 L84.6 55.6 Z"/>
+  </g>
+  <g id="frame-1">
+    <path fill="#ffffff" stroke="#302e3b" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" d="M85.6 52 L86 55.3 L89 56.6 L85.7 57 L84.4 60 L84 56.7 L81 55.4 L84.3 55 Z"/>
+  </g>
+  <g id="frame-2">
+    <path fill="#ffffff" stroke="#302e3b" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" d="M86.7 50.2 L86.6 55.1 L90.8 57.7 L85.9 57.6 L83.3 61.8 L83.4 56.9 L79.2 54.3 L84.1 54.4 Z"/>
+  </g>
+  <g id="frame-3">
+    <path fill="#ffffff" stroke="#302e3b" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" d="M86.6 52.3 L86.1 55.6 L88.7 57.6 L85.4 57.1 L83.4 59.7 L83.9 56.4 L81.3 54.4 L84.6 54.9 Z"/>
+  </g>
+  <g id="frame-4">
+    <path fill="#ffffff" stroke="#302e3b" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" d="M86.1 54.3 L85.6 55.9 L86.7 57.1 L85.1 56.6 L83.9 57.7 L84.4 56.1 L83.3 54.9 L84.9 55.4 Z"/>
+  </g>
+</svg>

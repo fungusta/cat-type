@@ -8,7 +8,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 import { DURATION, LOOKS, SAMPLE_RATE, UNLOCKS, soundCues } from "../src/timeline.mjs";
-import { encodeWav, mixCues, parseWav } from "../src/mix.mjs";
+import { encodeWav, mixCues, parseWav, peakTo, soften } from "../src/mix.mjs";
 import { SYNTHS } from "../src/sfx-synth.mjs";
 
 const advertDir = fileURLToPath(new URL("../", import.meta.url));
@@ -17,6 +17,10 @@ const srcDir = join(advertDir, "src");
 const defaultOutDir = resolve(advertDir, "build");
 const modulesDir = join(advertDir, "node_modules");
 const RECORDED_SOUNDS = ["key-1", "key-2", "key-3", "key-4", "key-5", "key-6", "space"];
+// How much the recorded key clicks are softened before mixing (see soften in src/mix.mjs).
+const KEY_SOFTENING = { cutoffHz: 2500, attackMs: 4 };
+// Every softened click is brought back to this peak, so KEY_GAIN alone sets how loud each one is.
+const KEY_PEAK = 0.8;
 const FONTS = ["nunito-latin-700-normal.woff2", "nunito-latin-800-normal.woff2"];
 // One Accessory("id", "name", "slot", ...) call, across lines, up to its closing parenthesis.
 const ACCESSORY_CALL = /\bAccessory\(\s*"([^"]+)"\s*,\s*"[^"]*"\s*,\s*"([^"]+)"[^)]*\)/g;
@@ -105,7 +109,7 @@ async function soundtrack() {
   const sounds = Object.fromEntries(Object.entries(SYNTHS).map(([name, synth]) => [name, synth()]));
   for (const name of RECORDED_SOUNDS) {
     const file = recordedSound(name);
-    sounds[name] = parseWav(await readFile(file), file);
+    sounds[name] = peakTo(soften(parseWav(await readFile(file), file), { sampleRate: SAMPLE_RATE, ...KEY_SOFTENING }), KEY_PEAK);
   }
   return encodeWav(mixCues(soundCues(), sounds, { sampleRate: SAMPLE_RATE, duration: DURATION }), SAMPLE_RATE);
 }

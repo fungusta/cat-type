@@ -3,8 +3,8 @@
 //
 // Two layers set what is on screen:
 // - applyFrame(t) sets everything that frameState(t) and the current scene decide (look, paws,
-//   face, typed text, where the cat stands, what part of the stage shows, counter, tiles,
-//   stats and bars).
+//   face, typed text, where the cat stands, what part of the stage shows, burst lines, counter,
+//   tiles, stats and bars).
 //   A frame driver tween re-runs it on every seek, so frames can be asked for in any order.
 // - Scene functions add their own tweens (camera, pops, caret, squashes, hop, heart) to the timeline at
 //   fixed times. GSAP only tweens elements and properties that applyFrame never sets.
@@ -13,7 +13,7 @@
 // HyperFrames shows and hides the clips (#scene-stage and the .card sections) by their data-start.
 
 import { renderCat } from "../../site/js/cat.js";
-import { ARRIVE_POP, CARDS, DURATION, END, END_BEATS, LOOKS, LOOK_CHANGES, SCENES as TIMES, STATS, TYPED_TEXT, UNLOCKS, WIDTH, frameState, presses } from "./timeline.mjs";
+import { ARRIVE_BEATS, burstAt, CARDS, DURATION, END, END_BEATS, LOOKS, LOOK_CHANGES, SCENES as TIMES, STATS, TYPED_TEXT, UNLOCKS, WIDTH, frameState, presses } from "./timeline.mjs";
 
 // Camera scale for the wide opening shot; 1 is the close shot the CSS lays out.
 const CAMERA_WIDE = 0.6;
@@ -22,7 +22,12 @@ const CAMERA_CLOSE = 1;
 const CAMERA_PUSH = 1.4;
 
 const CARET_BLINK = 0.5;
+// How long the cat's hello blink takes (s).
+const BLINK = 0.16;
 const TYPE_START = presses().find((press) => press.scene === "type").t;
+const TYPE_END = presses().filter((press) => press.scene === "type").at(-1).t;
+// One idle blink while the typed line holds (s).
+const IDLE_BLINK = 5.7;
 
 // Where #cat-spot puts the cat in each scene, as a move (px) and a scale about the cat's centre.
 const HOME = { x: 0, y: 0, scale: 1 };
@@ -33,6 +38,9 @@ const CAT_SPOTS = {
   end: { x: 0, y: -97, scale: 0.6 },
 };
 const TYPED_LINE_SCENES = new Set(["arrive", "type"]);
+
+// Where the burst lines and sparkle dot spread from (px, stage coordinates); burstAt in timeline.mjs shapes them.
+const BURST_CENTRE = { x: 960, y: 500 };
 
 // The website's padlock and a matching tick, for the tile badges.
 const PADLOCK = '<svg class="badge-lock" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M5 7V5a3 3 0 0 1 6 0v2h.5A1.5 1.5 0 0 1 13 8.5v5a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 13.5v-5A1.5 1.5 0 0 1 4.5 7H5Zm1.5 0h3V5a1.5 1.5 0 0 0-3 0v2Z"/></svg>';
@@ -56,6 +64,7 @@ export function applyFrame(t) {
   const state = frameState(t);
   const scene = sceneAt(t);
   applyCat(state, scene);
+  applyBurst(t);
   applyTypedLine(state, scene);
   applyUnlockUi(state, scene);
   applyTrackUi(state, scene);
@@ -63,16 +72,41 @@ export function applyFrame(t) {
 }
 
 function applyCat(state, scene) {
-  const pressed = state.pawLeft > 0 || state.pawRight > 0;
   for (const look of looks) {
     look.element.style.visibility = look.key === state.look ? "visible" : "hidden";
     look.pawLeft.style.transform = `scaleY(${1 - 0.34 * state.pawLeft})`;
     look.pawRight.style.transform = `scaleY(${1 - 0.34 * state.pawRight})`;
-    for (const pads of look.pads) pads.style.display = pressed ? "none" : "";
+    look.beansLeft.style.visibility = state.beansLeft ? "visible" : "hidden";
+    look.beansRight.style.visibility = state.beansRight ? "visible" : "hidden";
     look.svg.classList.toggle("is-excited", state.excited);
   }
   const spot = CAT_SPOTS[scene] ?? HOME;
   stage.catSpot.style.transform = `translate(${spot.x}px, ${spot.y}px) scale(${spot.scale})`;
+}
+
+/** Draws the burst lines and sparkle dot for time t from burstAt; sets every attribute every time. */
+function applyBurst(t) {
+  const burst = burstAt(t);
+  stage.burst.svg.style.visibility = burst.showing ? "visible" : "hidden";
+  const point = (angle, distance) => {
+    const radians = (angle * Math.PI) / 180;
+    return [BURST_CENTRE.x + Math.cos(radians) * distance, BURST_CENTRE.y + Math.sin(radians) * distance];
+  };
+  burst.lines.forEach((line, i) => {
+    const element = stage.burst.lines[i];
+    const [x1, y1] = point(line.angle, line.tail);
+    const [x2, y2] = point(line.angle, line.head);
+    element.setAttribute("x1", x1);
+    element.setAttribute("y1", y1);
+    element.setAttribute("x2", x2);
+    element.setAttribute("y2", y2);
+    element.setAttribute("stroke-width", line.width);
+    element.setAttribute("opacity", line.head - line.tail > 0.5 ? 1 : 0);
+  });
+  const [cx, cy] = point(burst.dot.angle, burst.dot.radius);
+  stage.burst.dot.setAttribute("cx", cx);
+  stage.burst.dot.setAttribute("cy", cy);
+  stage.burst.dot.setAttribute("r", burst.dot.size);
 }
 
 function applyTypedLine(state, scene) {
@@ -105,6 +139,7 @@ async function setup() {
     stats: [...document.querySelectorAll("#stats dd[data-stat]")],
     barFills: renderBars(),
     endCard: document.getElementById("end-card"),
+    burst: renderBurst(),
   };
   document.getElementById("typed-ghost").textContent = TYPED_TEXT;
   assertDurations();
@@ -188,6 +223,19 @@ function renderBars() {
   });
 }
 
+/** The burst's lines and sparkle dot in #burst, one line per line burstAt describes. */
+function renderBurst() {
+  const svg = document.getElementById("burst");
+  const make = (tag, className) => {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    element.setAttribute("class", className);
+    svg.append(element);
+    return element;
+  };
+  const lines = burstAt(ARRIVE_BEATS.land).lines.map(() => make("line", "burst-line"));
+  return { svg, lines, dot: make("circle", "burst-dot") };
+}
+
 /** One .look per LOOKS key in #cat-rig, each dressed by renderCat. */
 function renderLooks() {
   const rig = document.getElementById("cat-rig");
@@ -196,14 +244,17 @@ function renderLooks() {
     element.className = "look";
     element.dataset.look = key;
     rig.append(element);
-    return renderCat(element, look, `look-${key}`, "assets/").then((svg) => ({
-      key,
-      element,
-      svg,
-      pawLeft: svg.querySelector(".cat-paw-left"),
-      pawRight: svg.querySelector(".cat-paw-right"),
-      pads: [...svg.querySelectorAll(".cat-pads")],
-    }));
+    return renderCat(element, look, `look-${key}`, "assets/").then((svg) => {
+      const pawLeft = svg.querySelector(".cat-paw-left");
+      const pawRight = svg.querySelector(".cat-paw-right");
+      // Each paw hides only its own toe beans, and only while it is down (frameState decides).
+      const beans = {};
+      for (const [paw, side] of [[pawLeft, "left"], [pawRight, "right"]]) {
+        beans[side] = svg.querySelector(`[id$="pads-${side}"]`);
+        if (!paw || !beans[side] || !paw.contains(beans[side])) throw new Error(`look ${key}: the ${side} toe beans are not inside the ${side} paw`);
+      }
+      return { key, element, svg, pawLeft, pawRight, beansLeft: beans.left, beansRight: beans.right };
+    });
   }));
 }
 
@@ -255,10 +306,10 @@ function frameDriver(tl) {
  * A quick squeeze and settle that starts and ends at rest, so seeking either way leaves no residue.
  * immediateRender is off so building the timeline does not leave the target squeezed before `at`.
  */
-function pop(tl, target, at, squeezed, settle) {
+function pop(tl, target, at, squeezed, settle, press = 0.07) {
   const quiet = { immediateRender: false };
-  tl.fromTo(target, { scaleX: 1, scaleY: 1 }, { ...squeezed, ...quiet, duration: 0.07, ease: "power2.out" }, at);
-  tl.fromTo(target, squeezed, { scaleX: 1, scaleY: 1, ...quiet, duration: settle, ease: "back.out(3)" }, at + 0.07);
+  tl.fromTo(target, { scaleX: 1, scaleY: 1 }, { ...squeezed, ...quiet, duration: press, ease: "power2.out" }, at);
+  tl.fromTo(target, squeezed, { scaleX: 1, scaleY: 1, ...quiet, duration: settle, ease: "back.out(3)" }, at + press);
 }
 
 /** Each card's words rise about 40 px and fade in as its clip starts. */
@@ -268,27 +319,73 @@ function cardWords(tl) {
   }
 }
 
-/** Scene 1 (0-2 s): a blinking caret, the cat pops up, the camera pushes in. */
+/** Scene 1 (0-2 s): a blinking caret, the cat springs up and says hello, the camera pushes in. */
 function arriveScene(tl) {
   const [start] = TIMES.arrive;
   for (let t = start, on = true; t < TYPE_START; t += CARET_BLINK, on = !on) {
     tl.set("#caret", { opacity: on ? 1 : 0 }, t);
   }
-  tl.fromTo("#cat-rig", { scale: 0 }, { scale: 1, duration: 0.35, ease: "back.out(2.2)" }, ARRIVE_POP);
+  catArrives(tl, start);
   tl.fromTo("#camera", { scale: CAMERA_WIDE }, { scale: CAMERA_CLOSE, duration: 0.8, ease: "power2.inOut" }, CAMERA_PUSH);
 }
 
-/** Scene 2 (2-7 s): the sentence types itself (applyFrame); the caret stops blinking and follows it. */
+/**
+ * The cat springs up from below its spot, stretched; overshoots; drops and lands squashed (the pop
+ * sound is on ARRIVE_BEATS.land); wobbles back to its normal shape; then blinks. The smile is
+ * frameState's excited window, shown by applyFrame. GSAP owns #cat-rig's opacity, y, scaleX and
+ * scaleY and the eye scaleY of the look worn at the blink; applyFrame never sets them. Every tween runs between
+ * explicit values, so any frame can be asked for in any order.
+ */
+function catArrives(tl, start) {
+  const b = ARRIVE_BEATS;
+  const quiet = { immediateRender: false };
+  const below = { y: 140, scaleX: 0.6, scaleY: 1.3 };
+  const above = { y: -30, scaleX: 0.85, scaleY: 1.15 };
+  const landed = { y: 0, scaleX: 1.18, scaleY: 0.82 };
+  tl.set("#cat-rig", { opacity: 0, ...below }, start);
+  tl.set("#cat-rig", { opacity: 1 }, b.rise);
+  tl.fromTo("#cat-rig", below, { ...above, ...quiet, duration: b.peak - b.rise, ease: "power2.out" }, b.rise);
+  tl.fromTo("#cat-rig", above, { ...landed, ...quiet, duration: b.land - b.peak, ease: "power2.in" }, b.peak);
+  tl.fromTo("#cat-rig", { scaleX: landed.scaleX, scaleY: landed.scaleY }, { scaleX: 1, scaleY: 1, ...quiet, duration: b.rest - b.land, ease: "elastic.out(1, 0.45)" }, b.land);
+  blinkEyes(tl, b.blink);
+}
+
+/**
+ * One blink at time `at`, on the eyes of whichever look is worn then. GSAP sets SVG transform
+ * origins itself, so no CSS transform-box may be set on the eyes (it would drop them off the face).
+ */
+function blinkEyes(tl, at) {
+  const eyes = `.look[data-look="${frameState(at).look}"] .cat-eyes`;
+  const centred = { transformOrigin: "50% 50%" };
+  const quiet = { immediateRender: false };
+  tl.fromTo(eyes, { scaleY: 1, ...centred }, { scaleY: 0.12, ...centred, ...quiet, duration: BLINK / 2, ease: "power1.in" }, at);
+  tl.fromTo(eyes, { scaleY: 0.12, ...centred }, { scaleY: 1, ...centred, ...quiet, duration: BLINK / 2, ease: "power1.out" }, at + BLINK / 2);
+}
+
+/**
+ * Scene 2 (2-7 s): the sentence types itself (applyFrame); the caret stays on and follows it while
+ * typing, then blinks again while the finished line holds, and the cat blinks once, so the hold
+ * never looks like a frozen frame.
+ */
 function typeScene(tl) {
+  const [, end] = TIMES.type;
   tl.set("#caret", { opacity: 1 }, TYPE_START);
+  for (let t = TYPE_END + CARET_BLINK, on = false; t < end; t += CARET_BLINK, on = !on) {
+    tl.set("#caret", { opacity: on ? 1 : 0 }, t);
+  }
+  blinkEyes(tl, IDLE_BLINK);
 }
 
 /** Scene 4 (8-13 s): the cat, centred and large (applyFrame), squashes as each outfit lands. */
 function customiseScene(tl) {
   const [start, end] = TIMES.customise;
-  for (const change of LOOK_CHANGES.filter((change) => change.t > start && change.t < end)) {
-    pop(tl, "#cat-rig", change.t, { scaleX: 1.12, scaleY: 0.88 }, 0.18);
-  }
+  const changes = LOOK_CHANGES.filter((change) => change.t > start && change.t < end);
+  changes.forEach((change, i) => {
+    // Each squash must finish before the next change, so the fast ones get shorter squashes.
+    const room = (changes[i + 1]?.t ?? end) - change.t - 1 / 60;
+    const press = Math.min(0.07, room * 0.3);
+    pop(tl, "#cat-rig", change.t, { scaleX: 1.12, scaleY: 0.88 }, Math.min(0.18, room - press), press);
+  });
 }
 
 /** Scene 6 (14-18 s): the counter climbs (applyFrame); each tile pops as it unlocks. */
