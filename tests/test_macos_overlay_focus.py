@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from cat_type import (
+    _MACOS_OVERLAY_WINDOW_LEVEL,
     IS_MACOS,
     CaretSnapshot,
     CatTypeApp,
@@ -143,7 +144,7 @@ class MacOSOverlayFocusTests(unittest.TestCase):
             )
             self._run_event_loop(app.root, 0.25)
 
-            ordered_windows = self._ordered_normal_windows()
+            ordered_windows = self._ordered_app_windows()
             cat_indices = [
                 index
                 for index, window in enumerate(ordered_windows)
@@ -171,6 +172,46 @@ class MacOSOverlayFocusTests(unittest.TestCase):
                 activation_policy[1](0)
             app.root.destroy()
             self._activate_app(frontmost_pid)
+
+    def test_shown_overlay_floats_above_normal_windows(self) -> None:
+        # Tk drops a mapped window back to the normal level, so any app that
+        # raises its own window while you type (Firefox does) covered the cat.
+        from AppKit import NSApplication, NSFloatingWindowLevel
+
+        frontmost_before = self._frontmost_pid()
+        app = CatTypeApp(hold_seconds=10.0)
+        try:
+            for appearance in range(2):
+                now = time.monotonic()
+                app.animation.record_key(now, "left")
+                app._show(
+                    CaretSnapshot(
+                        captured_at=now,
+                        rect=ScreenRect(600, 400, 602, 420),
+                        source="window-level-regression",
+                    ),
+                    now,
+                )
+                self._run_event_loop(app.root, 0.25)
+                window = next(
+                    window
+                    for window in NSApplication.sharedApplication().windows()
+                    if window.isVisible() and str(window.title()) == "Cat Type"
+                )
+                self.assertGreaterEqual(
+                    window.level(),
+                    NSFloatingWindowLevel,
+                    f"appearance {appearance + 1}: the cat sat at window level "
+                    f"{window.level()}, where other apps' windows cover it",
+                )
+                app._hide()
+        finally:
+            app._hide()
+            activation_policy = _macos_activation_policy_accessors_for_app()
+            if activation_policy is not None:
+                activation_policy[1](0)
+            app.root.destroy()
+            self._activate_app(frontmost_before)
 
     def test_z_overlay_surface_corners_are_transparent(self) -> None:
         from AppKit import NSApplication, NSBitmapImageRep
@@ -282,7 +323,8 @@ class MacOSOverlayFocusTests(unittest.TestCase):
         return int(match.group(1))
 
     @staticmethod
-    def _ordered_normal_windows() -> list[dict[str, int]]:
+    def _ordered_app_windows() -> list[dict[str, int]]:
+        """Front-to-back app windows, from normal up to the cat's level."""
         from Quartz import (
             CGWindowListCopyWindowInfo,
             kCGNullWindowID,
@@ -297,7 +339,7 @@ class MacOSOverlayFocusTests(unittest.TestCase):
                 kCGWindowListOptionOnScreenOnly,
                 kCGNullWindowID,
             )
-            if window.get(kCGWindowLayer) == 0
+            if 0 <= window.get(kCGWindowLayer, -1) <= _MACOS_OVERLAY_WINDOW_LEVEL
         ]
 
 
