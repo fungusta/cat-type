@@ -221,6 +221,10 @@ SWP_NOACTIVATE = 0x0010
 MONITOR_DEFAULTTONEAREST = 0x00000002
 _NSAPPLICATION_ACTIVATION_POLICY_ACCESSORY = 1
 _NSAPPLICATION_ACTIVATION_POLICY_PROHIBITED = 2
+# kCGUtilityWindowLevel: the level Tk's -topmost asks for on macOS. Tk drops a
+# window back to the normal level whenever it is mapped, so the overlay sets it
+# again each time it appears.
+_MACOS_OVERLAY_WINDOW_LEVEL = 19
 TEXT_PATTERN_RANGE_ENDPOINT_START = 0
 TEXT_PATTERN_RANGE_ENDPOINT_END = 1
 TEXT_UNIT_CHARACTER = 0
@@ -747,13 +751,17 @@ def _macos_activation_policy_accessors_for_app() -> tuple[
 
 
 def _raise_macos_window_without_activation(title: str) -> bool:
-    """Order one visible Aqua window above other apps without activating it."""
+    """Float one visible Aqua window above other apps without activating it."""
     if not IS_MACOS:
         return False
     from AppKit import NSApplication
 
     for window in NSApplication.sharedApplication().windows():
         if window.isVisible() and str(window.title()) == title:
+            # At the normal level any app that raises its own window while
+            # someone types (Firefox does) covers the cat a moment later.
+            if window.level() != _MACOS_OVERLAY_WINDOW_LEVEL:
+                window.setLevel_(_MACOS_OVERLAY_WINDOW_LEVEL)
             window.orderFrontRegardless()
             return True
     return False
