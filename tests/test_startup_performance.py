@@ -10,6 +10,22 @@ from pathlib import Path
 from cat_settings import AppSettings
 from settings_window import SettingsWindow
 
+def hydrate_previews(view, timeout=3.0):
+    """Run Tk until every queued cat preview has rendered.
+
+    Previews of the other cats wait until the window has appeared, which
+    happens on a timer, so one ``update()`` stops partway through.
+    """
+    deadline = perf_counter() + timeout
+    view.window.update()
+    while perf_counter() < deadline and (
+        view._preview_hydration_after_id is not None
+        or view._preview_hydration_paused
+        or not view._window_revealed
+    ):
+        view.window.update()
+
+
 class StartupPerformanceTests(unittest.TestCase):
     def test_shell_defers_shelves_and_destinations(self):
         root = tk.Tk()
@@ -218,7 +234,7 @@ class PreviewRecoveryTests(unittest.TestCase):
         errors = []
         self.root.report_callback_exception = lambda *info: errors.append(info)
         with patch.object(settings_window, 'load_frame', side_effect=render) as load:
-            self.root.update()
+            hydrate_previews(self.view)
         self.assertEqual(errors, [])
         self.assertEqual(load.call_count, 25)
         self.assertEqual(sum(len(frames) for frames in self.view._preview_frames.values()), 24)
@@ -236,7 +252,7 @@ class PreviewRecoveryTests(unittest.TestCase):
                 raise tk.TclError('renderer unavailable')
             return real_photo(*args, **kwargs)
         with patch.object(settings_window.ImageTk, 'PhotoImage', side_effect=photo):
-            self.root.update()
+            hydrate_previews(self.view)
         self.assertEqual(errors, [])
         self.assertEqual(len(failed_photos), 48)
         self.assertIsNone(self.view._preview_hydration_after_id)
@@ -273,7 +289,7 @@ class PreviewRecoveryTests(unittest.TestCase):
                 raise ParseError('temporary invalid SVG')
             return real_render(*args, **kwargs)
         with patch.object(settings_window, 'load_frame', side_effect=render):
-            self.root.update()
+            hydrate_previews(self.view)
         self.assertEqual(errors, [])
         self.assertEqual(attempts, 25)
         self.assertFalse(self.view.preview_error_surface.winfo_manager())

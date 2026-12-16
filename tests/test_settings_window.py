@@ -4,6 +4,7 @@ import math
 import sys
 import tkinter as tk
 import tempfile
+import time
 import unittest
 from contextlib import ExitStack
 from datetime import datetime, timedelta
@@ -17,6 +18,22 @@ from cat_settings import CAT_VARIANTS, AppSettings, SettingsStore
 from settings_window import CatScale, SettingsWindow
 from usage_metrics import UsageMetrics
 from ui_surfaces import RoundedAction, RoundedBadge, pill_border, soft_pill_radius
+
+
+def settle_settings_window(view: SettingsWindow, timeout: float = 3.0) -> None:
+    """Run Tk until the window has built, settled its size and appeared.
+
+    Startup sizing finishes on timers out of sight, so one ``update()`` no
+    longer reaches the finished window that the person first sees.
+    """
+    deadline = time.monotonic() + timeout
+    view.window.update()
+    while time.monotonic() < deadline and (
+        view._settle_after_id is not None
+        or view._preview_hydration_after_id is not None
+        or not view._window_revealed
+    ):
+        view.window.update()
 
 
 class SettingsWindowSizingTests(unittest.TestCase):
@@ -565,7 +582,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         original_init = SettingsWindow.__init__
         def hydrated_init(view, *args, **kwargs):
             original_init(view, *args, **kwargs)
-            view.window.update()
+            settle_settings_window(view)
             view._ensure_page("Metrics")
         hydration = patch.object(SettingsWindow, "__init__", hydrated_init)
         hydration.start()
@@ -2935,3 +2952,83 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.settings_window.close_button.invoke()
         self.assertFalse(self.on_save.call_args.args[0].enabled)
         self.assertFalse(self.settings_window.window.winfo_exists())
+
+
+class SettingsWindowLoaderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk display is unavailable: {error}")
+        self.root.withdraw()
+
+        def destroy_root():
+            for callback in self.root.tk.call("after", "info"):
+                self.root.tk.call("after", "cancel", callback)
+            self.root.destroy()
+        self.addCleanup(destroy_root)
+        self.view = SettingsWindow(self.root, AppSettings(), Mock())
+        self.addCleanup(self.view.close)
+
+    def loader_visible(self) -> bool:
+        return bool(self.view.settings_loader.winfo_manager())
+
+    def alpha(self) -> float:
+        return float(self.view.window.attributes("-alpha"))
+
+    def settle(self) -> None:
+        settle_settings_window(self.view)
+
+    def test_window_opens_transparent_and_appears_whole_without_loader(self) -> None:
+        self.assertEqual(self.alpha(), 0.0)
+        self.assertFalse(hasattr(self.view, "check_for_updates_button"))
+
+        self.settle()
+
+        self.assertTrue(hasattr(self.view, "check_for_updates_button"))
+        self.assertTrue(self.view._window_revealed)
+        self.assertFalse(self.loader_visible())
+        self.assertIsNone(self.view._loader_delay_after_id)
+
+    def test_window_fade_in_ends_fully_opaque(self) -> None:
+        self.settle()
+        while self.view._window_fade_after_id is not None:
+            self.view._fade_window_in()
+        self.assertEqual(self.alpha(), 1.0)
+
+    def test_slow_load_reveals_window_early_with_loader(self) -> None:
+        self.view._reveal_window_with_loader()
+
+        self.assertTrue(self.view._window_revealed)
+        self.assertTrue(self.loader_visible())
+
+        self.settle()
+        self.assertIsNotNone(self.view._loader_reveal_after_id)
+        self.view._reveal_settings()
+        self.assertFalse(self.loader_visible())
+        self.assertIsNone(self.view._loader_after_id)
+
+    def test_late_fallback_stands_down_once_cards_are_built(self) -> None:
+        self.view.window.update()
+        self.assertTrue(self.view._settings_loaded)
+        revealed = self.view._window_revealed
+
+        self.view._reveal_window_with_loader()
+
+        self.assertEqual(self.view._window_revealed, revealed)
+
+    def test_loader_steps_aside_for_other_pages_and_returns_mid_load(self) -> None:
+        self.view.active_page.set("Metrics")
+        self.view._switch_page()
+        self.assertFalse(self.loader_visible())
+
+        self.view.active_page.set("Settings")
+        self.view._switch_page()
+        self.assertTrue(self.loader_visible())
+
+    def test_loader_stays_away_once_settings_have_loaded(self) -> None:
+        self.settle()
+        for page in ("Metrics", "Settings"):
+            self.view.active_page.set(page)
+            self.view._switch_page()
+        self.assertFalse(self.loader_visible())
