@@ -3066,6 +3066,9 @@ class SettingsWindowVisibleLoaderTests(unittest.TestCase):
 
         settle_settings_window(self.view)
         self.assertTrue(hasattr(self.view, "check_for_updates_button"))
-        self.assertIsNotNone(self.view._loader_reveal_after_id)
-        self.view._reveal_settings()
+        # The loader keeps its minimum on-screen time, then clears itself.
+        deadline = time.monotonic() + 3
+        while (self.view._loader_reveal_after_id is not None
+               and time.monotonic() < deadline):
+            self.view.window.update()
         self.assertFalse(self.view.settings_loader.winfo_manager())
