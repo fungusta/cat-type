@@ -24,6 +24,7 @@ FILTER_LABELS = {"all": "All", "progress": "In progress", "unlocked": "Unlocked"
 GROUPS = (
     ("milestones", "Typing milestones"),
     ("days", "Active days"),
+    ("christmas", "Christmas"),
     ("discoveries", "Discoveries"),
 )
 
@@ -31,6 +32,8 @@ GROUPS = (
 def group_for(item: Accessory) -> str:
     if item.hidden:
         return "discoveries"
+    if item.metric == "december_days":
+        return "christmas"
     return "days" if item.metric == "days" else "milestones"
 
 
@@ -150,7 +153,7 @@ class RewardEntry(tk.Canvas):
         current, target = self.progress
         if self.earned:
             return "Unlocked", ""
-        unit = " days" if self.item.metric == "days" else ""
+        unit = " days" if self.item.metric in {"days", "december_days"} else ""
         percent = f"{current / target:.0%}" if target else ""
         return f"{current:,} / {target:,}{unit}", percent
 
@@ -530,7 +533,7 @@ class AchievementsView(tk.Frame):
             if item.id not in self.progress_text:
                 self.progress_text[item.id] = tk.StringVar(master=self)
             current, target = self._progress_value(item)
-            unit = " days" if item.metric == "days" else ""
+            unit = " days" if item.metric in {"days", "december_days"} else ""
             value = "Unlocked" if item.id in unlocked else f"{current:,} / {target:,}{unit}"
             if self.progress_text[item.id].get() != value:
                 self.progress_text[item.id].set(value)

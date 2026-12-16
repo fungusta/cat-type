@@ -13,6 +13,8 @@ from usage_metrics import UsageMetrics
 def progress(item: Accessory, metrics: UsageMetrics, *, beta_eligible: bool = False) -> int:
     if item.metric == "days":
         count = sum(count > 0 for count in metrics.daily.values())
+    elif item.metric == "december_days":
+        count = sum(count > 0 and day[5:7] == "12" for day, count in metrics.daily.items())
     elif item.metric == "keystrokes":
         count = metrics.total_keystrokes
     elif item.metric in {"night_keystrokes", "early_keystrokes"}:
@@ -33,6 +35,8 @@ def requirement(item: Accessory) -> str:
         return f"{item.target:,} total keystrokes"
     if item.metric == "days":
         return f"Type on {item.target} different days"
+    if item.metric == "december_days":
+        return "Type on any day in December" if item.target == 1 else f"Type on {item.target} different days in December"
     if item.metric == "night_keystrokes":
         return f"{item.target:,} keystrokes between midnight and 4 a.m."
     if item.metric == "early_keystrokes":
@@ -120,6 +124,8 @@ class AchievementTracker:
             value = metrics.total_keystrokes
         elif item.metric == "days":
             value = previous + int(metrics.daily.get(when.strftime("%Y-%m-%d")) == 1)
+        elif item.metric == "december_days":
+            value = previous + int(when.month == 12 and metrics.daily.get(when.strftime("%Y-%m-%d")) == 1)
         elif item.metric == "night_keystrokes":
             value = previous + int(0 <= when.hour < 4)
         elif item.metric == "early_keystrokes":

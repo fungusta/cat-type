@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+  <title>Candy cane scarf</title>
+  <desc>Editable red-and-white striped knit scarf with a hanging end and short tassels. The wrap and end sit below the mouth and behind the paws.</desc>
+  <g id="candy-cane-scarf" stroke="#3d2026" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+    <path fill="#fff7f2" d="M66 85 L79 83 L82 100 L69 102 Z"/>
+    <path fill="none" stroke="#d63c4a" stroke-width="3.2" d="M67 89 L80 87 M68 95 L81 93"/>
+    <path fill="none" stroke-width="1.8" d="M70 103 L70 106 M74 102 L75 105 M78 101 L79 104"/>
+    <g id="candy-cane-scarf-wrap" data-clip-to-body="true">
+      <path fill="#fff7f2" d="M2 68 C22 78 42 83 60 83 C78 83 98 78 118 68 L118 80 C98 88 80 92 60 92 C40 92 22 88 2 80 Z"/>
+      <path fill="none" stroke="#d63c4a" stroke-width="4" d="M8 71 L14 82 M20 76 L26 86 M32 79 L38 89 M44 82 L50 91 M56 83 L62 92 M68 83 L74 91 M80 81 L86 89 M92 78 L98 86 M104 74 L110 82"/>
+    </g>
+  </g>
+</svg>

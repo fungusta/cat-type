@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+  <title>Reindeer antlers</title>
+  <desc>Editable soft brown reindeer antlers on a red headband with a tiny jingle bell, rising between and above the cat's ears.</desc>
+  <g id="reindeer-antlers" stroke="#3b2a22" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <g fill="#b07a52">
+      <path d="M46 33 L43 18 L36 9 Q34 6 37 5 Q40 5 41 8 L46 15 L47 8 Q48 5 51 6 Q53 8 51 11 L49 19 L51 32 Z"/>
+      <path d="M44 20 L35 18 Q32 17 33 14 Q35 12 38 14 L45 17 Z"/>
+      <path d="M74 33 L77 18 L84 9 Q86 6 83 5 Q80 5 79 8 L74 15 L73 8 Q72 5 69 6 Q67 8 69 11 L71 19 L69 32 Z"/>
+      <path d="M76 20 L85 18 Q88 17 87 14 Q85 12 82 14 L75 17 Z"/>
+    </g>
+    <path fill="none" stroke="#d6a77c" stroke-width="1.4" d="M45 28 L44 20 M75 28 L76 20"/>
+    <path fill="#d9434f" d="M33 31 Q60 25 87 31 L86 37 Q60 32 34 37 Z"/>
+    <g data-motion-frames=";rotate(-14 60 29);rotate(-7 60 29);rotate(14 60 29);rotate(7 60 29)">
+      <circle cx="60" cy="33" r="4" fill="#f2c55c" stroke="#7a5a26" stroke-width="1.6"/>
+      <path fill="none" stroke="#7a5a26" stroke-width="1.2" d="M58 34.5 L62 34.5"/>
+    </g>
+  </g>
+</svg>
