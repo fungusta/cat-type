@@ -107,6 +107,17 @@ you choose when to equip them. Existing typing history counts toward every rewar
 | Adventure cape | Faithful Feline | Type on 100 different days |
 | Laurel wreath | A Year of Purrs | Type on 365 different days |
 
+Christmas rewards count the different days you type in December, in any year,
+so progress carries over from one holiday season to the next.
+
+| Accessory | Achievement | Requirement |
+| --- | --- | --- |
+| Santa hat | Ho Ho Ho | Type on any day in December |
+| Holly sprig | Deck the Halls | Type on 3 different days in December |
+| Candy cane scarf | Candy Cane Lane | Type on 7 different days in December |
+| Reindeer antlers | Twelve Days of Typing | Type on 12 different days in December |
+| Gift sack | Special Delivery | Type on 20 different days in December |
+
 All active-day achievements count different days, with no consecutive streak
 required. Progress spans your entire saved activity history.
 
@@ -175,6 +186,18 @@ you can write to, such as `/Applications` for an administrator account; running
 from the disk image, from a location macOS has translocated, or from a
 protected folder shows instructions to update manually instead. Helper
 diagnostics go to `~/Library/Logs/Cat Type/update-helper.log`.
+
+To have a Mac install every new release without being asked, even while Cat
+Type isn't running, register the hourly background download:
+
+```bash
+scripts/install_macos_auto_download.sh
+```
+
+It downloads the DMG for the Mac's chip, applies the same checksum, signature,
+and Gatekeeper checks, replaces `/Applications/Cat Type.app`, and reopens Cat
+Type if it was running. The log is `~/Library/Logs/Cat Type Auto Download.log`.
+Remove it with `scripts/install_macos_auto_download.sh --uninstall`.
 
 Source checkouts never self-install. Checking or downloading contacts
 GitHub's API and release download hosts; Cat Type does not include keyboard
@@ -264,7 +287,7 @@ python -m pip install -r requirements.txt -r requirements-build.txt
 python -m PyInstaller --noconfirm --clean CatType.spec
 ```
 
-The Linux output is `dist/Cat Type`. Push a tag such as `v1.0.64` to build the
+The Linux output is `dist/Cat Type`. Push a tag such as `v1.0.65` to build the
 Windows, macOS, and Linux architectures and publish those assets on a GitHub
 Release.
 

@@ -2,6 +2,7 @@ import tempfile
 import threading
 import tkinter as tk
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -22,7 +23,10 @@ class WardrobeIntegrationTests(unittest.TestCase):
         app = CatTypeApp.__new__(CatTypeApp)
         app.settings = AppSettings()
         app.settings_store = SettingsStore(self.directory / 'settings.json')
-        app.usage_tracker = UsageTracker(UsageStore(self.directory / 'usage.json'))
+        # A fixed non-December clock keeps seasonal rewards out of these tests.
+        app.usage_tracker = UsageTracker(
+            UsageStore(self.directory / 'usage.json'), now=lambda: datetime(2026, 6, 15, 12).astimezone(),
+        )
         app.usage_tracker.metrics.total_keystrokes = count
         app.achievement_tracker = AchievementTracker(
             AchievementStore(self.directory / 'achievements.json'), app.usage_tracker.metrics,

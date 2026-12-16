@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+  <title>Holly sprig</title>
+  <desc>Editable sprig of two spiky holly leaves and three red berries, clipped to the right ear.</desc>
+  <g id="holly-sprig" stroke="#21402c" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <g data-motion-frames=";rotate(-12 98 34);rotate(-6 98 34);rotate(12 98 34);rotate(6 98 34)">
+      <path fill="#3f8f5a" d="M97 32 L93 30 L92 26 L88 25 L88 21 L84 19 Q90 17 95 22 Q98 27 97 32 Z"/>
+      <path fill="#4fa86b" d="M98 32 L102 29 L103 25 L107 24 L107 20 L111 18 Q105 16 100 21 Q97 26 98 32 Z"/>
+      <path fill="none" stroke="#a7d9b2" stroke-width="1.1" d="M95 29 Q92 24 87 21 M100 29 Q103 23 108 20"/>
+      <circle cx="94" cy="34" r="3.2" fill="#d93a45"/>
+      <circle cx="100" cy="35" r="3.2" fill="#d93a45"/>
+      <circle cx="97" cy="30" r="3.2" fill="#e8505a"/>
+      <path fill="none" stroke="#ffd7d4" stroke-width="1.1" d="M96 29 L97 28.5 M93 33 L94 32.5"/>
+    </g>
+  </g>
+</svg>

@@ -55,6 +55,12 @@ ACCESSORIES = (
     Accessory("adventure-cape", "Adventure cape", "back", "Faithful Feline", "days", 100),
     Accessory("cowboy-hat", "Cowboy hat", "hat", "Saddle Up", "days", 150),
     Accessory("laurel-wreath", "Laurel wreath", "hat", "A Year of Purrs", "days", 365),
+    # Christmas: different days typed during any December, across years.
+    Accessory("santa-hat", "Santa hat", "hat", "Ho Ho Ho", "december_days", 1),
+    Accessory("holly-sprig", "Holly sprig", "ears", "Deck the Halls", "december_days", 3),
+    Accessory("candy-cane-scarf", "Candy cane scarf", "neck", "Candy Cane Lane", "december_days", 7),
+    Accessory("reindeer-antlers", "Reindeer antlers", "hat", "Twelve Days of Typing", "december_days", 12),
+    Accessory("gift-sack", "Gift sack", "back", "Special Delivery", "december_days", 20),
     # Discoveries are omitted from both tabs until earned.
     Accessory("angel-wings", "Angel wings", "back", "Nine Lives", "days", 9, hidden=True),
     Accessory("moon-pendant", "Moon pendant", "neck", "Night Owl", "night_keystrokes", 1_000, hidden=True),
@@ -112,6 +118,11 @@ ACCESSORY_BLURBS = {
     "fishing-hat": "Gone fishing. Back soon.",
     "fishing-rod": "Patience, on a string.",
     "cowboy-hat": "Rides the home row.",
+    "santa-hat": "Checked the list twice.",
+    "holly-sprig": "Festive, but prickly.",
+    "candy-cane-scarf": "Striped, and slightly minty.",
+    "reindeer-antlers": "Leads the sleigh, then naps.",
+    "gift-sack": "Mostly yarn, oddly enough.",
 }
 
 
