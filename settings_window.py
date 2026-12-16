@@ -426,7 +426,13 @@ class SettingsWindow:
         self._loader_reveal_after_id: str | None = None
         self._loader_shown_at = 0.0
         self._loader_phase = 0
-        self._window_revealed = False
+        # Windows shows a toplevel before Tk paints it and grows it in
+        # visible steps, so there it is built transparent and faded in. On
+        # macOS setting -alpha this early creates the native window and runs
+        # events inside __init__, and many X11 setups ignore -alpha, so
+        # those show the window at once with the loader covering the page.
+        self._build_hidden = sys.platform == "win32"
+        self._window_revealed = not self._build_hidden
         self._preview_hydration_started = False
         self._settle_after_id: str | None = None
         self._settle_signature: tuple[object, ...] | None = None
@@ -455,7 +461,8 @@ class SettingsWindow:
         self.window = tk.Toplevel(parent)
         self.window.title("Cat Type Settings")
         # Built and sized out of sight; see _reveal_window.
-        self._set_window_alpha(0.0)
+        if self._build_hidden:
+            self._set_window_alpha(0.0)
         self.window.geometry(
             f"{self.PREFERRED_WIDTH}x{self.PREFERRED_HEIGHT}"
         )
@@ -530,9 +537,10 @@ class SettingsWindow:
         self._preview_first_variant = ordered[0]
         self._preview_hydration_paused = False
         self._animate_preview()
-        self._loader_delay_after_id = self.window.after(
-            self.LOADER_DELAY_MS, self._reveal_window_with_loader,
-        )
+        if self._build_hidden:
+            self._loader_delay_after_id = self.window.after(
+                self.LOADER_DELAY_MS, self._reveal_window_with_loader,
+            )
         self._last_saved_settings = self._settings_from_controls()
         for variable in (
             self.enabled,
@@ -1600,6 +1608,7 @@ class SettingsWindow:
             self._startup_fit_owned = False
             # Other pages build at once; only the settings cards need covering.
             self._hide_settings_loader()
+            self._reveal_window()
         else:
             self._show_settings_loader()
             if (self._startup_hydration_started and self._shelves_after_id is None

@@ -2954,6 +2954,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.assertFalse(self.settings_window.window.winfo_exists())
 
 
+@unittest.skipUnless(sys.platform == "win32", "the transparent build is Windows-only")
 class SettingsWindowLoaderTests(unittest.TestCase):
     def setUp(self) -> None:
         try:
@@ -3026,9 +3027,45 @@ class SettingsWindowLoaderTests(unittest.TestCase):
         self.view._switch_page()
         self.assertTrue(self.loader_visible())
 
+    def test_leaving_settings_before_it_appears_reveals_the_window(self) -> None:
+        self.view.active_page.set("Metrics")
+        self.view._switch_page()
+
+        self.assertTrue(self.view._window_revealed)
+        self.assertFalse(self.view._preview_hydration_paused)
+
     def test_loader_stays_away_once_settings_have_loaded(self) -> None:
         self.settle()
         for page in ("Metrics", "Settings"):
             self.view.active_page.set(page)
             self.view._switch_page()
         self.assertFalse(self.loader_visible())
+
+
+@unittest.skipIf(sys.platform == "win32", "covers the visible build used off Windows")
+class SettingsWindowVisibleLoaderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk display is unavailable: {error}")
+        self.root.withdraw()
+
+        def destroy_root():
+            for callback in self.root.tk.call("after", "info"):
+                self.root.tk.call("after", "cancel", callback)
+            self.root.destroy()
+        self.addCleanup(destroy_root)
+        self.view = SettingsWindow(self.root, AppSettings(), Mock())
+        self.addCleanup(self.view.close)
+
+    def test_window_shows_at_once_with_loader_until_settled(self) -> None:
+        self.assertTrue(self.view._window_revealed)
+        self.assertTrue(self.view.settings_loader.winfo_manager())
+        self.assertIsNone(self.view._loader_delay_after_id)
+
+        settle_settings_window(self.view)
+        self.assertTrue(hasattr(self.view, "check_for_updates_button"))
+        self.assertIsNotNone(self.view._loader_reveal_after_id)
+        self.view._reveal_settings()
+        self.assertFalse(self.view.settings_loader.winfo_manager())
