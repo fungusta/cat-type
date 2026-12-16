@@ -113,9 +113,13 @@ export const END = { title: "Cat Type", line: "Get it for Windows or Mac", url: 
 // smiles hello with its excited mouth from smile until smileEnd. All before typing starts.
 export const ARRIVE_BEATS = { rise: 0.9, peak: 1.08, land: 1.18, rest: 1.5, blink: 1.55, smile: 1.65, smileEnd: 2.05 };
 // The end scene: the cat pops in, the words follow, the cat hops with a heart.
+// After typing, so the finished line never just sits there: the cat presses Enter with a two-paw
+// stomp, a squash, the landing's burst lines and a soft pop (enter), smiles proudly with its excited
+// mouth (smile to smileEnd), then blinks once (blink) before the "Customise it." card.
+export const ENTER_BEATS = { enter: 4.8, smile: 5.15, smileEnd: 6.0, blink: 6.35 };
 export const END_BEATS = { cat: 23.1, title: 23.4, line: 23.9, url: 24.3, hop: 25.0 };
 
-// Burst lines as the cat lands, in the motion-graphics "line burst" style: two mirrored groups of
+// Burst lines as the cat lands (and again as it presses Enter, ENTER_BEATS), in the motion-graphics "line burst" style: two mirrored groups of
 // three short strokes above the head. Each line draws on outward from `from` (its head races out),
 // then its tail chases after it until the line vanishes at `to`; the middle line of each group
 // leads by `lead`. Lines thin from `width[0]` to `width[1]` as they trail out. A sparkle dot pops
@@ -148,6 +152,10 @@ const BEANS_HIDE_DEPTH = 0.5;
 // Typing schedules.
 const TYPE_START = 2.3;
 const TYPE_SPAN = 2.0;
+// Like a person finding their rhythm: the first gap between letters is `first` seconds, and each
+// gap closes in on a steady pace by `ratio`, so most of the speed-up lands in the first word. The
+// steady pace follows from TYPE_SPAN; the gentle-typing rule keeps it from becoming a fast run.
+const TYPE_PACE = { first: 0.19, ratio: 0.75 };
 const UNLOCK_KEYS = { start: 14.2, step: 0.125, last: 17.6 };
 const TRACK_KEYS = { start: 19.3, step: 0.2, last: 22.6 };
 
@@ -163,10 +171,11 @@ const BAR_GROW = 0.35;
 
 // Sounds.
 const KEY_SOUNDS = 6;
-const KEY_GAIN = { type: 0.55, unlock: 0.35, track: 0.22 };
+const KEY_GAIN = { type: 0.55, enter: 0.55, unlock: 0.35, track: 0.22 };
 const [CUSTOMISE_FROM, CUSTOMISE_TO] = SCENES.customise;
 const SCENE_CUES = [
   { sound: "pop", gain: 0.9, times: [ARRIVE_BEATS.land, END_BEATS.cat] },
+  { sound: "pop", gain: 0.5, times: [ENTER_BEATS.enter] },
   { sound: "whoosh", gain: 0.7, times: CARDS.map((card) => card.start) },
   { sound: "swap", gain: 0.8, times: LOOK_CHANGES.filter((change) => change.t > CUSTOMISE_FROM && change.t < CUSTOMISE_TO).map((change) => change.t) },
   { sound: "chime", gain: 0.8, times: UNLOCKS.map((unlock) => unlock.t) },
@@ -194,17 +203,28 @@ function evenKeys({ start, step, last }, scene) {
   return keys;
 }
 
+// Gaps between typed letters: gap i is steady + (first - steady) * ratio^i, with `steady` chosen so
+// the gaps add up to exactly TYPE_SPAN.
+function typedGaps() {
+  const { first, ratio } = TYPE_PACE;
+  const count = TYPED_TEXT.length - 1;
+  const decay = (1 - ratio ** count) / (1 - ratio);
+  const steady = (TYPE_SPAN - first * decay) / (count - decay);
+  return Array.from({ length: count }, (_, i) => steady + (first - steady) * ratio ** i);
+}
+
 function typedKeys() {
-  const last = TYPED_TEXT.length - 1;
+  const gaps = typedGaps();
   const keys = [];
   let previous = null;
+  let t = TYPE_START;
   for (let i = 0; i < TYPED_TEXT.length; i++) {
-    const u = i / last;
+    if (i > 0) t += gaps[i - 1];
     const char = TYPED_TEXT[i];
     let paw = pawFor(char);
     // "alternate" flips the previous paw; with no previous one-sided paw it starts left.
     if (paw === "alternate") paw = previous === "left" || previous === "right" ? opposite(previous) : "left";
-    keys.push({ t: TYPE_START + TYPE_SPAN * (0.85 * u + 0.15 * (1 - (1 - u) ** 2)), paw, scene: "type", char });
+    keys.push({ t, paw, scene: "type", char });
     previous = paw;
   }
   return keys;
@@ -232,7 +252,8 @@ export function pawFor(char) {
 }
 
 export function presses() {
-  return [...typedKeys(), ...evenKeys(UNLOCK_KEYS, "unlock"), ...evenKeys(TRACK_KEYS, "track")].sort(byTime);
+  const enter = { t: ENTER_BEATS.enter, paw: "both", scene: "enter" };
+  return [...typedKeys(), enter, ...evenKeys(UNLOCK_KEYS, "unlock"), ...evenKeys(TRACK_KEYS, "track")].sort(byTime);
 }
 
 /**
@@ -240,7 +261,13 @@ export function presses() {
  * its angle, the distances of its tail and head, and its width; showing is false outside the burst.
  */
 export function burstAt(t) {
-  const since = t - ARRIVE_BEATS.land;
+  // The burst fires as the cat lands and again as it presses Enter; each one is over well before the next.
+  const fired = [ARRIVE_BEATS.land, ENTER_BEATS.enter].findLast((start) => start <= t) ?? ARRIVE_BEATS.land;
+  return burstSince(t - fired);
+}
+
+/** The burst `since` seconds after it fires (negative: not yet), in the same form as burstAt. */
+export function burstSince(since) {
   const easeOut = (x) => 1 - (1 - x) ** 3;
   const easeInOut = (x) => (x < 0.5 ? 2 * x * x : 1 - (-2 * x + 2) ** 2 / 2);
   const span = BURST.to - BURST.from;
@@ -262,7 +289,7 @@ export function frameState(t) {
   const past = presses().filter((press) => press.t <= t);
   const latestOn = (side) => past.findLast((press) => press.paw === side || press.paw === "both");
 
-  const smiling = t >= ARRIVE_BEATS.smile && t < ARRIVE_BEATS.smileEnd;
+  const smiling = (t >= ARRIVE_BEATS.smile && t < ARRIVE_BEATS.smileEnd) || (t >= ENTER_BEATS.smile && t < ENTER_BEATS.smileEnd);
 
   const look = LOOK_CHANGES.findLast((change) => change.t <= t).look;
   const grow = ramp(t, STATS_FROM, STATS_TO);
@@ -336,7 +363,7 @@ export function soundCues(cut = "full") {
 }
 
 function fullSoundCues() {
-  const sceneIndex = { type: 0, unlock: 0, track: 0 };
+  const sceneIndex = { type: 0, enter: 0, unlock: 0, track: 0 };
   const keyCues = presses().map((press) => {
     const index = sceneIndex[press.scene]++;
     const sound = press.paw === "both" ? "space" : `key-${(index % KEY_SOUNDS) + 1}`;

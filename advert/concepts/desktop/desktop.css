@@ -1,0 +1,263 @@
+/* "On your desktop": a generic, original desktop (wallpaper, a notes window, a dock), captions and an end card. */
+
+@font-face {
+  font-family: "Nunito";
+  font-weight: 700;
+  font-display: block;
+  src: url("fonts/nunito-latin-700-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Nunito";
+  font-weight: 800;
+  font-display: block;
+  src: url("fonts/nunito-latin-800-normal.woff2") format("woff2");
+}
+
+:root {
+  --cream: #fff9f3;
+  --ink: #302a33;
+  --butter: #f2d66b;
+  --butter-ink: #5c4a1f;
+  --muted: #8a8290;
+  --line: #ece6e0;
+}
+
+html, body { margin: 0; background: var(--cream); }
+
+#root {
+  position: relative;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background: var(--cream);
+  color: var(--ink);
+  font-family: "Nunito", sans-serif;
+}
+
+#scene { position: absolute; inset: 0; }
+
+/* The desktop, 1920x1080 at camera scale 1; stage.js moves and scales it about its top-left. */
+#camera {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+  transform-origin: 0 0;
+}
+
+#wallpaper {
+  position: absolute;
+  inset: -200px;
+  overflow: hidden;
+  background: linear-gradient(160deg, #ffe6d3 0%, #fbdbe3 42%, #e2dcf7 78%, #d6e6f3 100%);
+}
+
+.hill { position: absolute; border-radius: 50%; }
+.hill-a { left: -100px; top: 860px; width: 1500px; height: 700px; background: #f8cdb9; opacity: .55; }
+.hill-b { left: 1000px; top: 800px; width: 1500px; height: 800px; background: #cdd2f2; opacity: .6; }
+.hill-c { left: 1500px; top: 80px; width: 520px; height: 520px; background: #fff3c9; opacity: .55; }
+
+/* Windows: plain rounded cards with a light title bar; no real system's controls. */
+.window {
+  position: absolute;
+  overflow: hidden;
+  border-radius: 22px;
+  background: #fff;
+  box-shadow: 0 30px 70px rgba(70, 50, 90, .18), 0 4px 14px rgba(48, 42, 51, .08);
+}
+
+.titlebar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 58px;
+  padding: 0 24px;
+  background: #f7f3ef;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.title-dot { width: 22px; height: 22px; border-radius: 6px; background: #b9c7ef; }
+.title-dot.doc { background: var(--butter); }
+.title-text { flex: 1; }
+.win-btns { display: flex; gap: 14px; }
+.win-btns i { display: block; width: 16px; height: 16px; border-radius: 50%; background: #e2dbd4; }
+
+#back-window { left: 1130px; top: 210px; width: 640px; height: 470px; }
+.back-body { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; padding: 22px; }
+.tile { height: 180px; border-radius: 14px; }
+.t1 { background: linear-gradient(135deg, #ffd5b8, #f6a98b); }
+.t2 { background: linear-gradient(135deg, #cfe6d8, #9fcbb2); }
+.t3 { background: linear-gradient(135deg, #d9dcfb, #aab2ee); }
+.t4 { background: linear-gradient(135deg, #fff0b8, #f2d66b); }
+.t5 { background: linear-gradient(135deg, #f9d1e0, #ec9fbc); }
+.t6 { background: linear-gradient(135deg, #d4ecf4, #9fd0e2); }
+
+#editor { left: 300px; top: 120px; width: 1320px; height: 780px; }
+
+#toolbar {
+  display: flex;
+  gap: 34px;
+  height: 50px;
+  align-items: center;
+  padding: 0 34px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 21px;
+  font-weight: 700;
+}
+#toolbar .saved { margin-left: auto; font-size: 19px; }
+
+#page { position: relative; padding: 40px 56px; }
+
+#text {
+  position: relative;
+  min-height: 600px;
+  font-size: 44px;
+  font-weight: 700;
+  line-height: 72px;
+  white-space: pre;
+}
+
+#caret {
+  display: inline-block;
+  width: 4px;
+  height: 54px;
+  margin-left: 2px;
+  vertical-align: -12px;
+  border-radius: 2px;
+  background: #4d6fe3;
+}
+
+/* The cat: a 150 px box placed below-right of the caret by stage.js (one of the app's placements). */
+#cat-rig {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 175px;
+  height: 175px;
+  transform-origin: 15% 15%;
+  white-space: normal;
+}
+
+#cat-squash { position: absolute; inset: 0; transform-origin: 50% 85%; }
+.look { position: absolute; inset: 0; }
+.look .cat, #end-cat .cat, #toast-icon .cat { display: block; width: 100%; height: 100%; overflow: visible; }
+
+#burst { position: absolute; inset: 0; width: 175px; height: 175px; overflow: visible; }
+.burst-line { stroke: var(--ink); stroke-linecap: round; }
+.burst-dot { fill: #ef6f95; }
+
+/* An original notification card in the desktop's top-right corner. */
+#toast {
+  position: absolute;
+  left: 1250px;
+  top: 40px;
+  box-sizing: border-box;
+  width: 620px;
+  padding: 20px 26px 24px;
+  border-radius: 24px;
+  background: rgba(255, 255, 255, .97);
+  box-shadow: 0 24px 60px rgba(70, 50, 90, .22), 0 3px 10px rgba(48, 42, 51, .08);
+}
+
+.toast-head { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 22px; font-weight: 700; }
+#toast-icon { position: relative; width: 40px; height: 40px; border-radius: 12px; background: var(--butter); overflow: hidden; }
+#toast-icon .cat { position: absolute; left: 2px; top: 4px; width: 36px; height: 36px; }
+.toast-app { color: var(--ink); }
+.toast-when { margin-left: auto; }
+.toast-body { display: flex; align-items: center; gap: 18px; margin-top: 12px; }
+.toast-words { flex: 1; }
+#toast-title { margin: 0; font-size: 36px; font-weight: 800; line-height: 1.2; }
+#toast-text { margin: 6px 0 0; color: #575059; font-size: 27px; font-weight: 700; line-height: 1.3; }
+#toast-art { flex: none; width: 110px; height: 110px; border-radius: 20px; background: #fff3c9; }
+#toast-art svg { display: block; width: 100%; height: 100%; }
+
+/* A generic dock: a few rounded app tiles and a clock. */
+#dock {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 12px 22px;
+  border-radius: 28px;
+  background: rgba(255, 255, 255, .6);
+  box-shadow: 0 10px 30px rgba(70, 50, 90, .12);
+  transform: translateX(-50%);
+}
+
+.app { position: relative; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 16px; }
+.app i { display: block; width: 24px; height: 24px; border-radius: 50%; background: rgba(255, 255, 255, .85); }
+.app.is-open::after { content: ""; position: absolute; bottom: -9px; width: 6px; height: 6px; border-radius: 50%; background: var(--ink); }
+.a1 { background: #9fcbb2; }
+.a2 { background: var(--butter); }
+.a2 i { width: 26px; height: 6px; border-radius: 3px; box-shadow: 0 -9px 0 rgba(255,255,255,.85), 0 9px 0 rgba(255,255,255,.85); }
+.a3 { background: #aab2ee; }
+.a4 { background: #ec9fbc; }
+.a4 i { border-radius: 6px; }
+.a5 { background: #f6a98b; }
+.clock { margin-left: 10px; color: var(--ink); font-size: 24px; font-weight: 800; }
+
+/* Captions: one dark pill at a time, frame-fixed above the bottom edge. */
+#captions { position: absolute; inset: 0; pointer-events: none; }
+
+.caption {
+  position: absolute;
+  left: 50%;
+  bottom: 70px;
+  margin: 0;
+  padding: 16px 46px 20px;
+  border-radius: 999px;
+  background: rgba(48, 42, 51, .92);
+  color: var(--cream);
+  font-size: 60px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+  opacity: 0;
+  box-shadow: 0 14px 40px rgba(48, 42, 51, .25);
+}
+
+/* End card. */
+#end-card {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 150px;
+  background: var(--cream);
+  opacity: 0;
+}
+
+#end-cat { position: relative; width: 420px; height: 420px; transform-origin: 50% 85%; }
+
+#end-title { margin: 0; font-size: 150px; font-weight: 800; line-height: 1; white-space: nowrap; }
+
+#end-line {
+  margin: 40px 0 0;
+  padding: 20px 52px;
+  border: 3px solid #e6c650;
+  border-radius: 999px;
+  background: var(--butter);
+  color: var(--butter-ink);
+  font-size: 52px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+#end-url { margin: 34px 0 0; font-size: 48px; font-weight: 800; line-height: 1.2; white-space: nowrap; }
+
+/* Static cat rules restated from site/cat.css: paws squash toward their base; the face follows .is-excited. */
+.cat .cat-paw-left,
+.cat .cat-paw-right { transform-box: fill-box; transform-origin: 50% 100%; }
+.cat .cat-mouth-excited { display: none; }
+.cat.is-excited .cat-mouth-idle { display: none; }
+.cat.is-excited .cat-mouth-excited { display: inline; }

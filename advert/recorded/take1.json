@@ -1,0 +1,22 @@
+{
+  "name": "take2",
+  "window": [900, 250, 1440, 810],
+  "blank_lines": 4,
+  "indent": 20,
+  "lead_in": 1.5,
+  "tail": 3.0,
+  "steps": [
+    {"text": "Monday. Big to-do list today.", "cps": [5, 11]},
+    {"enter": 1},
+    {"pause": 2.8},
+    {"text": "Reply to emails, finish the report,", "cps": [8, 11]},
+    {"pause": 0.5},
+    {"text": " and then PIZZA!!!", "cps": 17},
+    {"enter": 1},
+    {"pause": 2.8},
+    {"text": "Okay. Back to work.", "cps": [7, 10]},
+    {"enter": 1},
+    {"pause": 2.8},
+    {"text": "Somehow typing feels less lonely now.", "cps": [8, 12]}
+  ]
+}
