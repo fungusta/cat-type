@@ -386,6 +386,15 @@ class AppSoundWiringTests(unittest.TestCase):
         app._release_key_sounds(self.snapshot(10.02), now=10.03)
         app.typing_sounds.on_key.assert_called_once_with(10.0, "stomp")
 
+    def test_a_caret_look_from_just_before_the_key_does_not_count(self) -> None:
+        app = self.make_app(sounds_on=True)
+        app._handle_key_activity(10.0, "left")
+        app._release_key_sounds(self.snapshot(9.99), now=10.01)
+        app._release_key_sounds(self.snapshot(10.0), now=10.01)
+        app.typing_sounds.on_key.assert_not_called()
+        app._release_key_sounds(self.snapshot(10.001), now=10.02)
+        app.typing_sounds.on_key.assert_called_once_with(10.0, "left")
+
     def test_keys_are_quiet_when_sounds_are_off(self) -> None:
         app = self.make_app(sounds_on=False)
         app._handle_key_activity(10.0, "left")

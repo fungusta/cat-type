@@ -3132,7 +3132,7 @@ class CatTypeApp:
         The snapshot read at key time describes the caret before that key,
         so a person who clicks into a password field and types at once could
         otherwise hear taps. Fail closed instead: a sound waits for a
-        snapshot taken at or after its key, plays only where the cat itself
+        snapshot whose lookup began after its key, plays only where the cat itself
         may appear, and is dropped if no such snapshot arrives in time.
         """
         pending = getattr(self, "_pending_key_sounds", None)
@@ -3144,7 +3144,10 @@ class CatTypeApp:
             return
         while pending:
             happened_at, paw = pending[0]
-            if snapshot.captured_at >= happened_at - 0.05:
+            # Both clocks are time.monotonic(), and captured_at is stamped
+            # when the caret lookup starts, so this snapshot looked after the
+            # key. Unlike the cat's own drawing rule, no slack is allowed.
+            if snapshot.captured_at > happened_at:
                 pending.popleft()
                 if snapshot.rect is not None and not snapshot.is_password:
                     typing_sounds.on_key(happened_at, paw)
