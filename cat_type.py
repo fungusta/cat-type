@@ -1829,6 +1829,7 @@ class CatTypeApp:
     UPDATE_RECHECK_INTERVAL_MS = 3_600_000
     UPDATE_PROMPT_CLICKABLE_DELAY_MS = 250
     SECURE_INPUT_POLL_MS = 2_000
+    KEY_SOUND_MAX_WAIT_SECONDS = 0.25
 
     def __init__(
         self,
@@ -3046,6 +3047,7 @@ class CatTypeApp:
 
         now = time.monotonic()
         snapshot = self.tracker.snapshot()
+        self._release_key_sounds(snapshot, now)
         snapshot_is_current = snapshot.captured_at >= self._last_key_at - 0.05
         snapshot_allows_continuity = (
             self._overlay_visible
@@ -3091,7 +3093,7 @@ class CatTypeApp:
             usage_metrics = usage_tracker.record()
             self.keystroke_count = usage_metrics.total_keystrokes
         self.animation.record_key(happened_at, paw)
-        self._play_key_sound(happened_at, paw)
+        self._queue_key_sound(happened_at, paw)
         director = getattr(self, "director", None)
         if director is not None:
             director.record_key(happened_at, paw)
@@ -3115,14 +3117,41 @@ class CatTypeApp:
             self._update_tray_monitoring_status()
             self._notify_accessories(earned)
 
-    def _play_key_sound(self, happened_at: float, paw: PawAction) -> None:
+    def _queue_key_sound(self, happened_at: float, paw: PawAction) -> None:
         typing_sounds = getattr(self, "typing_sounds", None)
         if typing_sounds is None or not typing_sounds.enabled:
             return
-        # The cat hides in password fields, and so do its paws.
-        if self.tracker.snapshot().is_password:
+        pending = getattr(self, "_pending_key_sounds", None)
+        if pending is None:
+            pending = self._pending_key_sounds = deque(maxlen=16)
+        pending.append((happened_at, paw))
+
+    def _release_key_sounds(self, snapshot: CaretSnapshot, now: float) -> None:
+        """Play queued key sounds only once the caret is known to be safe.
+
+        The snapshot read at key time describes the caret before that key,
+        so a person who clicks into a password field and types at once could
+        otherwise hear taps. Fail closed instead: a sound waits for a
+        snapshot taken at or after its key, plays only where the cat itself
+        may appear, and is dropped if no such snapshot arrives in time.
+        """
+        pending = getattr(self, "_pending_key_sounds", None)
+        if not pending:
             return
-        typing_sounds.on_key(happened_at, paw)
+        typing_sounds = getattr(self, "typing_sounds", None)
+        if typing_sounds is None or not typing_sounds.enabled or not self.settings.enabled:
+            pending.clear()
+            return
+        while pending:
+            happened_at, paw = pending[0]
+            if snapshot.captured_at >= happened_at - 0.05:
+                pending.popleft()
+                if snapshot.rect is not None and not snapshot.is_password:
+                    typing_sounds.on_key(happened_at, paw)
+            elif now - happened_at > self.KEY_SOUND_MAX_WAIT_SECONDS:
+                pending.popleft()
+            else:
+                return
 
     def _notify_accessories(self, earned: tuple[Accessory, ...]) -> None:
         icon = getattr(self, "_tray_icon", None)

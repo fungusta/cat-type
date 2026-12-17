@@ -367,20 +367,61 @@ class AppSoundWiringTests(unittest.TestCase):
         app.typing_sounds.enabled = sounds_on
         return app
 
-    def test_keys_make_sounds_when_turned_on(self) -> None:
+    @staticmethod
+    def snapshot(captured_at: float, *, password: bool = False, rect: bool = True):
+        from cat_type import CaretSnapshot, ScreenRect
+
+        return CaretSnapshot(
+            captured_at,
+            ScreenRect(10, 10, 12, 30) if rect else None,
+            is_password=password,
+        )
+
+    def test_a_key_sound_waits_for_a_fresh_safe_caret(self) -> None:
         app = self.make_app(sounds_on=True)
         app._handle_key_activity(10.0, "stomp")
+        # The tracker still describes the caret from before the key.
+        app._release_key_sounds(self.snapshot(9.5), now=10.01)
+        app.typing_sounds.on_key.assert_not_called()
+        app._release_key_sounds(self.snapshot(10.02), now=10.03)
         app.typing_sounds.on_key.assert_called_once_with(10.0, "stomp")
 
     def test_keys_are_quiet_when_sounds_are_off(self) -> None:
         app = self.make_app(sounds_on=False)
         app._handle_key_activity(10.0, "left")
+        app._release_key_sounds(self.snapshot(10.02), now=10.03)
         app.typing_sounds.on_key.assert_not_called()
 
-    def test_password_fields_stay_silent(self) -> None:
-        app = self.make_app(sounds_on=True, password=True)
+    def test_password_fields_stay_silent_even_when_typing_starts_at_once(self) -> None:
+        app = self.make_app(sounds_on=True)
+        # Before the key the caret looked safe; the fresh look says password.
+        app.tracker.snapshot.return_value = self.snapshot(9.9)
         app._handle_key_activity(10.0, "left")
+        app._release_key_sounds(self.snapshot(10.02, password=True), now=10.03)
+        app._release_key_sounds(self.snapshot(10.2), now=10.2)
         app.typing_sounds.on_key.assert_not_called()
+
+    def test_no_caret_means_no_sound(self) -> None:
+        app = self.make_app(sounds_on=True)
+        app._handle_key_activity(10.0, "left")
+        app._release_key_sounds(self.snapshot(10.02, rect=False), now=10.03)
+        app.typing_sounds.on_key.assert_not_called()
+
+    def test_a_key_with_no_fresh_caret_in_time_is_dropped(self) -> None:
+        app = self.make_app(sounds_on=True)
+        app._handle_key_activity(10.0, "left")
+        app._release_key_sounds(self.snapshot(9.0), now=10.3)
+        self.assertEqual(len(app._pending_key_sounds), 0)
+        app._release_key_sounds(self.snapshot(10.4), now=10.4)
+        app.typing_sounds.on_key.assert_not_called()
+
+    def test_pausing_the_cat_drops_queued_sounds(self) -> None:
+        app = self.make_app(sounds_on=True)
+        app._handle_key_activity(10.0, "left")
+        app.settings = AppSettings(enabled=False, sounds=True)
+        app._release_key_sounds(self.snapshot(10.02), now=10.03)
+        app.typing_sounds.on_key.assert_not_called()
+        self.assertEqual(len(app._pending_key_sounds), 0)
 
     def test_turning_sound_on_or_changing_volume_previews_one_tap(self) -> None:
         app = self.make_app(sounds_on=True)

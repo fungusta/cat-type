@@ -68,9 +68,11 @@ Close the settings window whenever you're done:
 - Adjust how long the cat remains and how quickly it fades.
 - Start Cat Type automatically when you sign in.
 - Turn on **Play cat sounds** for soft paw taps while the cat types and the odd
-  meow now and then, and set their volume. Sounds are off by default and stay
-  silent in password fields. Linux plays them with `pw-play`, `paplay` or
-  `aplay`, whichever is installed.
+  meow now and then, and set their volume. Sounds are off by default and play
+  only where the cat itself appears, so they stay silent in password fields
+  on Windows and macOS. Linux cannot detect password fields, so there the
+  sounds follow the cat everywhere. Linux plays them with `pw-play`, `paplay`
+  or `aplay`, whichever is installed.
 - View all-time activity and navigate through current or previous 1-day, 7-day,
   or 30-day trends as an exact line or columns; Cat Type remembers the selected
   chart view.
