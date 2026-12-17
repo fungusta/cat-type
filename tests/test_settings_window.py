@@ -1061,7 +1061,8 @@ class CompactShellTests(unittest.TestCase):
             self.assertEqual(control._border, view.BORDER)
             # The panel hugs its segments rather than Tk's default canvas width.
             self.assertEqual(control.winfo_width(),
-                             control.content.winfo_reqwidth() + control._padding * 2)
+                             control.content.winfo_reqwidth()
+                             + control._insets[0] + control._insets[2])
         button = view.metrics_range_buttons[1]
         self.assertEqual(int(button.cget("highlightthickness")), 1)
         self.assertEqual(str(button.cget("highlightcolor")), view.FOCUS)
@@ -1075,6 +1076,65 @@ class CompactShellTests(unittest.TestCase):
         selected = view.metrics_range_buttons[view.metrics_range_days.get()]
         self.assertEqual(str(selected.cget("highlightbackground")), view.ACCENT)
         self.assertEqual(str(button.cget("highlightbackground")), view.CARD)
+
+
+    def test_metrics_segments_leave_their_rounded_outline_uncovered(self):
+        from PIL import ImageColor
+        for percent in (100, 125):
+            view = self._metrics_at(percent)
+            for control in (view.metrics_range_control, view.metrics_view_control):
+                width, height = control.winfo_width(), control.winfo_height()
+                face = control._shelf_surface(width, height)
+                content = control.content
+                left, top = content.winfo_x(), content.winfo_y()
+                right, bottom = left + content.winfo_width(), top + content.winfo_height()
+                fill = ImageColor.getrgb(view.CARD)
+
+                def first_edge(steps):
+                    """Walk out from the centre; the first non-fill pixel is the hairline."""
+                    return next(i for i, (x, y) in steps if face.getpixel((x, y)) != fill)
+
+                cx, cy = width // 2, height // 2
+                outline_top = first_edge((y, (cx, y)) for y in range(cy, -1, -1))
+                outline_bottom = first_edge((y, (cx, y)) for y in range(cy, height))
+                outline_left = first_edge((x, (x, cy)) for x in range(cx, -1, -1))
+                outline_right = first_edge((x, (x, cy)) for x in range(cx, width))
+                with self.subTest(percent=percent, control=control):
+                    # The hairline is drawn around the content, never under it.
+                    self.assertLess(outline_top, top)
+                    self.assertGreaterEqual(outline_bottom, bottom)
+                    self.assertLess(outline_left, left)
+                    self.assertGreaterEqual(outline_right, right)
+                    # Each content corner sits on the face's fill, inside the arcs:
+                    # at most a faint antialias fringe, nowhere near the hairline.
+                    hairline = sum(abs(a - b) for a, b in zip(face.getpixel((cx, outline_bottom)), fill))
+                    self.assertGreater(hairline, 20)
+                    for x, y in ((left, top), (right - 1, top),
+                                 (left, bottom - 1), (right - 1, bottom - 1)):
+                        tint = sum(abs(a - b) for a, b in zip(face.getpixel((x, y)), fill))
+                        self.assertLessEqual(tint, 6, (x, y))
+
+
+    def test_two_line_tooltip_fits_the_chart_at_its_floor_height(self):
+        for percent in (100, 125):
+            view = self._metrics_at(percent)
+            canvas = view.metrics_chart
+            floor = max(180, view.fonts["small"].metrics("linespace") * 8)
+            canvas.configure(height=floor)
+            settle_settings_window(view)
+            for index in (0, len(view._metrics_positions) - 1):
+                view._show_metrics_inspection(index)
+                text = canvas.find_withtag("metric-tooltip-text")[0]
+                with self.subTest(percent=percent, index=index):
+                    self.assertEqual(int(canvas.cget("height")), floor)
+                    self.assertGreaterEqual(canvas.itemcget(text, "text").count("\n"), 1)
+                    for tag in ("metric-tooltip", "metric-tooltip-text"):
+                        for item in canvas.find_withtag(tag):
+                            x0, y0, x1, y1 = canvas.bbox(item)
+                            self.assertGreaterEqual(y0, 0)
+                            self.assertLessEqual(y1, canvas.winfo_height())
+                            self.assertGreaterEqual(x0, 0)
+                            self.assertLessEqual(x1, canvas.winfo_width())
 
 
 class SettingsWindowUpdateCardTests(unittest.TestCase):

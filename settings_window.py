@@ -1673,8 +1673,9 @@ class SettingsWindow:
         """A compact segmented control: joined choices inside one rounded hairline.
 
         Native radio buttons keep keyboard and selection behaviour. They sit
-        inset from the outline far enough that their square corners stay
-        inside its rounded ones; the 1px gaps between them are the dividers.
+        inset from the drawn face (not the canvas edge) far enough that their
+        square corners stay inside its rounded ones; the 1px gaps between
+        them are the dividers.
         """
         if not hasattr(self, "_segment_blank"):
             # The selected choice is bold; each is sized for its bold label so
@@ -1685,9 +1686,9 @@ class SettingsWindow:
             self._segment_blank = tk.PhotoImage(master=self.window, width=1, height=1)
         bold, blank = self._segment_bold, self._segment_blank
         radius = self._scaled(8)
-        inset = round(radius * 0.3) + 1
+        insets = RoundedPanel.face_insets(radius)
         panel = RoundedPanel(parent, background=self.CARD, fill=self.CARD,
-                             border=self.BORDER, radius=radius, padding=inset)
+                             border=self.BORDER, radius=radius, insets=insets)
         panel.content.configure(background=self.BORDER)
         pad = self._metrics_tight(20, 12)
         height = self.fonts["small"].metrics("linespace") + 8
@@ -1714,7 +1715,7 @@ class SettingsWindow:
         # after that measure; each button's request is known at once.
         width = sum(button.winfo_reqwidth() for button in buttons.values()) + len(buttons) - 1
         height = max(button.winfo_reqheight() for button in buttons.values())
-        size = {"width": width + inset * 2, "height": height + inset * 2}
+        size = {"width": width + insets[0] + insets[2], "height": height + insets[1] + insets[3]}
         panel.configure(**size)
         panel.after_idle(lambda: panel.winfo_exists() and panel.configure(**size))
         return panel, buttons

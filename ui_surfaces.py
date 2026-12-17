@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import math
 import sys
 import time
 import tkinter as tk
@@ -1083,8 +1084,15 @@ class RoundedPanel(tk.Canvas):
         border: str,
         radius: int = 18,
         padding: int = 12,
+        insets: tuple[int, int, int, int] | None = None,
         takefocus: bool = False,
     ) -> None:
+        """``insets`` (left, top, right, bottom) overrides ``padding`` per edge.
+
+        The face is drawn 2px in from the sides, 1px from the top and 4px
+        from the bottom (``FACE_OFFSETS``), leaving room for its shadow;
+        ``face_insets`` gives insets that clear the outline and its arcs.
+        """
         super().__init__(
             parent,
             background=background,
@@ -1097,12 +1105,13 @@ class RoundedPanel(tk.Canvas):
         self._border = border
         self._radius = radius
         self._padding = padding
+        self._insets = insets or (padding,) * 4
         self._focused = False
         self._last_draw_key: tuple[object, ...] | None = None
         self.content = tk.Frame(self, background=fill)
         self._content_id = self.create_window(
-            padding,
-            padding,
+            self._insets[0],
+            self._insets[1],
             anchor="nw",
             window=self.content,
         )
@@ -1118,6 +1127,20 @@ class RoundedPanel(tk.Canvas):
         self._focused = focused
         self._draw()
 
+    # Where the face sits inside the canvas: (left, top, right, bottom).
+    FACE_OFFSETS = (2, 1, 2, 4)
+
+    @classmethod
+    def face_insets(cls, radius: int) -> tuple[int, int, int, int]:
+        """Insets that keep square-cornered content inside the outline's arcs.
+
+        A content corner ``d`` px in from both straight edges stays inside
+        an arc of radius ``r`` (and off its 1px line) when
+        ``sqrt(2) * (r - d) <= r - 1``.
+        """
+        clear = max(1, math.ceil(radius - (radius - 1) / math.sqrt(2)))
+        return tuple(offset + clear for offset in cls.FACE_OFFSETS)  # type: ignore[return-value]
+
     def _sync_size(self, _event: tk.Event[tk.Misc] | None = None) -> None:
         if not self.winfo_exists():
             return
@@ -1125,7 +1148,7 @@ class RoundedPanel(tk.Canvas):
         width = (
             max(1, self.content.winfo_reqwidth())
             if current_width <= 1
-            else max(1, current_width - self._padding * 2)
+            else max(1, current_width - self._insets[0] - self._insets[2])
         )
         height = max(1, self.content.winfo_reqheight())
         # Leave the embedded frame's height driven by its children. Pinning
@@ -1133,8 +1156,8 @@ class RoundedPanel(tk.Canvas):
         # shelves grow, so the outer canvas can retain a clipped old height.
         self.itemconfigure(self._content_id, width=width, height=0)
         if current_width <= 1:
-            self.configure(width=width + self._padding * 2)
-        self.configure(height=height + self._padding * 2)
+            self.configure(width=width + self._insets[0] + self._insets[2])
+        self.configure(height=height + self._insets[1] + self._insets[3])
         if current_width > 1:
             self._draw()
 
@@ -1214,7 +1237,8 @@ class RoundedPanel(tk.Canvas):
         if key == self._last_draw_key:
             return
         self._last_draw_key = key
-        self.itemconfigure(self._content_id, width=max(1, width - self._padding * 2))
+        self.itemconfigure(self._content_id,
+                           width=max(1, width - self._insets[0] - self._insets[2]))
         self.delete("shelf")
         # Long shelves are painted as two short caps and a run of solid
         # rectangles between them: one full-height image can exceed what an
@@ -1250,8 +1274,9 @@ class RoundedPanel(tk.Canvas):
         if surface is None:
             # Face inset leaves a few pixels below for a soft ambient shadow,
             # which is blurred at 1x: tall shelves would be costly at 4x.
-            left, top = 2, 1
-            right, bottom = max(left + 1, width - 2), max(top + 1, height - 4)
+            left, top, right_offset, bottom_offset = self.FACE_OFFSETS
+            right = max(left + 1, width - right_offset)
+            bottom = max(top + 1, height - bottom_offset)
             radius = min(self._radius, max(1, min(right - left, bottom - top) // 2))
             surface = Image.new("RGBA", (width, height),
                                 ImageColor.getrgb(self.cget("background"))[:3] + (255,))
