@@ -213,6 +213,8 @@ RIGHT_PORTABLE_KEYS = frozenset(
 )
 
 WS_EX_TRANSPARENT = 0x00000020
+WS_EX_LAYERED = 0x00080000
+GA_ROOT = 2
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_NOACTIVATE = 0x08000000
 GWL_EXSTYLE = -20
@@ -319,6 +321,8 @@ if IS_WINDOWS:
     user32.GetWindowLongW.restype = ctypes.c_long
     user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
     user32.SetWindowLongW.restype = ctypes.c_long
+    user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetAncestor.restype = wintypes.HWND
     user32.SetWindowPos.argtypes = [
         wintypes.HWND,
         wintypes.HWND,
@@ -672,19 +676,29 @@ def burst_direction(
 
 
 def make_window_non_interactive(hwnd: int) -> None:
-    """Keep the overlay topmost without taking focus or pointer input."""
+    """Keep the overlay topmost without taking focus or pointer input.
+
+    Tk's ``winfo_id()`` names a child inside the frame window that Windows
+    hit-tests, so the click-through style goes on that top-level ancestor
+    too; on the child alone the cat's own pixels still catch clicks.
+    """
     if not IS_WINDOWS:
         return
     assert user32 is not None
-    style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-    style |= (
-        WS_EX_TRANSPARENT
-        | WS_EX_TOOLWINDOW
-        | WS_EX_NOACTIVATE
-    )
-    user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style)
+    top_level = user32.GetAncestor(hwnd, GA_ROOT) or hwnd
+    for window in dict.fromkeys((hwnd, top_level)):
+        style = user32.GetWindowLongW(window, GWL_EXSTYLE)
+        style |= (
+            WS_EX_TRANSPARENT
+            | WS_EX_TOOLWINDOW
+            | WS_EX_NOACTIVATE
+        )
+        if window == top_level:
+            # Already layered by -transparentcolor; click-through needs both.
+            style |= WS_EX_LAYERED
+        user32.SetWindowLongW(window, GWL_EXSTYLE, style)
     user32.SetWindowPos(
-        hwnd,
+        top_level,
         HWND_TOPMOST,
         0,
         0,
@@ -692,6 +706,56 @@ def make_window_non_interactive(hwnd: int) -> None:
         0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
     )
+
+
+# How see-through the cat gets while the pointer rests on it, and how long
+# that fade takes, so the words underneath stay readable.
+HOVER_OPACITY = 0.2
+HOVER_FADE_SECONDS = 0.15
+
+
+def pointer_over_cat(
+    pointer: tuple[int, int],
+    window_position: tuple[int, int],
+    cat_size: int,
+) -> bool:
+    """Whether the pointer is on the cat, or on a hat or ears above it."""
+    geometry = overlay_geometry(cat_size)
+    left = window_position[0] + geometry.left
+    top = window_position[1]
+    x, y = pointer
+    return left <= x < left + cat_size and top <= y < top + geometry.height
+
+
+class HoverFade:
+    """Ease the overlay toward see-through while the pointer is on the cat."""
+
+    def __init__(
+        self,
+        dimmed: float = HOVER_OPACITY,
+        seconds: float = HOVER_FADE_SECONDS,
+    ) -> None:
+        self.dimmed = dimmed
+        self.seconds = seconds
+        self.level = 1.0
+        self._updated_at: float | None = None
+
+    def snap(self, hovering: bool, now: float) -> None:
+        self.level = self.dimmed if hovering else 1.0
+        self._updated_at = now
+
+    def update(self, hovering: bool, now: float) -> float:
+        target = self.dimmed if hovering else 1.0
+        if self.seconds <= 0:
+            self.level = target
+        elif self._updated_at is not None:
+            step = (1.0 - self.dimmed) * (now - self._updated_at) / self.seconds
+            if self.level < target:
+                self.level = min(target, self.level + step)
+            else:
+                self.level = max(target, self.level - step)
+        self._updated_at = now
+        return self.level
 
 
 def _macos_activation_policy_accessors_for_app() -> tuple[
@@ -845,6 +909,7 @@ class _MacOSNativeOverlaySurface:
             window.setContentView_(self._image_view)
             window.setOpaque_(False)
             window.setBackgroundColor_(NSColor.clearColor())
+            window.setIgnoresMouseEvents_(True)
 
         self.set_frame(variant, frame_name)
 
@@ -1863,6 +1928,7 @@ class CatTypeApp:
         self._last_debug_at = 0.0
         self._last_debug_source = ""
         self._overlay_visible = False
+        self._hover_fade = HoverFade()
         self._anchor_position: tuple[int, int] | None = None
         self._active_variant = CAT_VARIANTS[0]
         self._next_variant_index = 0
@@ -3075,16 +3141,8 @@ class CatTypeApp:
 
     def _show(self, snapshot: CaretSnapshot, now: float) -> None:
         assert snapshot.rect is not None
-        opacity = 1.0
         native_surface = self._macos_overlay_surface
-        if native_surface is not None and native_surface.installed:
-            native_surface.set_alpha(opacity)
-        elif native_surface is not None:
-            # Never expose Tk's opaque black backing while the native
-            # transparent surface is being installed.
-            self.root.wm_attributes("-alpha", 0.0)
-        else:
-            self.root.wm_attributes("-alpha", opacity)
+        appearing = self._anchor_position is None
         if self._anchor_position is None:
             area = work_area_for(snapshot.rect)
             self._anchor_position = overlay_window_position(
@@ -3107,6 +3165,16 @@ class CatTypeApp:
                 )
                 director.appear(now, side=side, below=below)
                 self._warm_animated_frames()
+
+        opacity = self._hover_level(now, appearing)
+        if native_surface is not None and native_surface.installed:
+            native_surface.set_alpha(opacity)
+        elif native_surface is not None:
+            # Never expose Tk's opaque black backing while the native
+            # transparent surface is being installed.
+            self.root.wm_attributes("-alpha", 0.0)
+        else:
+            self.root.wm_attributes("-alpha", opacity)
 
         self._ensure_frame_variant(self._active_variant)
         state = self._frame_state(now)
@@ -3194,6 +3262,21 @@ class CatTypeApp:
             self._anchor_position = None
             self._cancel_warming()
         self.root.wm_attributes("-alpha", 1.0)
+
+    def _hover_level(self, now: float, appearing: bool) -> float:
+        """How opaque the pointer lets the cat be: dimmed while it rests on it."""
+        hover = getattr(self, "_hover_fade", None)
+        if hover is None or self._anchor_position is None:
+            return 1.0
+        try:
+            pointer = self.root.winfo_pointerxy()
+        except tk.TclError:
+            return hover.level
+        hovering = pointer_over_cat(pointer, self._anchor_position, self.cat_size)
+        if appearing:
+            # A cat that pops up under a resting pointer starts see-through.
+            hover.snap(hovering, now)
+        return hover.update(hovering, now)
 
     def _make_overlay_non_interactive(self) -> None:
         make_window_non_interactive(self.root.winfo_id())
