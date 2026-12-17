@@ -2844,26 +2844,46 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.assertIn(call(1600, self.settings_window._clear_save_feedback), after.call_args_list)
         self.settings_window._clear_save_feedback()
 
-    def test_nav_labels_fit_their_rows_at_high_scaling(self) -> None:
+    def test_nav_rows_share_one_width_with_the_stage_at_high_scaling(self) -> None:
         root_scaling = float(self.root.tk.call("tk", "scaling"))
-        scaled_root = tk.Tk()
-        scaled_root.withdraw()
-        previous_scaling = float(scaled_root.tk.call("tk", "scaling"))
-        scaled_root.tk.call("tk", "scaling", 2.5)
-        try:
-            scaled = SettingsWindow(scaled_root, AppSettings(), Mock())
-            scaled.window.update_idletasks()
-            for label, button in scaled.page_buttons.items():
-                # Rows widen with the font rather than clipping their label.
-                line = button._label_face.measure(button._icon_pad + label)
-                self.assertLessEqual(line + button._text_padding * 2, button._size[0], label)
-                self.assertLessEqual(button.winfo_reqwidth(), scaled.rail_content.winfo_reqwidth())
-        finally:
-            if "scaled" in locals():
-                scaled.close()
-            self.root.tk.call("tk", "scaling", root_scaling)
-            scaled_root.tk.call("tk", "scaling", previous_scaling)
-            scaled_root.destroy()
+        for scaling in (2.0, 2.5):
+            with self.subTest(scaling=scaling):
+                scaled_root = tk.Tk()
+                scaled_root.withdraw()
+                previous_scaling = float(scaled_root.tk.call("tk", "scaling"))
+                scaled_root.tk.call("tk", "scaling", scaling)
+                try:
+                    scaled = SettingsWindow(scaled_root, AppSettings(), Mock())
+                    scaled.window.geometry("720x600")
+                    scaled.window.update()
+                    buttons = list(scaled.page_buttons.values())
+                    faces = {button._size[0] for button in buttons}
+                    widths = {button.winfo_width() for button in buttons}
+                    self.assertEqual(len(faces), 1, faces)
+                    self.assertEqual(len(widths), 1, widths)
+                    stage = scaled.rail_preview
+                    self.assertEqual(int(stage.cget("width")), widths.pop())
+                    self.assertEqual(stage.winfo_rootx(), buttons[0].winfo_rootx())
+                    for label, button in scaled.page_buttons.items():
+                        # No row clips its label in the selected (widest) face.
+                        line = scaled.fonts["control"].measure(button._icon_pad + label)
+                        self.assertLessEqual(line + button._text_padding * 2, button._size[0], label)
+                finally:
+                    if "scaled" in locals():
+                        scaled.close()
+                        del scaled
+                    self.root.tk.call("tk", "scaling", root_scaling)
+                    scaled_root.tk.call("tk", "scaling", previous_scaling)
+                    scaled_root.destroy()
+
+    def test_selected_nav_row_is_bold_and_the_others_regular(self) -> None:
+        view = self.settings_window
+        view.show_page("Wardrobe")
+        for label, button in view.page_buttons.items():
+            expected = view.fonts["control" if label == "Wardrobe" else "nav"]
+            self.assertEqual(str(button.cget("font")), str(expected), label)
+        self.assertNotEqual(view.fonts["control"].actual("family") + view.fonts["control"].actual("weight"),
+                            view.fonts["nav"].actual("family") + view.fonts["nav"].actual("weight"))
 
     def test_custom_actions_expose_button_accessibility_metadata(self) -> None:
         button = self.settings_window.footer_update_link

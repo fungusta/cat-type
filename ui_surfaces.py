@@ -181,6 +181,14 @@ def soft_pill_image(
     if cached is not None:
         return cached
 
+    if (flat and not focused and not disabled
+            and ImageColor.getrgb(fill) == ImageColor.getrgb(surface) == ImageColor.getrgb(border)):
+        # A face that matches its surface would only leave resampling fringes
+        # at its edge, which read as a faint outline; draw the plain surface.
+        image = Image.new("RGB", (width, height), ImageColor.getrgb(surface)[:3])
+        _pill_cache[key] = image
+        return image
+
     pad_x, pad_top, pad_bottom = (1, 1, 1) if flat and not focused else (3, 3, 4)
     press = 1 if pressed and not disabled else 0
     left, right = pad_x, max(pad_x + 1, width - pad_x)
@@ -423,7 +431,8 @@ class RoundedChoice(tk.Radiobutton):
     """Native radio behavior with a softly rounded visual face.
 
     ``variant="ghost"`` keeps unselected items flush with their surface until
-    hovered, which suits navigation lists. ``icon`` names a ``nav_icon_image``
+    hovered, and draws the selected one as a flat fill with no outline or
+    shadow, which suits navigation lists. ``icon`` names a ``nav_icon_image``
     drawn just before the centred label; ``set_badge`` adds a small capsule,
     such as an unread "NEW", just after it. ``align="left"`` starts the icon
     and label at the face's left padding instead of centring them.
@@ -615,6 +624,21 @@ class RoundedChoice(tk.Radiobutton):
             ImageDraw.Draw(composed).ellipse((x, y, x + dot, y + dot), fill=UNREAD_DOT)
         return composed.convert("RGB")
 
+    def set_min_width(self, width: int) -> None:
+        """Widen the face to at least ``width``, e.g. to match sibling rows."""
+        self._min_width = int(width)
+        self._natural_size = (max(self._min_width, self._natural_size[0]), self._natural_size[1])
+        if not self._compact:
+            self._size = self._natural_size
+        self._sync_icon_label()
+
+    def _set_label_font(self, font: object) -> None:
+        # The icon gap and left-aligned padding are measured in this face.
+        self._label_face = tkfont.Font(self, font=font)
+        if self._icon:
+            space = max(1, self._label_face.measure(" "))
+            self._icon_pad = " " * -(-(self._icon_size + self._icon_gap) // space)
+
     def fit_width(self, width: int) -> None:
         """Wrap the label when the available width cannot fit its natural face."""
         width = min(self._natural_size[0], max(1, width))
@@ -661,7 +685,8 @@ class RoundedChoice(tk.Radiobutton):
             ),
             soft_pill_image(
                 _hex(self, self._surface), width, height, _hex(self, self._accent),
-                pressed=self._pressed, focused=self._focused, lift=hover,
+                pressed=self._pressed, focused=self._focused,
+                **(dict(flat=True, border=_hex(self, self._accent)) if self._ghost else dict(lift=hover)),
             ),
         ]
         if self._icon:
@@ -674,6 +699,10 @@ class RoundedChoice(tk.Radiobutton):
         if cnf is not None:
             return super().configure(cnf, **kwargs)
         redraw = False
+        if "font" in kwargs and self._icon:
+            self._set_label_font(kwargs["font"])
+            super().configure(font=kwargs.pop("font"))
+            self._sync_icon_label()
         for name, attribute in (
             ("background", "_face"),
             ("selectcolor", "_accent"),

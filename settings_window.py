@@ -575,6 +575,12 @@ class SettingsWindow:
                 family=body,
                 size=11,
             ),
+            # Unselected nav rows; the selected one uses "control".
+            "nav": tkfont.Font(
+                self.window,
+                family=body,
+                size=11,
+            ),
             "small": tkfont.Font(
                 self.window,
                 family=body,
@@ -1087,39 +1093,22 @@ class SettingsWindow:
         )
         tabs.pack(side="left", fill="both", expand=True, padx=(0, 1))
         tabs.grid_columnconfigure(0, weight=1)
-        self.rail_preview = tk.Canvas(
-            tabs,
-            width=stage_width,
-            height=stage_height,
-            background=self.BACKGROUND,
-            highlightthickness=0,
-        )
         rail_padx = (self.RAIL_PADDING, self.RAIL_PADDING - 1)
-        self.rail_preview.grid(row=0, column=0, sticky="w", padx=rail_padx, pady=(0, 10))
-        self._draw_rail_stage(stage_width, stage_height)
-        self._rail_preview_image = self.rail_preview.create_image(stage_width // 2, stage_height // 2)
-        # A text placeholder identifies the current cat before vector rendering.
-        placeholder = self.cat_style.get()
-        if CAT_STYLE_LABELS.get(placeholder) == "alternate":
-            placeholder = self._label_for(CAT_STYLE_LABELS, self._preview_variant)
-        self._rail_preview_placeholder = self.rail_preview.create_text(
-            stage_width // 2, stage_height // 2, text=placeholder, width=stage_width - 16,
-            fill=self.MUTED, font=self.fonts["small"], justify="center",
-        )
-        self.rail_preview.bind("<Map>", self._start_hydration, add="+")
         nav = tk.Frame(tabs, background=self.BACKGROUND)
         nav.grid(row=1, column=0, sticky="ew", padx=rail_padx)
         nav.grid_columnconfigure(0, weight=1)
         # Native radio chrome can add a pixel or two around the drawn face;
         # leave room for it so every row spans exactly the stage's width.
-        probe = tk.Radiobutton(nav, image=self._rail_stage_image, indicatoron=False,
+        probe_image = tk.PhotoImage(master=self.window, width=10, height=10)
+        probe = tk.Radiobutton(nav, image=probe_image, indicatoron=False,
                                borderwidth=0, highlightthickness=0, padx=0, pady=0)
-        chrome = max(0, probe.winfo_reqwidth() - stage_width)
+        chrome = max(0, probe.winfo_reqwidth() - 10)
         probe.destroy()
         self.page_host = tk.Frame(page_parent, background=self.BACKGROUND)
         self.page_host.grid(row=0, column=0, sticky="nsew", padx=20, pady=(12, 14))
         self.page_buttons: dict[str, tk.Radiobutton] = {}
         for index, label in enumerate(self.PAGE_LABELS):
+            # Sized in the selected (semibold) face, the widest a label gets.
             button = RoundedChoice(
                 nav,
                 text=label,
@@ -1149,6 +1138,31 @@ class SettingsWindow:
             )
             button.grid(row=index, column=0, sticky="ew", pady=(0 if index == 0 else 4, 0))
             self.page_buttons[label] = button
+        # At high scaling a label can outgrow the default row; every row then
+        # takes the widest one's width, and the stage widens to match.
+        row_width = max(button._size[0] for button in self.page_buttons.values())
+        for button in self.page_buttons.values():
+            button.set_min_width(row_width)
+        stage_width = row_width + chrome
+        self.rail_preview = tk.Canvas(
+            tabs,
+            width=stage_width,
+            height=stage_height,
+            background=self.BACKGROUND,
+            highlightthickness=0,
+        )
+        self.rail_preview.grid(row=0, column=0, sticky="w", padx=rail_padx, pady=(0, 10))
+        self._draw_rail_stage(stage_width, stage_height)
+        self._rail_preview_image = self.rail_preview.create_image(stage_width // 2, stage_height // 2)
+        # A text placeholder identifies the current cat before vector rendering.
+        placeholder = self.cat_style.get()
+        if CAT_STYLE_LABELS.get(placeholder) == "alternate":
+            placeholder = self._label_for(CAT_STYLE_LABELS, self._preview_variant)
+        self._rail_preview_placeholder = self.rail_preview.create_text(
+            stage_width // 2, stage_height // 2, text=placeholder, width=stage_width - 16,
+            fill=self.MUTED, font=self.fonts["small"], justify="center",
+        )
+        self.rail_preview.bind("<Map>", self._start_hydration, add="+")
         self.preview_error_surface = tk.Frame(tabs, background=self.BACKGROUND)
         self.preview_error_text = tk.StringVar(master=self.window, value="")
         tk.Label(
@@ -1192,6 +1206,7 @@ class SettingsWindow:
                 background=self.BACKGROUND,
                 selectcolor=self.ACCENT,
                 foreground=self.ACCENT_DARK if is_selected else self.INK,
+                font=self.fonts["control" if is_selected else "nav"],
                 highlightbackground=self.FOCUS if is_selected else self.BORDER,
             )
 

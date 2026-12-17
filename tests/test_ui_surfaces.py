@@ -2,7 +2,7 @@ import tkinter as tk
 import unittest
 from unittest.mock import patch
 
-from PIL import Image, ImageColor
+from PIL import Image, ImageColor, ImageTk
 
 import ui_surfaces
 from ui_surfaces import MOTION_FAST_MS, RoundedAction, Tween, render_soft_pill
@@ -234,6 +234,53 @@ class RewardMarkTests(unittest.TestCase):
         choice.set_compact(False)
         choice.set_badge("")
         self.assertEqual(choice._size[0], plain_width)
+
+    def test_left_aligned_choice_starts_its_icon_and_label_at_the_padding(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        rail = tk.Frame(root, background="#FFFFFF")
+        selected = tk.StringVar(master=root, value="Settings")
+        options = dict(text="Wardrobe", variable=selected, value="Wardrobe", icon="wardrobe",
+                       padx=12, min_width=180)
+        left = ui_surfaces.RoundedChoice(rail, align="left", **options)
+        centred = ui_surfaces.RoundedChoice(rail, **options)
+        nbsp = left._label_face.measure("\u00a0")
+        # Tk centres the padded line, so it must start at the padding.
+        start = (left._size[0] - left._label_face.measure(left._line())) // 2
+        self.assertLessEqual(abs(start - (12 + 4)), nbsp)
+        self.assertEqual(left.cget("text"), "Wardrobe")
+
+        def icon_left(choice):
+            face = choice._with_icon(Image.new("RGB", choice._size, "#FFFFFF"))
+            return min(x for x in range(face.width) for y in range(face.height)
+                       if face.getpixel((x, y)) != (255, 255, 255))
+
+        self.assertLessEqual(abs(icon_left(left) - (12 + 4)), nbsp + left._label_face.measure(" "))
+        self.assertGreater(icon_left(centred), icon_left(left) + 20)
+        # Widening keeps the label at the padding.
+        left.set_min_width(240)
+        start = (240 - left._label_face.measure(left._line())) // 2
+        self.assertLessEqual(abs(start - (12 + 4)), nbsp)
+
+    def test_ghost_choice_shows_only_the_selected_fill_without_outline_or_shadow(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        surface, accent = "#FFF9F3", "#F2D66B"
+        rail = tk.Frame(root, background=surface)
+        selected = tk.StringVar(master=root, value="Settings")
+        choice = ui_surfaces.RoundedChoice(rail, text="Metrics", variable=selected, value="Metrics",
+                                           variant="ghost", background=surface, selectcolor=accent,
+                                           min_width=150)
+        unselected_face, selected_face = (ImageTk.getimage(image).convert("RGB")
+                                          for image in choice._images)
+        # Unselected: nothing but the surface, so no pill outline at all.
+        self.assertEqual(set(unselected_face.getdata()), {ImageColor.getrgb(surface)})
+        # Selected: only surface, accent, and the antialiased blends between.
+        low = [min(a, b) - 2 for a, b in zip(ImageColor.getrgb(surface), ImageColor.getrgb(accent))]
+        high = [max(a, b) + 2 for a, b in zip(ImageColor.getrgb(surface), ImageColor.getrgb(accent))]
+        for pixel in set(selected_face.getdata()):
+            self.assertTrue(all(lo <= value <= hi for lo, value, hi in zip(low, pixel, high)), pixel)
+        self.assertIn(ImageColor.getrgb(accent), set(selected_face.getdata()))
 
     def test_choices_wrap_into_rows_without_sharing_column_widths(self):
         root = tk.Tk()
