@@ -130,7 +130,9 @@ class WardrobeIntegrationTests(unittest.TestCase):
         stage = window.rail_preview
         self.assertLessEqual(pill.winfo_x() + pill.winfo_width(), stage.winfo_width())
         self.assertLessEqual(pill.winfo_y() + pill.winfo_height(), stage.winfo_height())
-        self.assertGreater(pill.winfo_x(), stage.winfo_width() // 3)
+        margin = window.MIX_PILL_MARGIN
+        self.assertEqual(stage.winfo_width() - pill.winfo_x() - pill.winfo_width(), margin)
+        self.assertEqual(stage.winfo_height() - pill.winfo_y() - pill.winfo_height(), margin)
         self.assertGreater(pill.winfo_y(), stage.winfo_height() // 3)
         with patch.object(window.wardrobe, 'mix_it_up') as mix:
             pill.event_generate('<ButtonPress-1>', x=4, y=4)

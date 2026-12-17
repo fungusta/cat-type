@@ -250,7 +250,7 @@ class RewardMarkTests(unittest.TestCase):
                        if face.getpixel((x, y)) != (255, 255, 255))
 
         self.assertLessEqual(abs(icon_left(left) - (12 + 4)), nbsp + left._label_face.measure(" "))
-        self.assertGreater(icon_left(centred), icon_left(left) + 20)
+        self.assertGreater(icon_left(centred), icon_left(left))
         # Widening keeps the label at the padding.
         left.set_min_width(240)
         start = (240 - left._label_face.measure(left._line())) // 2

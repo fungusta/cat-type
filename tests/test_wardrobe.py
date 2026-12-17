@@ -1,3 +1,4 @@
+import sys
 import tkinter as tk
 import unittest
 from tkinter import font as tkfont
@@ -23,6 +24,19 @@ HIDDEN = {'angel-wings', 'moon-pendant', 'sunflower-clip', 'cozy-scarf',
 
 def drawn_text(canvas: tk.Canvas) -> list[str]:
     return [canvas.itemcget(item, 'text') for item in canvas.find_all() if canvas.type(item) == 'text']
+
+
+def shows_name(test: unittest.TestCase, tile, name: str) -> None:
+    """The tile shows its one-line name, cut with an ellipsis only if it must be.
+
+    Windows' Segoe UI fits every name; wider fonts elsewhere may not.
+    """
+    (text,) = drawn_text(tile)
+    if sys.platform == 'win32' or text == name:
+        test.assertEqual(text, name)
+        return
+    test.assertTrue(text.endswith('\u2026'), text)
+    test.assertTrue(name.startswith(text[:-1].rstrip()), text)
 
 
 class WardrobeTests(unittest.TestCase):
@@ -150,17 +164,26 @@ class WardrobeTests(unittest.TestCase):
         view = self._view(unlocked=set())
         carousel = view.carousels["hat"]
         hats = [item.id for item in visible_accessories(set()) if item.slot == "hat"]
-        self.assertEqual(carousel.page_count, 2)
+        last = (len(hats) - 1) // 5
+        self.assertGreaterEqual(last, 2)  # enough hats for a middle page
+        self.assertEqual(carousel.page_count, last + 1)
         self.assertEqual(carousel.visible_ids(), tuple(hats[:5]))
         self.assertEqual(str(carousel.next_button.cget("state")), "normal")
         carousel.next_page()
         self.assertEqual(carousel.page, 1)
         self.assertEqual(carousel.visible_ids(), tuple(hats[5:10]))
-        self.assertEqual(carousel.indicator.get(), "2 / 2")
-        self.assertEqual(str(carousel.next_button.cget("state")), "disabled")
+        self.assertEqual(carousel.indicator.get(), f"2 / {last + 1}")
+        self.assertEqual(str(carousel.next_button.cget("state")), "normal")
         self.assertEqual(str(carousel.prev_button.cget("state")), "normal")
+        while carousel.page < last:
+            carousel.next_page()
+        self.assertEqual(carousel.visible_ids(), tuple(hats[last * 5:]))
+        self.assertEqual(carousel.indicator.get(), f"{last + 1} / {last + 1}")
+        self.assertEqual(str(carousel.next_button.cget("state")), "disabled")
         carousel.next_page()
-        self.assertEqual(carousel.page, 1)
+        self.assertEqual(carousel.page, last)
+        while carousel.page > 1:
+            carousel.previous_page()
         carousel.prev_button.invoke()
         self.assertEqual(carousel.page, 0)
         carousel.previous_page()
@@ -224,11 +247,11 @@ class WardrobeTests(unittest.TestCase):
         self.assertEqual(carousel.page_count, 3)
         carousel.next_page()
         carousel.next_page()
-        self.assertEqual(carousel.visible_ids(), ('sunrise-scarf',))
+        self.assertEqual(carousel.visible_ids(), ('beta-bandana', 'sunrise-scarf'))
         view.update_unlocks(set())
         self.assertEqual((carousel.page, carousel.page_count), (1, 2))
         self.assertEqual(carousel.indicator.get(), "2 / 2")
-        self.assertEqual(carousel.visible_ids(), ('flower-lei', 'red-bandana'))
+        self.assertEqual(carousel.visible_ids(), ('flower-lei', 'red-bandana', 'candy-cane-scarf'))
 
     def test_a_new_item_past_page_one_is_paged_into_view(self):
         view = self._view(unlocked=set())
@@ -237,7 +260,7 @@ class WardrobeTests(unittest.TestCase):
         view.update_unlocks({'laurel-wreath'}, (ACCESSORY_BY_ID['laurel-wreath'],))
         self.assertEqual(hats.page, 1)
         self.assertIn('laurel-wreath', hats.visible_ids())
-        self.assertEqual(hats.indicator.get(), '2 / 2')
+        self.assertEqual(hats.indicator.get(), f'2 / {hats.page_count}')
         # A revealed secret lands on its slot's last page and is shown there.
         neck = view.carousels['neck']
         view.update_unlocks({'laurel-wreath', 'sunrise-scarf'}, (ACCESSORY_BY_ID['sunrise-scarf'],))
@@ -307,10 +330,10 @@ class WardrobeTests(unittest.TestCase):
         worn = view.tiles['round-glasses']
         self.assertEqual(worn.status, 'Equipped')
         # Art plus a one-line name; the marks say worn or locked.
-        self.assertEqual(drawn_text(worn), ['Round glasses'])
+        shows_name(self, worn, 'Round glasses')
         self.assertTrue(worn.find_withtag('check'))
         self.assertEqual(view.tiles['crown'].status, 'Unlocked')
-        self.assertEqual(drawn_text(view.tiles['crown']), ['Crown'])
+        shows_name(self, view.tiles['crown'], 'Crown')
         self.assertFalse(view.tiles['crown'].find_withtag('check') or view.tiles['crown'].find_withtag('lock'))
         locked = view.tiles['bell-collar']
         self.assertEqual(locked.status, 'Locked')
@@ -441,7 +464,7 @@ class WardrobeTests(unittest.TestCase):
         window.page_buttons['Wardrobe'].invoke()
         window.window.update()
         self.assertFalse(HIDDEN & window.wardrobe.tiles.keys())
-        self.assertEqual(len(window.wardrobe.tiles), 34)
+        self.assertEqual(len(window.wardrobe.tiles), len(visible_accessories(set())))
         self.assertEqual(window.wardrobe.tiles['ribbon-clip'].status, 'Locked')
 
     def test_wardrobe_omits_repeated_purpose_copy(self):
@@ -537,7 +560,7 @@ class WardrobeTests(unittest.TestCase):
                               tuple(ACCESSORY_BY_ID[item] for item in sorted(new_ids)))
         window.window.update()
         self.assertEqual((window.hat.get(), window.glasses.get()), ('crown', 'round-glasses'))
-        self.assertEqual(len(window.wardrobe.tiles), 37)
+        self.assertEqual(len(window.wardrobe.tiles), len(visible_accessories(new_ids)))
         for item_id in new_ids:
             window.wardrobe.focus_item(item_id).invoke()
         plain = ImageTk.getimage(window._preview_frames['white']['idle']).tobytes()

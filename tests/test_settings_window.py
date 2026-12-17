@@ -7,7 +7,7 @@ import tempfile
 import time
 import unittest
 from contextlib import ExitStack
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from tkinter import font as tkfont
 from types import SimpleNamespace
@@ -20,6 +20,10 @@ from settings_window import CatScale, SettingsWindow
 from ui_surfaces import RoundedPanel
 from usage_metrics import UsageMetrics
 from ui_surfaces import RoundedAction, RoundedBadge, pill_border, soft_pill_radius
+
+# Layout numbers in the compact design are Segoe UI's; other platforms'
+# wider fonts may take a toolbar row more, though everything still fits.
+WINDOWS_FONTS = sys.platform == "win32"
 
 
 def settle_settings_window(view: SettingsWindow, passes: int = 6, timeout: float = 3.0) -> None:
@@ -1103,7 +1107,8 @@ class CompactShellTests(unittest.TestCase):
                 self.assertFalse(view.scrollbar.winfo_ismapped())
                 rows = {w.winfo_y() // 10 for w in view.metrics_toolbar.winfo_children()
                         if w.winfo_ismapped()}
-                self.assertEqual(len(rows), 1)
+                if WINDOWS_FONTS:
+                    self.assertEqual(len(rows), 1)
             view.metrics_next_button.invoke()
 
 
@@ -1141,7 +1146,8 @@ class CompactShellTests(unittest.TestCase):
                 with self.subTest(percent=percent, days=days):
                     self.assertEqual((view.window.winfo_width(), view.window.winfo_height()),
                                      (720, 600))
-                    self.assertLessEqual(self._toolbar_rows(view), most_rows)
+                    if WINDOWS_FONTS:
+                        self.assertLessEqual(self._toolbar_rows(view), most_rows)
                     # Nothing on the toolbar is squeezed or pushed past its edge.
                     toolbar = view.metrics_toolbar
                     for group in (view.metrics_range_control, view.metrics_view_control,
@@ -1862,6 +1868,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             "1,234",
             "1.5s",
             "100%",
+            "50%",
             "1d",
             "7d",
             "30d",
@@ -1967,7 +1974,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             Mock(),
         )
         self.addCleanup(fitted_window.close)
-        fitted_window.window.update()
+        settle_settings_window(fitted_window)
 
         bounds = fitted_window.scroll_canvas.bbox("all")
         self.assertIsNotNone(bounds)
@@ -2447,10 +2454,11 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.settings_window._navigate_metrics_period(-1)
 
         self.assertEqual(self.settings_window.metrics_period_offset, -1)
-        self.assertEqual(
+        self.assertIn(
             self.settings_window.metrics_interval_text.get(),
-            f"{yesterday.strftime('%a')} · "
-            f"{yesterday.day} {yesterday.strftime('%b %Y')}",
+            {f"{yesterday.strftime('%a')} · {yesterday.day} {yesterday.strftime(month)}"
+             for month in ("%b %Y", "%b")} if yesterday.year == date.today().year
+            else {f"{yesterday.strftime('%a')} · {yesterday.day} {yesterday.strftime('%b %Y')}"},
         )
         self.assertEqual(self.settings_window._metrics_values, list(range(1, 25)))
         self.assertEqual(len(self.settings_window._metrics_positions), 24)

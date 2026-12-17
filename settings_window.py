@@ -1395,7 +1395,11 @@ class SettingsWindow:
         chrome_height = self.title_bar.winfo_reqheight() if self.title_bar.winfo_manager() else 0
         required = (bounds[3] - bounds[1] + self.footer.winfo_reqheight()
                     + sum(self.FOOTER_VERTICAL_PADDING) + self.FOOTER_RULE_HEIGHT + chrome_height)
-        desired = min(available, max(self.window.winfo_height(), required))
+        # Only startup sizing calls this, while the window is still ours to
+        # size. Measuring from the preferred height rather than the current
+        # one lets the window shrink back after the page was briefly taller
+        # mid-build (its cards reflow as they land).
+        desired = min(available, max(min(self.PREFERRED_HEIGHT, available), required))
         width = self.window.winfo_width()
         x = max(4, (self.window.winfo_screenwidth() - width) // 2)
         y = max(4, (self.window.winfo_screenheight() - desired - 32) // 2)
@@ -2931,6 +2935,10 @@ class SettingsWindow:
         flex = getattr(controls, "_cat_flex", None)
         children = controls.winfo_children()
         fixed = self._packed_width([child for child in children if flex is None or child is not flex[0]])
+        if flex is not None:
+            # The flexible control's own padding is fixed too: only its width
+            # gives way, so leaving the padding out overflows the row.
+            fixed += self._packed_width([flex[0]]) - flex[0].winfo_reqwidth()
         text = copy.winfo_children()[0]
         tip_width = sum(child.winfo_reqwidth() + 6 for child in copy.winfo_children()[1:])
         # Measured unwrapped, so wrapping a stacked label cannot flip the layout back.
@@ -2989,7 +2997,7 @@ class SettingsWindow:
         font = self.fonts["body"]
         # 190px, or wider when large text needs it for the longest choice.
         needed = max(font.measure(value) for value in values) + font.measure("▾") + 34
-        width = max(self.SELECT_SIZE[0], needed)
+        width = max(self._scaled(self.SELECT_SIZE[0]), needed)
         height = max(self._scaled(self.SELECT_SIZE[1]), font.metrics("linespace") + 10)
         select = SelectBox(controls, variable=variable, values=values, palette=palette,
                            font=font, width=width, height=height)
@@ -3016,10 +3024,11 @@ class SettingsWindow:
             background=self.CARD, trough=self.TRACK, accent=self.ACCENT,
             accent_dark=self.ACCENT_DARK,
         )
-        scale.configure(width=self.SLIDER_WIDTH)
+        slider_width = self._scaled(self.SLIDER_WIDTH)
+        scale.configure(width=slider_width)
         scale.pack(side="right", padx=(0, 8))
         value_label.configure(text=formatter(str(variable.get())))
-        controls._cat_flex = (scale, self.SLIDER_WIDTH, self.SLIDER_MIN_WIDTH)  # type: ignore[attr-defined]
+        controls._cat_flex = (scale, slider_width, self.SLIDER_MIN_WIDTH)  # type: ignore[attr-defined]
         return scale
 
     def _build_settings_sections(self, parent: tk.Frame) -> None:
