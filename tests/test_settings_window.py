@@ -22,14 +22,15 @@ from usage_metrics import UsageMetrics
 from ui_surfaces import RoundedAction, RoundedBadge, pill_border, soft_pill_radius
 
 
-def settle_settings_window(view: SettingsWindow, timeout: float = 3.0) -> None:
+def settle_settings_window(view: SettingsWindow, passes: int = 6, timeout: float = 3.0) -> None:
     """Run Tk until the window has built, settled its size and appeared.
 
-    Startup sizing finishes on timers out of sight, so one ``update()`` no
-    longer reaches the finished window that the person first sees.
+    Startup sizing finishes on timers out of sight, so a fixed number of
+    ``update()`` passes reaches the finished window only on a fast machine.
     """
     deadline = time.monotonic() + timeout
-    view.window.update()
+    for _ in range(passes):
+        view.window.update()
     while time.monotonic() < deadline and (
         view._settle_after_id is not None
         or view._preview_hydration_after_id is not None
@@ -540,12 +541,6 @@ class SettingsWindowScrollingTests(unittest.TestCase):
             fill="y",
             before=canvas,
         )
-
-
-def settle_settings_window(view: SettingsWindow, passes: int = 6) -> None:
-    """Let startup hydration (deferred shelves, preview) run to completion."""
-    for _ in range(passes):
-        view.window.update()
 
 
 class CompactShellTests(unittest.TestCase):

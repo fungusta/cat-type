@@ -167,10 +167,10 @@ class StartupReviewRegressionTests(unittest.TestCase):
         self.assertEqual(self.view.footer_update_link.cget('state'), 'normal')
 
     def test_outfit_refresh_renders_each_variant_pose_only_once(self):
-        self.root.update()
+        hydrate_previews(self.view)
         with patch.object(settings_window, 'load_frame', wraps=settings_window.load_frame) as render:
             self.view._refresh_outfit_preview()
-            self.root.update()
+            hydrate_previews(self.view)
         keys = [(call.args[1], call.args[2]) for call in render.call_args_list]
         self.assertEqual(len(keys), len(set(keys)))
         self.assertEqual(len(keys), 24)
