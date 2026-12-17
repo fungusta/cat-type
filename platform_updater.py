@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import glob
 import os
 import stat
 import subprocess
@@ -381,6 +382,12 @@ class LinuxPortableInstaller:
                 "A previous Linux update backup already exists; remove it only "
                 "after confirming the installed copy is healthy."
             )
+
+        # A copy staged by an earlier session that ended while the update
+        # waited for Restart (logout, reboot) would otherwise stay forever.
+        for leftover in parent.glob(f".{glob.escape(current.name)}.*.new"):
+            if leftover.is_file() and not leftover.is_symlink():
+                _remove_if_present(leftover)
 
         staged: Path | None = None
         try:

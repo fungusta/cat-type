@@ -32,13 +32,8 @@ def windows_update() -> AvailableUpdate:
         package=ReleaseAsset(
             INSTALLER_NAME,
             f"https://example.test/{INSTALLER_NAME}",
-            100,
         ),
-        checksums=ReleaseAsset(
-            "SHA256SUMS.txt",
-            "https://example.test/SHA256SUMS.txt",
-            80,
-        ),
+        sha256="0" * 64,
     )
 
 
@@ -119,12 +114,8 @@ class WindowsInstallerTests(unittest.TestCase):
             version=update.version,
             tag_name=update.tag_name,
             html_url=update.html_url,
-            package=ReleaseAsset(
-                "renamed.exe",
-                update.package.url,
-                update.package.size,
-            ),
-            checksums=update.checksums,
+            package=ReleaseAsset("renamed.exe", update.package.url),
+            sha256=update.sha256,
         )
 
         with self.assertRaisesRegex(ValueError, INSTALLER_NAME):

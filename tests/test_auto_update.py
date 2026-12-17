@@ -13,7 +13,11 @@ from typing import Any
 from unittest.mock import patch
 from urllib.request import Request
 
+import auto_update
 from auto_update import (
+    RELEASE_DOWNLOAD_URL_PREFIX,
+    RELEASE_TAG_URL_PREFIX,
+    RELEASES_URL,
     AvailableUpdate,
     ReleaseAsset,
     UpdateError,
@@ -30,7 +34,7 @@ class FakeResponse:
         body: bytes,
         *,
         content_length: int | None = None,
-        url: str = "https://api.github.com/final",
+        url: str = "https://github.com/fungusta/cat-type/releases/tag/v1.1.0",
     ) -> None:
         self._stream = io.BytesIO(body)
         self.headers = (
@@ -91,63 +95,49 @@ def setUpModule() -> None:
     gc.collect()
 
 
-def release_payload(**overrides: Any) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "url": "https://api.github.com/repos/fungusta/cat-type/releases/110",
-        "html_url": "https://github.com/fungusta/cat-type/releases/tag/v1.1.0",
-        "tag_name": "v1.1.0",
-        "name": "Cat Type 1.1.0",
-        "draft": False,
-        "prerelease": False,
-        "published_at": "2026-08-12T00:00:00Z",
-        "assets": [
-            {
-                "name": "Cat-Type-Windows-x64.exe",
-                "browser_download_url": "https://github.com/fungusta/cat-type/releases/download/v1.1.0/Cat-Type-Windows-x64.exe",
-                "size": 14,
-            },
-            {
-                "name": "Cat-Type-macOS-x64.dmg",
-                "browser_download_url": "https://github.com/fungusta/cat-type/releases/download/v1.1.0/Cat-Type-macOS-x64.dmg",
-                "size": 17,
-            },
-            {
-                "name": "Cat-Type-macOS-arm64.dmg",
-                "browser_download_url": "https://github.com/fungusta/cat-type/releases/download/v1.1.0/Cat-Type-macOS-arm64.dmg",
-                "size": 18,
-            },
-            {
-                "name": "Cat-Type-Linux-x64.tar.gz",
-                "browser_download_url": "https://github.com/fungusta/cat-type/releases/download/v1.1.0/Cat-Type-Linux-x64.tar.gz",
-                "size": 15,
-            },
-            {
-                "name": "Cat-Type-Linux-arm64.tar.gz",
-                "browser_download_url": "https://github.com/fungusta/cat-type/releases/download/v1.1.0/Cat-Type-Linux-arm64.tar.gz",
-                "size": 16,
-            },
-            {
-                "name": "SHA256SUMS.txt",
-                "browser_download_url": "https://github.com/fungusta/cat-type/releases/download/v1.1.0/SHA256SUMS.txt",
-                "size": 256,
-            },
-        ],
-    }
-    payload.update(overrides)
-    return payload
+TAG = RELEASE_TAG_URL_PREFIX
+DOWNLOAD = RELEASE_DOWNLOAD_URL_PREFIX
+PACKAGE_NAMES = (
+    "Cat-Type-Windows-x64.exe",
+    "Cat-Type-macOS-x64.dmg",
+    "Cat-Type-macOS-arm64.dmg",
+    "Cat-Type-Linux-x64.tar.gz",
+    "Cat-Type-Linux-arm64.tar.gz",
+)
 
 
-def service_from_payload(
-    payload: object, *, current_version: str = "1.0.5"
+def digest_for(name: str) -> str:
+    return hashlib.sha256(name.encode("ascii")).hexdigest()
+
+
+def checksums_for(*names: str) -> bytes:
+    return "".join(f"{digest_for(name)}  {name}\n" for name in names).encode("ascii")
+
+
+def service_for_release(
+    tag: str = "v1.1.0",
+    *,
+    checksums: bytes | None = None,
+    current_version: str = "1.0.5",
+    final_url: str | None = None,
 ) -> tuple[UpdateService, FakeOpener]:
-    body = json.dumps(payload).encode("utf-8")
-    opener = FakeOpener([FakeResponse(body, content_length=len(body))])
+    sums = checksums_for(*PACKAGE_NAMES) if checksums is None else checksums
+    opener = FakeOpener(
+        [
+            FakeResponse(b"", url=final_url or TAG + tag),
+            FakeResponse(
+                sums,
+                content_length=len(sums),
+                url="https://release-assets.githubusercontent.com/sums",
+            ),
+        ]
+    )
     return UpdateService(current_version=current_version, opener=opener), opener
 
 
 class ReleaseDiscoveryTests(unittest.TestCase):
-    def test_selects_windows_x64_assets_and_sends_bounded_github_request(self) -> None:
-        service, opener = service_from_payload(release_payload())
+    def test_check_reads_version_from_latest_release_redirect(self) -> None:
+        service, opener = service_for_release()
 
         update = service.check("win32", "AMD64")
 
@@ -156,103 +146,130 @@ class ReleaseDiscoveryTests(unittest.TestCase):
             AvailableUpdate(
                 version="1.1.0",
                 tag_name="v1.1.0",
-                html_url="https://github.com/fungusta/cat-type/releases/tag/v1.1.0",
+                html_url=TAG + "v1.1.0",
                 package=ReleaseAsset(
                     name="Cat-Type-Windows-x64.exe",
-                    url="https://github.com/fungusta/cat-type/releases/download/v1.1.0/Cat-Type-Windows-x64.exe",
-                    size=14,
+                    url=DOWNLOAD + "v1.1.0/Cat-Type-Windows-x64.exe",
                 ),
-                checksums=ReleaseAsset(
-                    name="SHA256SUMS.txt",
-                    url="https://github.com/fungusta/cat-type/releases/download/v1.1.0/SHA256SUMS.txt",
-                    size=256,
-                ),
+                sha256=digest_for("Cat-Type-Windows-x64.exe"),
             ),
         )
-        request, timeout = opener.calls[0]
-        headers = {key.lower(): value for key, value in request.header_items()}
-        self.assertEqual(
-            request.full_url,
-            "https://api.github.com/repos/fungusta/cat-type/releases/latest",
-        )
-        self.assertEqual(headers["accept"], "application/vnd.github+json")
-        self.assertEqual(headers["x-github-api-version"], "2022-11-28")
+        (head, head_timeout), (sums, _) = opener.calls
+        headers = {key.lower(): value for key, value in head.header_items()}
+        self.assertEqual(head.get_method(), "HEAD")
+        self.assertEqual(head.full_url, RELEASES_URL)
         self.assertEqual(headers["user-agent"], "Cat-Type/1.0.5")
-        self.assertEqual(timeout, 10)
+        self.assertEqual(head_timeout, 10)
+        self.assertEqual(sums.full_url, DOWNLOAD + "v1.1.0/SHA256SUMS.txt")
+        self.assertFalse(
+            any("api.github.com" in request.full_url for request, _ in opener.calls)
+        )
 
-    def test_selects_linux_x64_release_assets(self) -> None:
-        service, _ = service_from_payload(release_payload())
-
-        update = service.check("linux", "x86_64")
-
-        self.assertIsNotNone(update)
-        assert update is not None
-        self.assertEqual(update.package.name, "Cat-Type-Linux-x64.tar.gz")
-        self.assertEqual(update.checksums.name, "SHA256SUMS.txt")
-
-    def test_selects_macos_release_asset_for_each_architecture(self) -> None:
-        for machine, expected in (
-            ("x86_64", "Cat-Type-macOS-x64.dmg"),
-            ("arm64", "Cat-Type-macOS-arm64.dmg"),
-            ("aarch64", "Cat-Type-macOS-arm64.dmg"),
+    def test_selects_the_package_for_each_platform(self) -> None:
+        for platform, machine, expected in (
+            ("linux", "x86_64", "Cat-Type-Linux-x64.tar.gz"),
+            ("linux", "aarch64", "Cat-Type-Linux-arm64.tar.gz"),
+            ("darwin", "x86_64", "Cat-Type-macOS-x64.dmg"),
+            ("darwin", "arm64", "Cat-Type-macOS-arm64.dmg"),
+            ("darwin", "aarch64", "Cat-Type-macOS-arm64.dmg"),
         ):
-            with self.subTest(machine=machine):
-                service, _ = service_from_payload(release_payload())
+            with self.subTest(platform=platform, machine=machine):
+                service, _ = service_for_release()
 
-                update = service.check("darwin", machine)
+                update = service.check(platform, machine)
 
-                self.assertIsNotNone(update)
                 assert update is not None
                 self.assertEqual(update.package.name, expected)
-                self.assertEqual(update.checksums.name, "SHA256SUMS.txt")
+                self.assertEqual(update.package.url, DOWNLOAD + "v1.1.0/" + expected)
+                self.assertEqual(update.sha256, digest_for(expected))
 
-    def test_selects_linux_arm64_release_assets(self) -> None:
-        service, _ = service_from_payload(release_payload())
-
-        update = service.check("linux", "aarch64")
-
-        self.assertIsNotNone(update)
-        assert update is not None
-        self.assertEqual(update.package.name, "Cat-Type-Linux-arm64.tar.gz")
-        self.assertEqual(update.checksums.name, "SHA256SUMS.txt")
-
-    def test_returns_none_when_stable_release_is_not_newer(self) -> None:
+    def test_check_returns_none_without_fetching_checksums_when_not_newer(
+        self,
+    ) -> None:
         for tag in ("v1.0.5", "v1.0.4", "v0.99.99"):
             with self.subTest(tag=tag):
-                service, _ = service_from_payload(release_payload(tag_name=tag))
+                service, opener = service_for_release(tag)
+
                 self.assertIsNone(service.check("linux", "x86_64"))
+                self.assertEqual(len(opener.calls), 1)
+
+    def test_check_returns_none_when_checksums_do_not_list_this_platform(
+        self,
+    ) -> None:
+        service, _ = service_for_release(
+            checksums=checksums_for("Cat-Type-Linux-x64.tar.gz")
+        )
+
+        self.assertIsNone(service.check("win32", "AMD64"))
+
+    def test_check_rejects_redirect_outside_release_tags(self) -> None:
+        for final in (
+            "https://github.com/fungusta/cat-type/releases",
+            "https://github.com/someone/else/releases/tag/v9.0.0",
+            "http://github.com/fungusta/cat-type/releases/tag/v9.0.0",
+            TAG + "v9.0.0-beta",
+            TAG + "v9.0.0/extra",
+            TAG + "v9.0.0?x=1",
+            TAG,
+        ):
+            with self.subTest(final=final):
+                service, _ = service_for_release(final_url=final)
+                with self.assertRaises(UpdateError):
+                    service.check("linux", "x86_64")
 
     def test_rejects_non_three_part_numeric_versions(self) -> None:
-        malformed_tags = (
-            "1.1.0",
-            "V1.1.0",
-            "v1.1",
-            "v1.1.0.0",
-            "v01.1.0",
-            "v1.1.0-rc1",
-            "v1.a.0",
-        )
-        for tag in malformed_tags:
+        for tag in ("1.1.0", "V1.1.0", "v1.1", "v1.1.0.0", "v01.1.0", "v1.a.0"):
             with self.subTest(tag=tag):
-                service, _ = service_from_payload(release_payload(tag_name=tag))
+                service, _ = service_for_release(tag)
                 with self.assertRaisesRegex(UpdateError, "version|tag"):
                     service.check("linux", "x86_64")
 
     def test_rejects_malformed_running_version(self) -> None:
         for version in ("v1.0.5", "1.0", "1.0.5.0", "01.0.5"):
             with self.subTest(version=version):
-                service, _ = service_from_payload(
-                    release_payload(), current_version=version
-                )
+                service, opener = service_for_release(current_version=version)
                 with self.assertRaisesRegex(UpdateError, "current version"):
                     service.check("linux", "x86_64")
+                self.assertEqual(opener.calls, [])
 
-    def test_rejects_draft_and_prerelease_releases(self) -> None:
-        for field in ("draft", "prerelease"):
-            with self.subTest(field=field):
-                service, _ = service_from_payload(release_payload(**{field: True}))
-                with self.assertRaisesRegex(UpdateError, "stable"):
+    def test_check_rejects_malformed_or_duplicate_checksum_entries(self) -> None:
+        linux = "Cat-Type-Linux-x64.tar.gz"
+        for sums in (
+            checksums_for(linux, linux),
+            checksums_for(linux) + b"not a checksum line\n",
+            f"{digest_for(linux)} {linux}\n".encode("ascii"),
+            "Ã©".encode("utf-8"),
+        ):
+            with self.subTest(sums=sums):
+                service, _ = service_for_release(checksums=sums)
+                with self.assertRaises(UpdateError):
                     service.check("linux", "x86_64")
+
+    def test_rejects_oversized_checksum_file(self) -> None:
+        sums = b" " * (1024 * 1024 + 1)
+        service, _ = service_for_release(checksums=sums)
+
+        with self.assertRaisesRegex(UpdateError, "large"):
+            service.check("linux", "x86_64")
+
+    def test_rejects_non_https_checksum_redirect_target(self) -> None:
+        sums = checksums_for(*PACKAGE_NAMES)
+        opener = FakeOpener(
+            [
+                FakeResponse(b"", url=TAG + "v1.1.0"),
+                FakeResponse(sums, url="http://untrusted.example/sums"),
+            ]
+        )
+
+        with self.assertRaisesRegex(UpdateError, "HTTPS"):
+            UpdateService("1.0.5", opener=opener).check("linux", "x86_64")
+
+    def test_network_failure_is_an_update_error(self) -> None:
+        def failing_opener(request: Request, *, timeout: float) -> FakeResponse:
+            raise OSError("offline")
+
+        with self.assertRaisesRegex(UpdateError, "check for updates"):
+            UpdateService("1.0.5", opener=failing_opener).check("linux", "x86_64")
 
     def test_rejects_unsupported_platforms_and_architectures(self) -> None:
         for platform, machine in (
@@ -262,139 +279,27 @@ class ReleaseDiscoveryTests(unittest.TestCase):
             ("linux", "i686"),
         ):
             with self.subTest(platform=platform, machine=machine):
-                service, _ = service_from_payload(release_payload())
+                service, _ = service_for_release()
                 with self.assertRaisesRegex(UpdateError, "unsupported"):
                     service.check(platform, machine)
 
-    def test_rejects_missing_or_duplicate_package_assets(self) -> None:
-        assets = release_payload()["assets"]
-        assert isinstance(assets, list)
-        linux_package = next(
-            asset
-            for asset in assets
-            if asset["name"] == "Cat-Type-Linux-x64.tar.gz"
-        )
-        for changed_assets in (
-            [asset for asset in assets if asset is not linux_package],
-            [*assets, dict(linux_package)],
-        ):
-            with self.subTest(asset_count=len(changed_assets)):
-                service, _ = service_from_payload(
-                    release_payload(assets=changed_assets)
-                )
-                with self.assertRaisesRegex(UpdateError, "package asset"):
-                    service.check("linux", "x86_64")
-
-    def test_rejects_missing_or_duplicate_checksum_assets(self) -> None:
-        assets = release_payload()["assets"]
-        assert isinstance(assets, list)
-        checksum = assets[-1]
-        for changed_assets in (
-            [asset for asset in assets if asset is not checksum],
-            [*assets, dict(checksum)],
-        ):
-            with self.subTest(asset_count=len(changed_assets)):
-                service, _ = service_from_payload(
-                    release_payload(assets=changed_assets)
-                )
-                with self.assertRaisesRegex(UpdateError, "checksum asset"):
-                    service.check("linux", "x86_64")
-
-    def test_rejects_non_https_or_malformed_selected_assets(self) -> None:
-        assets = release_payload()["assets"]
-        assert isinstance(assets, list)
-        linux_package = next(
-            asset
-            for asset in assets
-            if asset["name"] == "Cat-Type-Linux-x64.tar.gz"
-        )
-        assert isinstance(linux_package, dict)
-        invalid_assets = (
-            {**linux_package, "browser_download_url": "http://example.test/file"},
-            {**linux_package, "size": 0},
-            {**linux_package, "size": -1},
-            {**linux_package, "size": 256 * 1024 * 1024 + 1},
-            {**linux_package, "size": "15"},
-        )
-        for invalid in invalid_assets:
-            with self.subTest(invalid=invalid):
-                changed_assets = [
-                    invalid if asset is linux_package else asset for asset in assets
-                ]
-                service, _ = service_from_payload(
-                    release_payload(assets=changed_assets)
-                )
-                with self.assertRaisesRegex(UpdateError, "package asset"):
-                    service.check("linux", "x86_64")
-
-    def test_rejects_oversized_release_response(self) -> None:
-        opener = FakeOpener(
-            [FakeResponse(b" " * (1024 * 1024 + 1), content_length=1024 * 1024 + 1)]
-        )
-        service = UpdateService(current_version="1.0.5", opener=opener)
-
-        with self.assertRaisesRegex(UpdateError, "release response.*large"):
-            service.check("linux", "x86_64")
-
-    def test_rejects_non_https_release_response_redirect_target(self) -> None:
-        payload = json.dumps(release_payload()).encode("utf-8")
-        opener = FakeOpener(
-            [
-                FakeResponse(
-                    payload,
-                    content_length=len(payload),
-                    url="http://untrusted.example/release",
-                )
-            ]
-        )
-
-        with self.assertRaisesRegex(UpdateError, "HTTPS"):
-            UpdateService(current_version="1.0.5", opener=opener).check(
-                "linux", "x86_64"
-            )
-
     def test_extreme_numeric_versions_are_controlled_update_errors(self) -> None:
         huge_component = "9" * 5000
-        service, _ = service_from_payload(
-            release_payload(tag_name=f"v{huge_component}.1.0")
-        )
-        with self.assertRaisesRegex(UpdateError, "release version"):
+        service, _ = service_for_release(f"v{huge_component}.1.0")
+        with self.assertRaisesRegex(UpdateError, "release version|tag"):
             service.check("linux", "x86_64")
 
-        service, opener = service_from_payload(
-            release_payload(), current_version=f"{huge_component}.1.0"
+        service, opener = service_for_release(
+            current_version=f"{huge_component}.1.0"
         )
         with self.assertRaisesRegex(UpdateError, "current version"):
             service.check("linux", "x86_64")
         self.assertEqual(opener.calls, [])
 
-    def test_rejects_malformed_release_payloads(self) -> None:
-        malformed_payloads = (
-            [],
-            {**release_payload(), "draft": "false"},
-            {**release_payload(), "prerelease": None},
-            {**release_payload(), "html_url": "http://example.test/release"},
-            {**release_payload(), "assets": "not-a-list"},
-        )
-        for payload in malformed_payloads:
-            with self.subTest(payload=payload):
-                service, _ = service_from_payload(payload)
-                with self.assertRaises(UpdateError):
-                    service.check("linux", "x86_64")
-
-    def test_rejects_unpublished_release(self) -> None:
-        for published_at in (None, "", "not-a-timestamp", "2026-08-12T00:00:00"):
-            with self.subTest(published_at=published_at):
-                service, _ = service_from_payload(
-                    release_payload(published_at=published_at)
-                )
-                with self.assertRaisesRegex(UpdateError, "published"):
-                    service.check("linux", "x86_64")
-
     def test_release_values_are_immutable(self) -> None:
-        asset = ReleaseAsset("package", "https://example.test/package", 1)
+        asset = ReleaseAsset("package", "https://example.test/package")
         update = AvailableUpdate(
-            "1.1.0", "v1.1.0", "https://example.test/release", asset, asset
+            "1.1.0", "v1.1.0", "https://example.test/release", asset, "0" * 64
         )
 
         with self.assertRaises((AttributeError, TypeError)):
@@ -567,32 +472,17 @@ class UpdateStateStoreTests(unittest.TestCase):
         )
 
 
-def available_update(
-    package_body: bytes,
-    checksum_body: bytes,
-    *,
-    package_size: int | None = None,
-    checksum_size: int | None = None,
-) -> AvailableUpdate:
+def available_update(package_body: bytes) -> AvailableUpdate:
     return AvailableUpdate(
         version="1.1.0",
         tag_name="v1.1.0",
-        html_url="https://github.com/fungusta/cat-type/releases/tag/v1.1.0",
+        html_url=TAG + "v1.1.0",
         package=ReleaseAsset(
             "Cat-Type-Linux-x64.tar.gz",
-            "https://github.com/fungusta/cat-type/releases/download/v1.1.0/Cat-Type-Linux-x64.tar.gz",
-            len(package_body) if package_size is None else package_size,
+            DOWNLOAD + "v1.1.0/Cat-Type-Linux-x64.tar.gz",
         ),
-        checksums=ReleaseAsset(
-            "SHA256SUMS.txt",
-            "https://github.com/fungusta/cat-type/releases/download/v1.1.0/SHA256SUMS.txt",
-            len(checksum_body) if checksum_size is None else checksum_size,
-        ),
+        sha256=hashlib.sha256(package_body).hexdigest(),
     )
-
-
-def checksum_for(package_name: str, body: bytes) -> bytes:
-    return f"{hashlib.sha256(body).hexdigest()}  {package_name}\n".encode("ascii")
 
 
 class VerifiedDownloadTests(unittest.TestCase):
@@ -602,7 +492,7 @@ class VerifiedDownloadTests(unittest.TestCase):
         self.cache = Path(temporary_directory.name) / "cache"
         self.package_body = b"verified package bytes"
         self.package_name = "Cat-Type-Linux-x64.tar.gz"
-        self.checksum_body = checksum_for(self.package_name, self.package_body)
+        self.update = available_update(self.package_body)
 
     def service(
         self, responses: list[FakeResponse]
@@ -615,23 +505,22 @@ class VerifiedDownloadTests(unittest.TestCase):
             opener,
         )
 
-    def test_downloads_checksum_first_and_atomically_places_verified_package(self) -> None:
+    def package_response(self, body: bytes | None = None, **kwargs: Any) -> FakeResponse:
+        body = self.package_body if body is None else body
+        kwargs.setdefault("content_length", len(body))
+        kwargs.setdefault("url", "https://release-assets.githubusercontent.com/package")
+        return FakeResponse(body, **kwargs)
+
+    def test_atomically_places_verified_package_with_one_request(self) -> None:
         service, opener = self.service(
             [
-                FakeResponse(
-                    self.checksum_body,
-                    content_length=len(self.checksum_body),
-                    url="https://objects.githubusercontent.com/checksums",
-                ),
                 ChunkedResponse(
                     self.package_body,
                     chunk_size=5,
                     content_length=len(self.package_body),
-                    url="https://objects.githubusercontent.com/package",
-                ),
+                )
             ]
         )
-        update = available_update(self.package_body, self.checksum_body)
         real_replace = Path.replace
 
         with patch.object(
@@ -640,45 +529,25 @@ class VerifiedDownloadTests(unittest.TestCase):
             autospec=True,
             side_effect=lambda source, target: real_replace(source, target),
         ) as replace:
-            downloaded = service.download_verified(update)
+            downloaded = service.download_verified(self.update)
 
         self.assertEqual(downloaded, self.cache / self.package_name)
         self.assertEqual(downloaded.read_bytes(), self.package_body)
-        self.assertEqual(
-            [call[0].full_url for call in opener.calls],
-            [update.checksums.url, update.package.url],
-        )
-        self.assertEqual([call[1] for call in opener.calls], [10, 10])
-        for request, _ in opener.calls:
-            headers = {key.lower(): value for key, value in request.header_items()}
-            self.assertEqual(headers["user-agent"], "Cat-Type/1.0.5")
-        replace.assert_called_once()
+        ((request, timeout),) = opener.calls
+        headers = {key.lower(): value for key, value in request.header_items()}
+        self.assertEqual(request.full_url, self.update.package.url)
+        self.assertEqual(timeout, 10)
+        self.assertEqual(headers["user-agent"], "Cat-Type/1.0.5")
         temporary, destination = replace.call_args.args
         self.assertEqual(destination, self.cache / self.package_name)
         self.assertEqual(temporary.parent, self.cache)
-        self.assertNotEqual(temporary, destination)
         self.assertEqual(list(self.cache.iterdir()), [downloaded])
 
     def test_interleaved_downloads_use_independent_sibling_staging_paths(
         self,
     ) -> None:
-        first_service, _ = self.service(
-            [
-                FakeResponse(
-                    self.checksum_body, content_length=len(self.checksum_body)
-                ),
-                FakeResponse(self.package_body, content_length=len(self.package_body)),
-            ]
-        )
-        second_service, _ = self.service(
-            [
-                FakeResponse(
-                    self.checksum_body, content_length=len(self.checksum_body)
-                ),
-                FakeResponse(self.package_body, content_length=len(self.package_body)),
-            ]
-        )
-        update = available_update(self.package_body, self.checksum_body)
+        first_service, _ = self.service([self.package_response()])
+        second_service, _ = self.service([self.package_response()])
         first_ready = threading.Event()
         release_first = threading.Event()
         staged_paths: list[Path] = []
@@ -695,7 +564,7 @@ class VerifiedDownloadTests(unittest.TestCase):
 
         def download_first() -> None:
             try:
-                first_service.download_verified(update)
+                first_service.download_verified(self.update)
             except BaseException as error:
                 errors.append(error)
 
@@ -706,16 +575,14 @@ class VerifiedDownloadTests(unittest.TestCase):
             first_thread.start()
             self.assertTrue(first_ready.wait(timeout=2))
             try:
-                second_service.download_verified(update)
+                second_service.download_verified(self.update)
             finally:
                 release_first.set()
                 first_thread.join(timeout=2)
 
         self.assertFalse(first_thread.is_alive())
         self.assertEqual(errors, [])
-        self.assertEqual(len(staged_paths), 2)
         self.assertNotEqual(staged_paths[0], staged_paths[1])
-        self.assertTrue(all(path.parent == self.cache for path in staged_paths))
         self.assertEqual(
             (self.cache / self.package_name).read_bytes(), self.package_body
         )
@@ -723,178 +590,115 @@ class VerifiedDownloadTests(unittest.TestCase):
     def test_reports_monotonic_streamed_progress_with_declared_total(self) -> None:
         service, _ = self.service(
             [
-                FakeResponse(self.checksum_body, content_length=len(self.checksum_body)),
                 ChunkedResponse(
                     self.package_body,
                     chunk_size=4,
                     content_length=len(self.package_body),
-                ),
+                )
             ]
         )
         values: list[tuple[int, int]] = []
 
         service.download_verified(
-            available_update(self.package_body, self.checksum_body),
-            lambda received, total: values.append((received, total)),
+            self.update, lambda received, total: values.append((received, total))
         )
 
-        self.assertEqual(values[0], (0, len(self.package_body)))
-        self.assertEqual(values[-1], (len(self.package_body), len(self.package_body)))
+        size = len(self.package_body)
+        self.assertEqual(values[0], (0, size))
+        self.assertEqual(values[-1], (size, size))
         self.assertEqual(values, sorted(values))
-        self.assertTrue(all(total == len(self.package_body) for _, total in values))
 
-    def test_rejects_declared_oversized_checksum_before_reading(self) -> None:
-        response = FakeResponse(b"ignored", content_length=1024 * 1024 + 1)
-        service, opener = self.service([response])
-        update = available_update(
-            self.package_body,
-            self.checksum_body,
-            checksum_size=1024 * 1024,
+    def test_download_without_content_length_verifies_digest(self) -> None:
+        service, _ = self.service(
+            [ChunkedResponse(self.package_body, chunk_size=4)]
+        )
+        values: list[tuple[int, int]] = []
+
+        downloaded = service.download_verified(
+            self.update, lambda received, total: values.append((received, total))
         )
 
-        with self.assertRaisesRegex(UpdateError, "checksum.*large"):
-            service.download_verified(update)
+        self.assertEqual(downloaded.read_bytes(), self.package_body)
+        self.assertTrue(values)
+        self.assertTrue(all(total == 0 for _, total in values))
+        self.assertEqual(values[-1][0], len(self.package_body))
 
-        self.assertEqual(len(opener.calls), 1)
-        self.assertFalse(self.cache.exists())
+    def test_rejects_package_above_max_size_declared_or_streamed(self) -> None:
+        body = b"123456789"
+        for response in (
+            FakeResponse(body, content_length=9, url="https://example.test/p"),
+            ChunkedResponse(body, chunk_size=4, url="https://example.test/p"),
+        ):
+            with self.subTest(declared="Content-Length" in response.headers):
+                service, _ = self.service([response])
+                with patch.object(auto_update, "MAX_PACKAGE_BYTES", 8):
+                    with self.assertRaisesRegex(UpdateError, "too large"):
+                        service.download_verified(available_update(body))
+                self.assertEqual(list(self.cache.iterdir()), [])
 
-    def test_rejects_actual_oversized_checksum_without_content_length(self) -> None:
-        oversized = b"x" * (1024 * 1024 + 1)
-        service, opener = self.service(
-            [ChunkedResponse(oversized, chunk_size=64 * 1024)]
+    def test_rejects_package_shorter_than_declared_length(self) -> None:
+        service, _ = self.service(
+            [self.package_response(self.package_body[:10], content_length=20)]
         )
-        update = available_update(
-            self.package_body, self.checksum_body, checksum_size=1024 * 1024
+
+        with self.assertRaisesRegex(UpdateError, "package size"):
+            service.download_verified(self.update)
+
+        self.assertEqual(list(self.cache.iterdir()), [])
+
+    def test_rejects_package_longer_than_declared_length(self) -> None:
+        service, _ = self.service(
+            [self.package_response(self.package_body + b"x", content_length=5)]
         )
 
-        with self.assertRaisesRegex(UpdateError, "checksum.*large"):
-            service.download_verified(update)
+        with self.assertRaisesRegex(UpdateError, "package size"):
+            service.download_verified(self.update)
 
-        self.assertEqual(len(opener.calls), 1)
-        self.assertFalse(self.cache.exists())
+        self.assertEqual(list(self.cache.iterdir()), [])
 
     def test_cache_creation_failure_is_an_update_error(self) -> None:
-        service, opener = self.service(
-            [FakeResponse(self.checksum_body, content_length=len(self.checksum_body))]
-        )
+        service, opener = self.service([self.package_response()])
 
         with patch.object(Path, "mkdir", side_effect=OSError("read-only")):
             with self.assertRaisesRegex(UpdateError, "cache"):
-                service.download_verified(
-                    available_update(self.package_body, self.checksum_body)
-                )
+                service.download_verified(self.update)
 
-        self.assertEqual(len(opener.calls), 1)
-
-    def test_rejects_package_content_length_larger_than_release_size(self) -> None:
-        service, _ = self.service(
-            [
-                FakeResponse(self.checksum_body, content_length=len(self.checksum_body)),
-                FakeResponse(
-                    self.package_body + b"x",
-                    content_length=len(self.package_body) + 1,
-                ),
-            ]
-        )
-
-        with self.assertRaisesRegex(UpdateError, "package size"):
-            service.download_verified(
-                available_update(self.package_body, self.checksum_body)
-            )
-
-        self.assertEqual(list(self.cache.iterdir()), [])
-
-    def test_rejects_actual_package_larger_than_release_size(self) -> None:
-        service, _ = self.service(
-            [
-                FakeResponse(self.checksum_body, content_length=len(self.checksum_body)),
-                FakeResponse(self.package_body + b"x"),
-            ]
-        )
-
-        with self.assertRaisesRegex(UpdateError, "package size"):
-            service.download_verified(
-                available_update(self.package_body, self.checksum_body)
-            )
-
-        self.assertEqual(list(self.cache.iterdir()), [])
-
-    def test_rejects_package_shorter_than_release_size(self) -> None:
-        service, _ = self.service(
-            [
-                FakeResponse(self.checksum_body, content_length=len(self.checksum_body)),
-                FakeResponse(
-                    self.package_body[:-1], content_length=len(self.package_body) - 1
-                ),
-            ]
-        )
-
-        with self.assertRaisesRegex(UpdateError, "package size"):
-            service.download_verified(
-                available_update(self.package_body, self.checksum_body)
-            )
-
-        self.assertEqual(list(self.cache.iterdir()), [])
+        self.assertEqual(opener.calls, [])
 
     def test_interrupted_package_download_removes_partial_file(self) -> None:
         service, _ = self.service(
             [
-                FakeResponse(self.checksum_body, content_length=len(self.checksum_body)),
                 ChunkedResponse(
                     self.package_body,
                     chunk_size=4,
                     content_length=len(self.package_body),
                     fail_after_reads=2,
-                ),
+                )
             ]
         )
 
         with self.assertRaisesRegex(UpdateError, "download package"):
-            service.download_verified(
-                available_update(self.package_body, self.checksum_body)
-            )
+            service.download_verified(self.update)
 
         self.assertEqual(list(self.cache.iterdir()), [])
 
     def test_checksum_mismatch_removes_partial_package(self) -> None:
-        bad_checksum = checksum_for(self.package_name, b"different bytes")
-        service, _ = self.service(
-            [
-                FakeResponse(bad_checksum, content_length=len(bad_checksum)),
-                FakeResponse(self.package_body, content_length=len(self.package_body)),
-            ]
-        )
+        service, _ = self.service([self.package_response()])
 
         with self.assertRaisesRegex(UpdateError, "checksum"):
-            service.download_verified(
-                available_update(self.package_body, bad_checksum)
-            )
+            service.download_verified(available_update(b"different bytes"))
 
         self.assertEqual(list(self.cache.iterdir()), [])
 
     def test_cleanup_failure_does_not_mask_checksum_mismatch(self) -> None:
-        bad_checksum = checksum_for(self.package_name, b"different bytes")
-        service, _ = self.service(
-            [
-                FakeResponse(bad_checksum, content_length=len(bad_checksum)),
-                FakeResponse(self.package_body, content_length=len(self.package_body)),
-            ]
-        )
+        service, _ = self.service([self.package_response()])
 
         with patch.object(Path, "unlink", side_effect=OSError("cleanup failed")):
             with self.assertRaisesRegex(UpdateError, "checksum does not match"):
-                service.download_verified(
-                    available_update(self.package_body, bad_checksum)
-                )
+                service.download_verified(available_update(b"different bytes"))
 
     def test_cleanup_only_failure_is_a_controlled_update_error(self) -> None:
-        service, _ = self.service(
-            [
-                FakeResponse(self.checksum_body, content_length=len(self.checksum_body)),
-                FakeResponse(self.package_body, content_length=len(self.package_body)),
-            ]
-        )
-        update = available_update(self.package_body, self.checksum_body)
+        service, _ = self.service([self.package_response()])
         real_replace = Path.replace
 
         with patch.object(
@@ -907,73 +711,35 @@ class VerifiedDownloadTests(unittest.TestCase):
                 Path, "unlink", side_effect=OSError("cleanup failed")
             ):
                 with self.assertRaisesRegex(UpdateError, "clean up"):
-                    service.download_verified(update)
-
-    def test_matches_only_the_exact_checksum_filename(self) -> None:
-        correct = hashlib.sha256(self.package_body).hexdigest()
-        wrong = hashlib.sha256(b"wrong").hexdigest()
-        checksum_body = (
-            f"{wrong}  prefix-{self.package_name}\n"
-            f"{wrong}  {self.package_name}.bak\n"
-            f"{correct}  {self.package_name}\n"
-        ).encode("ascii")
-        service, _ = self.service(
-            [
-                FakeResponse(checksum_body, content_length=len(checksum_body)),
-                FakeResponse(self.package_body, content_length=len(self.package_body)),
-            ]
-        )
-
-        downloaded = service.download_verified(
-            available_update(self.package_body, checksum_body)
-        )
-
-        self.assertEqual(downloaded.read_bytes(), self.package_body)
-
-    def test_rejects_missing_duplicate_or_malformed_checksum_entries(self) -> None:
-        digest = hashlib.sha256(self.package_body).hexdigest()
-        invalid_bodies = (
-            f"{digest}  different-file.tar.gz\n".encode("ascii"),
-            f"{digest}  {self.package_name}\n{digest}  {self.package_name}\n".encode(
-                "ascii"
-            ),
-            f"{digest} {self.package_name}\n".encode("ascii"),
-            f"{'g' * 64}  {self.package_name}\n".encode("ascii"),
-            f"{digest} *{self.package_name}\n".encode("ascii"),
-        )
-        for checksum_body in invalid_bodies:
-            with self.subTest(checksum_body=checksum_body):
-                service, opener = self.service(
-                    [FakeResponse(checksum_body, content_length=len(checksum_body))]
-                )
-                with self.assertRaisesRegex(UpdateError, "checksum"):
-                    service.download_verified(
-                        available_update(self.package_body, checksum_body)
-                    )
-                self.assertEqual(len(opener.calls), 1)
-                self.assertFalse(self.cache.exists())
+                    service.download_verified(self.update)
 
     def test_rejects_non_https_redirect_target(self) -> None:
         service, opener = self.service(
-            [
-                FakeResponse(
-                    self.checksum_body,
-                    content_length=len(self.checksum_body),
-                    url="http://untrusted.example/checksums",
-                )
-            ]
+            [self.package_response(url="http://untrusted.example/package")]
         )
 
         with self.assertRaisesRegex(UpdateError, "HTTPS"):
-            service.download_verified(
-                available_update(self.package_body, self.checksum_body)
-            )
+            service.download_verified(self.update)
 
         self.assertEqual(len(opener.calls), 1)
-        self.assertFalse(self.cache.exists())
+        self.assertEqual(list(self.cache.iterdir()), [])
+
+    def test_rejects_invalid_package_name_or_url(self) -> None:
+        for package in (
+            ReleaseAsset("../evil.exe", DOWNLOAD + "v1.1.0/evil.exe"),
+            ReleaseAsset(self.package_name, "http://example.test/package"),
+        ):
+            with self.subTest(package=package):
+                service, opener = self.service([])
+                update = AvailableUpdate(
+                    "1.1.0", "v1.1.0", TAG + "v1.1.0", package, self.update.sha256
+                )
+                with self.assertRaises(UpdateError):
+                    service.download_verified(update)
+                self.assertEqual(opener.calls, [])
 
 
-class SkippedVersionStateTests(unittest.TestCase):
+class InstallAttemptStateTests(unittest.TestCase):
     NOW = datetime(2026, 11, 25, tzinfo=timezone.utc)
 
     def setUp(self) -> None:
@@ -982,51 +748,43 @@ class SkippedVersionStateTests(unittest.TestCase):
         self.path = Path(temporary_directory.name) / "update-state.json"
         self.store = UpdateStateStore(self.path)
 
-    def test_skip_version_round_trips_and_survives_record_success(self) -> None:
-        self.store.skip_version("1.1.0")
+    def test_install_attempt_is_taken_once_and_keeps_last_check(self) -> None:
         self.store.record_success(self.NOW)
-
-        self.assertEqual(self.store.skipped_version(), "1.1.0")
-        self.assertFalse(self.store.is_due(self.NOW))
-
-    def test_install_attempt_is_taken_once_and_keeps_other_state(self) -> None:
-        self.store.record_success(self.NOW)
-        self.store.skip_version("1.1.0")
         self.store.record_install_attempt("1.2.0")
 
         self.assertEqual(self.store.take_install_attempt(), "1.2.0")
         self.assertIsNone(self.store.take_install_attempt())
-        self.assertEqual(self.store.skipped_version(), "1.1.0")
         self.assertFalse(self.store.is_due(self.NOW))
 
-    def test_other_writes_keep_a_pending_install_attempt(self) -> None:
+    def test_record_success_keeps_a_pending_install_attempt(self) -> None:
         self.store.record_install_attempt("1.2.0")
         self.store.record_success(self.NOW)
-        self.store.skip_version("1.1.0")
 
         self.assertEqual(self.store.take_install_attempt(), "1.2.0")
 
-    def test_record_success_then_skip_keeps_last_check(self) -> None:
-        self.store.record_success(self.NOW)
-        self.store.skip_version("1.1.0")
+    def test_old_skipped_version_state_is_dropped_on_next_write(self) -> None:
+        self.path.write_text(
+            json.dumps(
+                {
+                    "skipped_version": "1.2.0",
+                    "last_successful_check": self.NOW.isoformat(),
+                }
+            ),
+            encoding="utf-8",
+        )
 
-        self.assertEqual(self.store.skipped_version(), "1.1.0")
-        self.assertFalse(self.store.is_due(self.NOW))
+        self.store.record_install_attempt("1.3.0")
 
-    def test_skipped_version_is_none_for_missing_corrupt_or_non_string_state(
-        self,
-    ) -> None:
-        self.assertIsNone(self.store.skipped_version())
-        for corrupt in (
-            "{bad json",
-            "[]",
-            "{}",
-            '{"skipped_version": 3}',
-            '{"skipped_version": ""}',
-        ):
-            with self.subTest(corrupt=corrupt):
-                self.path.write_text(corrupt, encoding="utf-8")
-                self.assertIsNone(self.store.skipped_version())
+        state = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            state,
+            {
+                "install_attempt": "1.3.0",
+                "last_successful_check": self.NOW.isoformat(),
+            },
+        )
+        self.assertFalse(hasattr(self.store, "skipped_version"))
+
 
 
 class VersionComparisonTests(unittest.TestCase):

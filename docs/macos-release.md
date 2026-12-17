@@ -63,14 +63,16 @@ updater, check on a real Mac:
 1. Install the previous release in `/Applications`, grant Input Monitoring,
    and confirm the cat appears when typing.
 2. On a fork, publish notarized test builds of the branch (for example
-   `v1.0.61` and `v1.0.62`) with `GITHUB_LATEST_RELEASE_URL` pointed at the
-   fork in those test builds only.
-3. In the first test build, press **Check for updates**, choose
-   **Install Update**, and confirm Cat Type quits and reopens as the newer
-   version within about ten seconds, with Input Monitoring still granted and
-   settings and achievements intact.
+   `v1.0.61` and `v1.0.62`) with `RELEASES_URL`, `RELEASE_TAG_URL_PREFIX` and
+   `RELEASE_DOWNLOAD_URL_PREFIX` in `auto_update.py` pointed at the fork in
+   those test builds only.
+3. In the first test build, press **Check for updates**, then
+   **Update to 1.0.62**. Wait for **Restart to update**, press it, and confirm
+   Cat Type quits and reopens as the newer version within about ten seconds,
+   with Input Monitoring still granted and settings and achievements intact.
 4. Let an automatic check find an update while typing in another app; confirm
-   the prompt appears without taking focus and responds to a mouse click.
+   no window appears or takes focus, and the tray menu offers
+   **Update to Cat Type 1.0.62**.
 5. Repeat from `~/Applications/Cat Type 2.app`, and confirm that running from
    the mounted DMG shows the "Move Cat Type to Applications" message.
 

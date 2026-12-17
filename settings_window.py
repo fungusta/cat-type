@@ -12,6 +12,7 @@ from typing import Callable
 from PIL import Image, ImageDraw, ImageTk
 
 from app_version import APP_VERSION, IS_BETA_BUILD
+from auto_update import UpdateUiState
 from cat_artwork import load_frame
 from cat_settings import CAT_VARIANTS, AppSettings
 from usage_metrics import UsageMetrics
@@ -575,6 +576,7 @@ class SettingsWindow:
         on_check_for_updates: Callable[[], None] | None = None,
         on_open_release_page: Callable[[], None] | None = None,
         update_status: str = "",
+        update_state: UpdateUiState | None = None,
         on_close: Callable[[], None] | None = None,
         requires_input_monitoring: bool = False,
         input_monitoring_granted: bool | None = None,
@@ -678,12 +680,17 @@ class SettingsWindow:
         self._metrics_exact_labels: list[str] = []
         self._metrics_partial_index: int | None = None
         self._metrics_plot_bounds = (0, 0, 0, 0)
-        self._update_checking = False
+        # The update phase the footer link shows (Update, Restart, ...).
+        self._update_state: UpdateUiState | None = update_state
         # A status that offers nothing to act on reads for a moment, then the
         # footer link returns to "Check for updates".
         self._update_status_expired = False
         self._update_revert_after_id: str | None = None
-        self.update_status_text = tk.StringVar(value=update_status)
+        self.update_status_text = tk.StringVar(
+            value=update_status if update_state is None else update_state.status
+        )
+        self._update_checking = update_state is not None and update_state.phase in {
+            "checking", "downloading"}
         self.input_monitoring_status_text = tk.StringVar(value="")
 
         self._configure_styles()
@@ -2988,16 +2995,32 @@ class SettingsWindow:
             return
         status = self.update_status_text.get()
         checking = self._update_checking
-        offers_release = (
-            not checking
-            and self._on_open_release_page is not None
-            and any(marker in status for marker in self._RELEASE_STATUS_MARKERS)
-        )
+        phase = self._update_state.phase if self._update_state is not None else None
+        if phase == "available":
+            offers_release = self._on_open_release_page is not None
+        else:
+            offers_release = (
+                phase in {None, "idle"}
+                and not checking
+                and self._on_open_release_page is not None
+                and any(marker in status for marker in self._RELEASE_STATUS_MARKERS)
+            )
         if self._update_revert_after_id is not None:
             self.window.after_cancel(self._update_revert_after_id)
             self._update_revert_after_id = None
-        text = "Check for updates" if self._update_status_expired else self._footer_update_text(status)
-        if not checking and not offers_release and text != "Check for updates":
+        if phase == "available" and status.startswith("Update failed"):
+            text = "Update failed. Try again"
+        elif phase == "available":
+            text = f"Update to {self._update_state.version}"
+        elif phase == "ready":
+            text = "Restart to update"
+        elif self._update_status_expired:
+            text = "Check for updates"
+        else:
+            text = self._footer_update_text(status)
+        # Only a status with nothing to act on, or wait for, fades back.
+        fades = phase in {None, "idle"} and not checking and not offers_release
+        if fades and text != "Check for updates":
             self._update_revert_after_id = self.window.after(
                 self.FOOTER_STATUS_REVERT_MS, self._expire_update_status)
         disabled = checking or self._on_check_for_updates is None
@@ -3532,8 +3555,26 @@ class SettingsWindow:
             return
         self.update_unlocks(self.unlocked_accessories, newly_unlocked)
 
+    def set_update_state(self, state: UpdateUiState) -> None:
+        """Show the update phase on the footer link: Update, Restart, ..."""
+        previous = self._update_state
+        self._update_state = state
+        self.update_status_text.set(state.status)
+        if (
+            previous is not None
+            and (previous.phase, previous.version) == (state.phase, state.version)
+            and state.phase != "downloading"
+        ):
+            # Same phase, new wording: nothing on the link changes.
+            return
+        self._update_checking = state.phase in {"checking", "downloading"}
+        self._update_status_expired = False
+        self._refresh_update_footer()
+
     def set_update_status(self, text: str, checking: bool = False) -> None:
+        """Show a plain status with no update phase behind it."""
         self._invalidate_scrollbar_reflow()
+        self._update_state = None
         self.update_status_text.set(text)
         self._update_checking = checking
         self._update_status_expired = False

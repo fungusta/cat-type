@@ -19,15 +19,20 @@ from app_version import APP_VERSION
 from cat_settings import default_settings_path
 
 
-GITHUB_LATEST_RELEASE_URL = (
-    "https://api.github.com/repos/fungusta/cat-type/releases/latest"
-)
+# The github.com release links, not the REST API: anonymous API calls are
+# limited to 60 an hour per IP and fail often in practice.
 RELEASES_URL = "https://github.com/fungusta/cat-type/releases/latest"
+RELEASE_TAG_URL_PREFIX = "https://github.com/fungusta/cat-type/releases/tag/"
+RELEASE_DOWNLOAD_URL_PREFIX = (
+    "https://github.com/fungusta/cat-type/releases/download/"
+)
+CHECKSUMS_NAME = "SHA256SUMS.txt"
 HTTP_TIMEOUT_SECONDS = 10
 MAX_METADATA_BYTES = 1024 * 1024
 MAX_PACKAGE_BYTES = 256 * 1024 * 1024
 CHECK_INTERVAL = timedelta(hours=24)
 _VERSION_PATTERN = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+_SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
 _CHECKSUM_LINE_PATTERN = re.compile(r"([0-9a-fA-F]{64})  ([^\r\n]+)")
 
 
@@ -43,7 +48,6 @@ class UpdateCancelled(Exception):
 class ReleaseAsset:
     name: str
     url: str
-    size: int
 
 
 @dataclass(frozen=True)
@@ -52,7 +56,7 @@ class AvailableUpdate:
     tag_name: str
     html_url: str
     package: ReleaseAsset
-    checksums: ReleaseAsset
+    sha256: str
 
 
 @dataclass(frozen=True)
@@ -76,13 +80,30 @@ class UpdateEvent:
         "cancelled",
         "progress",
         "stage",
-        "install-started",
+        "ready",
     ]
     message: str = ""
     update: AvailableUpdate | None = None
     received: int = 0
     total: int = 0
     manual: bool = False
+    prepared: object | None = None
+
+
+UpdatePhase = Literal["idle", "checking", "available", "downloading", "ready"]
+
+
+@dataclass(frozen=True)
+class UpdateUiState:
+    """What the Settings button, status line and tray item show.
+
+    ``available`` offers Update, ``downloading`` covers download, verify and
+    prepare, and ``ready`` offers Restart to update.
+    """
+
+    phase: UpdatePhase
+    status: str
+    version: str | None = None
 
 
 def _require_aware(moment: datetime) -> None:
@@ -179,21 +200,10 @@ class UpdateStateStore:
         elapsed = now.astimezone(timezone.utc) - checked_at.astimezone(timezone.utc)
         return elapsed >= CHECK_INTERVAL
 
-    def skipped_version(self) -> str | None:
-        value = self._read_state().get("skipped_version")
-        return value if isinstance(value, str) and value else None
-
     def record_success(self, now: datetime) -> None:
         _require_aware(now)
-        payload = self._preserved_state("skipped_version", "install_attempt")
+        payload = self._preserved_state("install_attempt")
         payload["last_successful_check"] = now.astimezone(timezone.utc).isoformat()
-        self._write_state(payload)
-
-    def skip_version(self, version: str) -> None:
-        if not isinstance(version, str) or not version:
-            raise ValueError("skipped version must be a nonempty string")
-        payload = self._preserved_state("last_successful_check", "install_attempt")
-        payload["skipped_version"] = version
         self._write_state(payload)
 
     def record_install_attempt(self, version: str) -> None:
@@ -201,7 +211,7 @@ class UpdateStateStore:
         whether the install actually happened."""
         if not isinstance(version, str) or not version:
             raise ValueError("install attempt must be a nonempty version string")
-        payload = self._preserved_state("last_successful_check", "skipped_version")
+        payload = self._preserved_state("last_successful_check")
         payload["install_attempt"] = version
         self._write_state(payload)
 
@@ -210,9 +220,7 @@ class UpdateStateStore:
         value = self._read_state().get("install_attempt")
         if not isinstance(value, str) or not value:
             return None
-        self._write_state(
-            self._preserved_state("last_successful_check", "skipped_version")
-        )
+        self._write_state(self._preserved_state("last_successful_check"))
         return value
 
     def _preserved_state(self, *keys: str) -> dict[str, object]:
@@ -261,74 +269,50 @@ class UpdateService:
         self.cache_dir = cache_dir or default_settings_path().parent / "update-cache"
 
     def check(self, platform: str, machine: str) -> AvailableUpdate | None:
+        """Return the newest stable release if it is newer and ready for us.
+
+        ``/releases/latest`` only ever redirects to the newest published,
+        non-prerelease tag, so following it with a HEAD request names the
+        version without downloading a page or calling the API. A release
+        whose SHA256SUMS.txt does not list this platform's package yet is
+        treated as not available.
+        """
         current = _parse_version(self.current_version, label="current version")
         package_name = self._package_name(platform, machine)
         request = Request(
-            GITHUB_LATEST_RELEASE_URL,
-            headers={
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2022-11-28",
-                "User-Agent": f"Cat-Type/{self.current_version}",
-            },
+            RELEASES_URL,
+            method="HEAD",
+            headers={"User-Agent": f"Cat-Type/{self.current_version}"},
         )
         try:
             with self.opener(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
-                self._require_https_final_url(response)
-                raw_payload = _read_bounded(
-                    response, MAX_METADATA_BYTES, label="release response"
-                )
+                final_url = self._require_https_final_url(response)
         except UpdateError:
             raise
         except (HTTPError, URLError, OSError, TimeoutError, ValueError) as error:
             raise UpdateError("could not check for updates") from error
 
-        try:
-            payload = json.loads(raw_payload.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise UpdateError("invalid release response") from error
-        if not isinstance(payload, dict):
-            raise UpdateError("invalid release response")
-        if (
-            type(payload.get("draft")) is not bool
-            or type(payload.get("prerelease")) is not bool
-        ):
-            raise UpdateError("invalid release stability metadata")
-        if payload["draft"] or payload["prerelease"]:
-            raise UpdateError("latest release is not stable")
-        published_at = payload.get("published_at")
-        if not isinstance(published_at, str):
-            raise UpdateError("release is not published")
-        try:
-            _require_aware(datetime.fromisoformat(published_at))
-        except ValueError as error:
-            raise UpdateError("release has no valid published timestamp") from error
-
-        tag_name = payload.get("tag_name")
-        if not isinstance(tag_name, str) or not tag_name.startswith("v"):
+        if not final_url.startswith(RELEASE_TAG_URL_PREFIX):
+            raise UpdateError("latest release link did not name a release tag")
+        tag_name = final_url[len(RELEASE_TAG_URL_PREFIX):]
+        if not tag_name.startswith("v"):
             raise UpdateError("invalid release tag")
         version = tag_name[1:]
         available = _parse_version(version, label="release version")
-        html_url = payload.get("html_url")
-        if not _is_https_url(html_url):
-            raise UpdateError("invalid release URL")
         if available <= current:
             return None
 
-        assets = payload.get("assets")
-        if not isinstance(assets, list):
-            raise UpdateError("invalid release assets")
-        package = self._select_asset(
-            assets, package_name, "package asset", maximum=MAX_PACKAGE_BYTES
-        )
-        checksums = self._select_asset(
-            assets, "SHA256SUMS.txt", "checksum asset", maximum=MAX_METADATA_BYTES
-        )
+        release_files = RELEASE_DOWNLOAD_URL_PREFIX + tag_name + "/"
+        checksums = self._download_checksums(release_files + CHECKSUMS_NAME)
+        sha256 = self._expected_checksum(checksums, package_name)
+        if sha256 is None:
+            return None
         return AvailableUpdate(
             version=version,
             tag_name=tag_name,
-            html_url=html_url,
-            package=package,
-            checksums=checksums,
+            html_url=final_url,
+            package=ReleaseAsset(package_name, release_files + package_name),
+            sha256=sha256,
         )
 
     @staticmethod
@@ -347,56 +331,38 @@ class UpdateService:
             return "Cat-Type-Linux-arm64.tar.gz"
         raise UpdateError(f"unsupported update platform: {platform}/{machine}")
 
-    @staticmethod
-    def _select_asset(
-        assets: list[object], name: str, label: str, *, maximum: int
-    ) -> ReleaseAsset:
-        matches = [
-            asset
-            for asset in assets
-            if isinstance(asset, dict) and asset.get("name") == name
-        ]
-        if len(matches) != 1:
-            raise UpdateError(f"missing or duplicate {label}: {name}")
-        asset = matches[0]
-        url = asset.get("browser_download_url")
-        size = asset.get("size")
-        if (
-            not _is_https_url(url)
-            or type(size) is not int
-            or size <= 0
-            or size > maximum
-        ):
-            raise UpdateError(f"invalid {label}: {name}")
-        return ReleaseAsset(name=name, url=url, size=size)
-
     def download_verified(
         self,
         update: AvailableUpdate,
         progress: Callable[[int, int], None] | None = None,
     ) -> Path:
-        self._validate_download_asset(
-            update.checksums, maximum=MAX_METADATA_BYTES, label="checksum"
-        )
-        self._validate_download_asset(
-            update.package, maximum=MAX_PACKAGE_BYTES, label="package"
-        )
-        if Path(update.package.name).name != update.package.name:
-            raise UpdateError("invalid package filename")
+        """Download the package and return it only if its SHA-256 matches.
 
-        checksum_payload = self._download_checksum(update.checksums)
-        expected_digest = self._expected_checksum(
-            checksum_payload, update.package.name
-        )
+        ``progress(received, total)`` reports ``total`` as 0 when the server
+        does not say how large the package is.
+        """
+        package = update.package
+        if (
+            not isinstance(package.name, str)
+            or not package.name
+            or Path(package.name).name != package.name
+        ):
+            raise UpdateError("invalid package filename")
+        if not _is_https_url(package.url):
+            raise UpdateError("invalid package asset")
+        if not isinstance(update.sha256, str) or not _SHA256_PATTERN.fullmatch(
+            update.sha256
+        ):
+            raise UpdateError("invalid package checksum")
 
         try:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
         except OSError as error:
             raise UpdateError("could not create update cache") from error
-        destination = self.cache_dir / update.package.name
+        destination = self.cache_dir / package.name
         try:
             descriptor, partial_name = tempfile.mkstemp(
-                prefix=f".{update.package.name}.",
+                prefix=f".{package.name}.",
                 suffix=".part",
                 dir=self.cache_dir,
             )
@@ -407,33 +373,34 @@ class UpdateService:
         received = 0
         primary_error: BaseException | None = None
         try:
-            request = self._download_request(update.package.url)
+            request = self._download_request(package.url)
             with os.fdopen(descriptor, "wb") as package_file:
                 with self.opener(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
                     self._require_https_final_url(response)
                     declared = _response_length(response)
-                    if declared is not None and declared != update.package.size:
-                        raise UpdateError(
-                            "package size does not match release metadata"
-                        )
+                    if declared is not None and declared > MAX_PACKAGE_BYTES:
+                        raise UpdateError("package is too large")
+                    total = declared or 0
                     if progress is not None:
-                        progress(0, update.package.size)
+                        progress(0, total)
                     while True:
                         chunk = response.read(64 * 1024)
                         if not chunk:
                             break
                         received += len(chunk)
-                        if received > update.package.size:
+                        if received > MAX_PACKAGE_BYTES:
+                            raise UpdateError("package is too large")
+                        if declared is not None and received > declared:
                             raise UpdateError(
-                                "package size exceeds release metadata"
+                                "package size does not match the download"
                             )
                         package_file.write(chunk)
                         digest.update(chunk)
                         if progress is not None:
-                            progress(received, update.package.size)
-            if received != update.package.size:
-                raise UpdateError("package size does not match release metadata")
-            if digest.hexdigest() != expected_digest:
+                            progress(received, total)
+            if declared is not None and received != declared:
+                raise UpdateError("package size does not match the download")
+            if digest.hexdigest() != update.sha256:
                 raise UpdateError("package checksum does not match SHA256SUMS.txt")
             partial.replace(destination)
             return destination
@@ -455,37 +422,18 @@ class UpdateService:
                         "could not clean up package staging file"
                     ) from cleanup_error
 
-    @staticmethod
-    def _validate_download_asset(
-        asset: ReleaseAsset, *, maximum: int, label: str
-    ) -> None:
-        if (
-            not isinstance(asset.name, str)
-            or not asset.name
-            or not _is_https_url(asset.url)
-            or type(asset.size) is not int
-            or asset.size <= 0
-            or asset.size > maximum
-        ):
-            raise UpdateError(f"invalid {label} asset")
-
-    def _download_checksum(self, asset: ReleaseAsset) -> bytes:
-        request = self._download_request(asset.url)
+    def _download_checksums(self, url: str) -> bytes:
+        request = self._download_request(url)
         try:
             with self.opener(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
                 self._require_https_final_url(response)
-                payload = _read_bounded(
-                    response,
-                    min(asset.size, MAX_METADATA_BYTES),
-                    label="checksum response",
+                return _read_bounded(
+                    response, MAX_METADATA_BYTES, label="checksum response"
                 )
         except UpdateError:
             raise
         except (HTTPError, URLError, OSError, TimeoutError, ValueError) as error:
             raise UpdateError("could not download checksum file") from error
-        if len(payload) != asset.size:
-            raise UpdateError("checksum response size does not match release metadata")
-        return payload
 
     def _download_request(self, url: str) -> Request:
         return Request(
@@ -497,14 +445,16 @@ class UpdateService:
         )
 
     @staticmethod
-    def _require_https_final_url(response: object) -> None:
+    def _require_https_final_url(response: object) -> str:
         geturl = getattr(response, "geturl", None)
         final_url = geturl() if callable(geturl) else getattr(response, "url", None)
         if not _is_https_url(final_url):
             raise UpdateError("download redirect did not remain on HTTPS")
+        assert isinstance(final_url, str)
+        return final_url
 
     @staticmethod
-    def _expected_checksum(payload: bytes, package_name: str) -> str:
+    def _expected_checksum(payload: bytes, package_name: str) -> str | None:
         try:
             text = payload.decode("ascii")
         except UnicodeDecodeError as error:
@@ -517,6 +467,6 @@ class UpdateService:
                 raise UpdateError("malformed checksum entry")
             parsed.append((matched.group(1).lower(), matched.group(2)))
         matches = [digest for digest, name in parsed if name == package_name]
-        if len(matches) != 1:
-            raise UpdateError("missing or duplicate checksum entry")
-        return matches[0]
+        if len(matches) > 1:
+            raise UpdateError("duplicate checksum entry")
+        return matches[0] if matches else None

@@ -329,6 +329,20 @@ class LinuxPortableStagingTests(unittest.TestCase):
             self.directory.resolve() / "Cat Type current.previous",
         )
 
+    def test_prepare_removes_staged_copies_left_by_an_earlier_session(self) -> None:
+        leftover = self.directory / ".Cat Type current.k3j9x2ab.new"
+        leftover.write_bytes(b"stale")
+        unrelated = self.directory / ".Other app.k3j9x2ab.new"
+        unrelated.write_bytes(b"keep")
+        archive = self.make_archive([_regular_member(body=b"replacement")])
+
+        prepared = self.installer.prepare(archive, "1.1.0")
+
+        self.addCleanup(prepared.staged.unlink, missing_ok=True)
+        self.assertFalse(leftover.exists())
+        self.assertEqual(unrelated.read_bytes(), b"keep")
+        self.assertEqual(prepared.staged.read_bytes(), b"replacement")
+
     def test_controller_discard_removes_only_the_staged_executable(self) -> None:
         archive = self.make_archive([_regular_member(body=b"replacement")])
         prepared = self.installer.prepare(archive, "1.1.0")

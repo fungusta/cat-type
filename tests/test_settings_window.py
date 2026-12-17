@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
 from app_version import APP_VERSION, IS_BETA_BUILD
+from auto_update import UpdateUiState
 from cat_accessories import ACCESSORY_BY_ID
 from cat_settings import CAT_VARIANTS, AppSettings, SettingsStore
 from settings_window import CatScale, SettingsWindow
@@ -2249,6 +2250,95 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.assertEqual(macos_window.input_monitoring_badge.cget("text"), "On")
         macos_window.input_monitoring_button.invoke()
         self.assertEqual(open_guide.call_count, 2)
+
+    def test_update_state_drives_the_footer_link(self) -> None:
+        link = self.settings_window.footer_update_link
+        release = self.settings_window.footer_release_link
+        cases = [
+            # state, link text, link state, release link shown
+            (UpdateUiState("idle", "Ready to check for updates."), "Check for updates", "normal", False),
+            (UpdateUiState("checking", "Checking for updates…"), "Checking for updates…", "disabled", False),
+            (UpdateUiState("available", "Cat Type 1.1.0 is available.", "1.1.0"), "Update to 1.1.0", "normal", True),
+            (UpdateUiState("downloading", "Downloading update… 42%", "1.1.0"), "Downloading update… 42%", "disabled", False),
+            (UpdateUiState("ready", "Cat Type 1.1.0 is ready. Restart to finish updating.", "1.1.0"), "Restart to update", "normal", False),
+            (UpdateUiState("idle", "Ready to check for updates."), "Check for updates", "normal", False),
+        ]
+        for state, text, enabled, offers_release in cases:
+            with self.subTest(phase=state.phase, text=text):
+                self.settings_window.set_update_state(state)
+
+                self.assertEqual(self.settings_window.update_status_text.get(), state.status)
+                self.assertEqual(link.cget("text"), text)
+                self.assertEqual(str(link.cget("state")), enabled)
+                self.assertEqual(bool(release.winfo_manager()), offers_release)
+
+    def test_failed_download_says_so_on_the_link(self) -> None:
+        self.settings_window.set_update_state(
+            UpdateUiState("downloading", "Downloading update… 40%", "1.1.0"))
+        self.settings_window.set_update_state(
+            UpdateUiState("available", "Update failed: checksum mismatch", "1.1.0"))
+
+        link = self.settings_window.footer_update_link
+        self.assertEqual(link.cget("text"), "Update failed. Try again")
+        self.assertEqual(str(link.cget("state")), "normal")
+        self.assertEqual(self.settings_window.update_status_text.get(),
+                         "Update failed: checksum mismatch")
+
+    def test_footer_link_runs_the_primary_update_action(self) -> None:
+        link = self.settings_window.footer_update_link
+        for state in (
+            UpdateUiState("available", "Cat Type 1.1.0 is available.", "1.1.0"),
+            UpdateUiState("ready", "Cat Type 1.1.0 is ready. Restart to finish updating.", "1.1.0"),
+        ):
+            with self.subTest(phase=state.phase):
+                self.on_check_for_updates.reset_mock()
+                self.settings_window.set_update_state(state)
+                link.invoke()
+                self.on_check_for_updates.assert_called_once_with()
+
+    def test_offers_and_progress_never_fade_back_to_check_for_updates(self) -> None:
+        with patch.object(self.settings_window.window, "after") as after:
+            for state in (
+                UpdateUiState("available", "Cat Type 1.1.0 is available.", "1.1.0"),
+                UpdateUiState("downloading", "Downloading update… 1%", "1.1.0"),
+                UpdateUiState("downloading", "Downloading update… 2%", "1.1.0"),
+                UpdateUiState("ready", "Cat Type 1.1.0 is ready. Restart to finish updating.", "1.1.0"),
+            ):
+                self.settings_window.set_update_state(state)
+            self.settings_window.set_update_state(
+                UpdateUiState("idle", "Update failed: network down"))
+        fades = [c for c in after.call_args_list if c.args[0] == 5000]
+        self.assertEqual(len(fades), 1)
+
+    def test_same_phase_rewording_leaves_the_link_alone(self) -> None:
+        ready = "Cat Type 1.1.0 is ready. Restart to finish updating."
+        self.settings_window.set_update_state(UpdateUiState("ready", ready, "1.1.0"))
+        link = self.settings_window.footer_update_link
+
+        with patch.object(link, "configure", wraps=link.configure) as configure:
+            self.settings_window.set_update_state(
+                UpdateUiState("ready", ready + " ", "1.1.0"))
+
+        self.assertEqual(configure.call_args_list, [])
+        self.assertEqual(link.cget("text"), "Restart to update")
+
+    def test_update_state_given_at_construction_is_shown(self) -> None:
+        view = SettingsWindow(
+            self.root,
+            AppSettings(),
+            Mock(),
+            on_check_for_updates=Mock(),
+            update_state=UpdateUiState(
+                "ready", "Cat Type 1.1.0 is ready. Restart to finish updating.", "1.1.0"
+            ),
+        )
+        self.addCleanup(view.close)
+
+        self.assertEqual(view.footer_update_link.cget("text"), "Restart to update")
+        self.assertEqual(
+            view.update_status_text.get(),
+            "Cat Type 1.1.0 is ready. Restart to finish updating.",
+        )
 
     def test_update_status_changes_live_and_disables_link_while_checking(
         self,
