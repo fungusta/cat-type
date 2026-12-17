@@ -776,6 +776,9 @@ class RoundedAction(tk.Canvas):
         # underlines while hovered or focused, instead of a soft pill.
         self._link = bool(kwargs.pop("link", False))
         self._link_color = str(kwargs.pop("link_color", BUTTON_INK))
+        # A glyph link (such as "‹") keeps a usable target and a spoken name.
+        self._min_width = int(kwargs.pop("min_width", 0))
+        self._accessible_name = kwargs.pop("accessible_name", None)
         self._accent = BUTTON_ACCENT
         self._ink = BUTTON_INK
         self._muted = BUTTON_MUTED
@@ -814,7 +817,7 @@ class RoundedAction(tk.Canvas):
     def _natural_size(self, widget: tk.Misc | None = None) -> tuple[int, int]:
         face = tkfont.Font(widget if widget is not None else self, font=self._font)
         if self._link:
-            return face.measure(self._text) + 4, face.metrics("linespace") + 6
+            return max(self._min_width, face.measure(self._text) + 4), face.metrics("linespace") + 6
         return max(68, face.measure(self._text) + 24), max(34, face.metrics("linespace") + 18)
 
     def _focus_changed(self, focused: bool) -> None:
@@ -982,7 +985,7 @@ class RoundedAction(tk.Canvas):
         if key == "accessible_role":
             return "button"
         if key == "accessible_name":
-            return self._text
+            return self._accessible_name or self._text
         if key == "accessible_state":
             return self._state
         return super().cget(key)

@@ -898,6 +898,88 @@ class CompactShellTests(unittest.TestCase):
         self.assertNotIn("All-time keystrokes", texts)
         self.assertNotIn(view.keystroke_count_text.get(), texts)
 
+    def test_metrics_layout(self):
+        view = SettingsWindow(self.root, AppSettings(), Mock()); view.show_page("Metrics"); settle_settings_window(view)
+        self.assertEqual(view.metrics_section_titles, ["KEYSTROKES", "ACTIVITY"])
+        self.assertEqual(set(view.metrics_stat_labels), {"Today", "Last 7 days", "All time"})
+        rows = {w.winfo_y() for w in view.metrics_toolbar.winfo_children() if w.winfo_ismapped()}
+        self.assertEqual(len({y // 10 for y in rows}), 1)  # one row
+
+    def test_metrics_stats_share_one_panel_side_by_side(self):
+        view = self._view(Mock())
+        view.show_page("Metrics")
+        settle_settings_window(view)
+        values = view.metrics_stat_labels
+        self.assertEqual(str(values["Today"].cget("textvariable")), str(view.metrics_today_text))
+        self.assertEqual(str(values["Last 7 days"].cget("textvariable")), str(view.metrics_week_text))
+        self.assertEqual(str(values["All time"].cget("textvariable")), str(view.metrics_total_text))
+        # One panel: every stat sits in the same row of the KEYSTROKES panel.
+        cells = [label.master for label in values.values()]
+        self.assertEqual(len({cell.master for cell in cells}), 1)
+        self.assertEqual(len({cell.winfo_rooty() for cell in cells}), 1)
+        xs = [cell.winfo_rootx() for cell in cells]
+        self.assertEqual(xs, sorted(xs))
+        # 1px dividers between neighbouring stats.
+        dividers = view.metrics_stat_dividers
+        self.assertEqual(len(dividers), 2)
+        for divider in dividers:
+            self.assertTrue(divider.winfo_ismapped())
+            self.assertEqual(divider.winfo_width(), 1)
+        for value in values.values():
+            self.assertEqual(str(value.cget("font")), str(view.fonts["stat"]))
+        # 24px at 100%, in the semibold display face the other headings use.
+        self.assertEqual(view.fonts["stat"].cget("size"), 18)
+
+    def test_metrics_toolbar_has_glyph_navigation_and_segmented_controls(self):
+        view = self._view(Mock())
+        view.show_page("Metrics")
+        settle_settings_window(view)
+        self.assertEqual(view.metrics_previous_button.cget("text"), "‹")
+        self.assertEqual(view.metrics_next_button.cget("text"), "›")
+        self.assertEqual(str(view.metrics_next_button.cget("state")), "disabled")
+        self.assertFalse(hasattr(view, "metrics_range_label"))
+        self.assertFalse(hasattr(view, "metrics_view_label"))
+        self.assertFalse(hasattr(view, "_reflow_metrics_navigation"))
+        toolbar = view.metrics_toolbar
+        for widget in (*view.metrics_range_buttons.values(), *view.metrics_view_buttons.values(),
+                       view.metrics_previous_button, view.metrics_interval_label,
+                       view.metrics_next_button):
+            ancestor = widget
+            while ancestor is not None and ancestor is not toolbar:
+                ancestor = ancestor.master
+            self.assertIs(ancestor, toolbar, widget)
+        # The date range sits at the right edge; nothing wraps.
+        self.assertEqual(int(str(view.metrics_interval_label.cget("wraplength"))), 0)
+        right = toolbar.winfo_rootx() + toolbar.winfo_width()
+        edge = view.metrics_next_button.winfo_rootx() + view.metrics_next_button.winfo_width()
+        self.assertLessEqual(right - edge, 16)
+        self.assertEqual(toolbar.winfo_height(), round(44 * view._ui_scale()))
+        view.metrics_previous_button.invoke()
+        self.assertEqual(view.metrics_period_offset, -1)
+        self.assertEqual(str(view.metrics_next_button.cget("state")), "normal")
+        view.metrics_next_button.invoke()
+        self.assertEqual(view.metrics_period_offset, 0)
+
+    def test_metrics_page_fits_720x600_without_scrolling(self):
+        view = self._view(Mock())
+        today = datetime.now().astimezone().date()
+        daily = {(today - timedelta(days=i)).isoformat(): 1_234_567 for i in range(60)}
+        view.update_usage_metrics(UsageMetrics(total_keystrokes=987_654_321, daily=daily))
+        view.show_page("Metrics")
+        for days in (1, 7, 30):
+            view.metrics_range_buttons[days].invoke()
+            view.metrics_previous_button.invoke()
+            settle_settings_window(view)
+            with self.subTest(days=days):
+                self.assertEqual((view.window.winfo_width(), view.window.winfo_height()), (720, 600))
+                self.assertLessEqual(view.scroll_content.winfo_reqheight(),
+                                     view.scroll_canvas.winfo_height())
+                self.assertFalse(view.scrollbar.winfo_ismapped())
+                rows = {w.winfo_y() // 10 for w in view.metrics_toolbar.winfo_children()
+                        if w.winfo_ismapped()}
+                self.assertEqual(len(rows), 1)
+            view.metrics_next_button.invoke()
+
 
 class SettingsWindowUpdateCardTests(unittest.TestCase):
     def test_preview_error_visibility_changes_release_scrollbar_latch(self):
@@ -1186,22 +1268,26 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.settings_window.active_page.set("Metrics")
         self.settings_window._switch_page()
         self.settings_window.window.update()
-        self.assertEqual(len(self.settings_window.metric_stat_rows), 3)
+        self.assertEqual(len(self.settings_window.metrics_stat_cells), 3)
         self.assertTrue(self.settings_window.metrics_chart.winfo_ismapped())
+        self.assertIs(self.settings_window.metrics_chart.master,
+                      self.settings_window.metrics_activity_content)
 
-    def test_metric_totals_are_big_cards_that_stack_when_narrow(self) -> None:
+    def test_metric_totals_stack_only_when_narrow(self) -> None:
         view = self.settings_window
         view.window.minsize(1, 1)
         view.window.geometry("920x900")
         view.page_buttons["Metrics"].invoke()
         view.window.update()
-        for number in view.metric_stat_values:
+        cells = view.metrics_stat_cells
+        for number in view.metrics_stat_labels.values():
             self.assertEqual(str(number.cget("font")), str(view.fonts["stat"]))
-        self.assertEqual({int(card.grid_info()["column"]) for card in view.metric_stat_rows}, {0, 1, 2})
-        with patch.object(view.metrics_summary, "winfo_width", return_value=160):
+        self.assertEqual([int(cell.grid_info()["column"]) for cell in cells], [0, 2, 4])
+        with patch.object(view.metrics_stats, "winfo_width", return_value=160):
             view._reflow_metric_stats()
-        self.assertEqual({int(card.grid_info()["column"]) for card in view.metric_stat_rows}, {0})
-        self.assertEqual({int(card.grid_info()["row"]) for card in view.metric_stat_rows}, {0, 1, 2})
+        self.assertEqual({int(cell.grid_info()["column"]) for cell in cells}, {0})
+        self.assertEqual([int(cell.grid_info()["row"]) for cell in cells], [0, 2, 4])
+        self.assertEqual({str(d.grid_info()["sticky"]) for d in view.metrics_stat_dividers}, {"ew"})
 
     def test_navigation_items_carry_icons(self) -> None:
         for label, button in self.settings_window.page_buttons.items():
@@ -1244,10 +1330,9 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             self.assertIn("2025", view.metrics_interval_text.get())
             self.assertIn("2026", view.metrics_interval_text.get())
             for widget in (
-                *view.metric_stat_values,
+                *view.metrics_stat_labels.values(),
                 *view.metrics_range_buttons.values(),
                 *view.metrics_view_buttons.values(),
-                view.metrics_range_label, view.metrics_view_label,
                 view.metrics_interval_label,
                 view.metrics_previous_button, view.metrics_next_button,
             ):
@@ -1507,8 +1592,9 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             "\u200a".join("COMPANION"),
             "\u200a".join("APPEARANCE"),
             "\u200a".join("TIMING"),
+            "\u200a".join("KEYSTROKES"),
+            "\u200a".join("ACTIVITY"),
             "ⓘ",
-            "Activity",
             "Above · right",
             "All time",
             "All-time keystrokes",
@@ -1519,9 +1605,8 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             "Last 7 days",
             "Line",
             "Mix it up",
-            "Next →",
+            "›",
             "Open release page",
-            "Range",
             "Retry previews",
             "Show my cat while I type",
             "Soft fade",
@@ -1529,9 +1614,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             "Start Cat Type when I sign in",
             "Today",
             f"· v{APP_VERSION}" + (" · Beta" if IS_BETA_BUILD else ""),
-            "View",
-            "keystrokes",
-            "← Previous",
+            "‹",
         }
 
         self.assertTrue(filler_copy.isdisjoint(texts))
@@ -2021,14 +2104,6 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.assertEqual(
             set(self.settings_window.metrics_view_buttons),
             {"line", "columns"},
-        )
-        self.assertEqual(
-            self.settings_window.metrics_range_label.cget("text"),
-            "Range",
-        )
-        self.assertEqual(
-            self.settings_window.metrics_view_label.cget("text"),
-            "View",
         )
         self.assertTrue(self.settings_window.metrics_interval_text.get())
         line_ids = self.settings_window.metrics_chart.find_withtag(

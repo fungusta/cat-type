@@ -748,11 +748,11 @@ class SettingsWindow:
         display, display_weight = weighted(display)
         strong, strong_weight = weighted(strong)
         self.fonts = {
-            # Headline numbers on the Metrics stat cards.
+            # Headline numbers in the Metrics KEYSTROKES strip (24px at 100%).
             "stat": tkfont.Font(
                 self.window,
                 family=display,
-                size=22,
+                size=18,
                 weight=display_weight,
             ),
             "section": tkfont.Font(
@@ -1480,87 +1480,37 @@ class SettingsWindow:
         self.input_monitoring_button.pack(side="right")
 
     def _build_metrics_page(self, parent: tk.Frame) -> None:
-        self.metrics_page = tk.Frame(parent, background=self.BACKGROUND)
+        self.metrics_page = page = tk.Frame(parent, background=self.BACKGROUND)
         # Keep the aggregate label available to integrations that update the
-        # legacy counter live; the visible summary uses the All time row.
+        # legacy counter live; the visible summary uses the All time stat.
         self.keystroke_count_title = tk.Label(
-            self.metrics_page,
+            page,
             text="All-time keystrokes",
             background=self.BACKGROUND,
             foreground=self.MUTED,
             font=self.fonts["small"],
         )
+        self.metrics_section_titles: list[str] = []
 
-        activity_card, activity_content = self._card(self.metrics_page, "Activity")
-        self.metrics_activity_shelf = activity_card
-        self.metrics_activity_content = activity_content
-        self.metrics_summary = tk.Frame(activity_content, background=self.CARD)
-        self.metrics_summary.pack(fill="x", pady=(4, 0))
-        self.metric_stat_rows: list[RoundedPanel] = []
-        self.metric_stat_values: list[tk.Label] = []
-        self._metric_stat(
-            self.metrics_summary,
-            label="Today",
-            value=self.metrics_today_text,
-        )
-        self._metric_stat(
-            self.metrics_summary,
-            label="Last 7 days",
-            value=self.metrics_week_text,
-        )
-        self._metric_stat(
-            self.metrics_summary,
-            label="All time",
-            value=self.metrics_total_text,
-        )
-        self._divider(activity_content, color="#F1ECE7").pack(fill="x", pady=14)
-        self._build_metrics_controls(activity_content)
+        def section(title: str) -> tk.Frame:
+            self.metrics_section_titles.append(title)
+            return self._section(page, title)
+
+        self._build_metrics_stats(section("KEYSTROKES"))
+        activity = self.metrics_activity_content = section("ACTIVITY")
+        self._build_metrics_controls(activity)
         self.metrics_chart = tk.Canvas(
-            activity_content,
-            # Tall enough for a two-line tooltip at any text scaling.
-            height=max(300, self.fonts["small"].metrics("linespace") * 12),
+            activity,
+            # Room for a two-line tooltip at any text scaling; at 100% the
+            # whole page still fits the 720x600 window without scrolling.
+            height=max(self.METRICS_CHART_HEIGHT, self.fonts["small"].metrics("linespace") * 12),
             background=self.CARD,
             highlightthickness=2,
             highlightbackground=self.CARD,
             highlightcolor=self.FOCUS,
             takefocus=True,
         )
-        self.metrics_navigation = metrics_navigation = tk.Frame(
-            activity_content,
-            background=self.CARD,
-        )
-        metrics_navigation.pack(fill="x", pady=(16, 8))
-        metrics_navigation.grid_columnconfigure(1, weight=1)
-        self.metrics_previous_button = RoundedAction(
-            metrics_navigation,
-            text="← Previous",
-            command=lambda: self._navigate_metrics_period(-1),
-            style=self.secondary_button_style,
-            takefocus=True,
-        )
-        self.metrics_previous_button.grid(row=0, column=0, sticky="w")
-        self.metrics_interval_label = tk.Label(
-            metrics_navigation,
-            textvariable=self.metrics_interval_text,
-            background=self.CARD,
-            foreground=self.MUTED,
-            font=self.fonts["small"],
-            justify="center",
-        )
-        self.metrics_interval_label.grid(row=0, column=1, padx=12)
-        self.metrics_next_button = RoundedAction(
-            metrics_navigation,
-            text="Next →",
-            command=lambda: self._navigate_metrics_period(1),
-            style=self.secondary_button_style,
-            takefocus=True,
-        )
-        self.metrics_next_button.grid(row=0, column=2, sticky="e")
-        metrics_navigation.bind("<Configure>", self._reflow_metrics_navigation)
-        self.metrics_interval_text.trace_add(
-            "write", lambda *_args: self._reflow_metrics_navigation()
-        )
-        self.metrics_chart.pack(fill="x")
+        self.metrics_chart.pack(fill="x", padx=self.ROW_PADX - self.PANEL_SIDE_GAP - 2)
         self.metrics_chart.bind(
             "<Configure>",
             lambda _event: self._draw_metrics(),
@@ -1586,232 +1536,196 @@ class SettingsWindow:
             "<End>",
             lambda event: self._jump_metrics_inspection(event, to_end=True),
         )
-        activity_card.pack(fill="x", pady=(0, 14))
+
+    METRICS_CHART_HEIGHT = 272
+
+    def _build_metrics_stats(self, panel: tk.Frame) -> None:
+        """Three totals side by side in one panel, split by hairlines."""
+        self.metrics_stats = panel
+        self.metrics_stat_labels: dict[str, tk.Label] = {}
+        self.metrics_stat_cells: list[tk.Frame] = []
+        self.metrics_stat_dividers: list[tk.Frame] = []
+        padx = self.ROW_PADX - self.PANEL_SIDE_GAP
+        for index, (label, value) in enumerate((
+            ("Today", self.metrics_today_text),
+            ("Last 7 days", self.metrics_week_text),
+            ("All time", self.metrics_total_text),
+        )):
+            if index:
+                self.metrics_stat_dividers.append(
+                    tk.Frame(panel, background=self.BORDER, width=1, height=1)
+                )
+            cell = tk.Frame(panel, background=self.CARD, padx=padx, pady=6)
+            tk.Label(
+                cell, text=label, background=self.CARD, foreground=self.MUTED,
+                font=self.fonts["tiny"], anchor="w", borderwidth=0, padx=0, pady=0,
+            ).pack(fill="x")
+            number = tk.Label(
+                cell, textvariable=value, background=self.CARD, foreground=self.INK,
+                font=self.fonts["stat"], anchor="w", borderwidth=0, padx=0, pady=0,
+            )
+            number.pack(fill="x", pady=(2, 0))
+            value.trace_add("write", lambda *_args: self._reflow_metric_stats())
+            self.metrics_stat_cells.append(cell)
+            self.metrics_stat_labels[label] = number
+        self._metric_stats_layout: tuple[object, ...] | None = None
+        panel.bind("<Configure>", lambda _event: self._reflow_metric_stats(), add="+")
+        self._reflow_metric_stats()
+
+    def _reflow_metric_stats(self) -> None:
+        """Keep the totals side by side; stack them only when a number cannot fit."""
+        panel = self.metrics_stats
+        width = panel.winfo_width()
+        values = tuple(label.cget("text") for label in self.metrics_stat_labels.values())
+        count = len(self.metrics_stat_cells)
+        padding = (self.ROW_PADX - self.PANEL_SIDE_GAP) * 2
+        widest = max(self.fonts["stat"].measure(text) for text in values) + padding
+        stacked = width > 1 and widest * count + (count - 1) > width
+        layout = (stacked, width if stacked else None)
+        if layout == self._metric_stats_layout:
+            return
+        self._metric_stats_layout = layout
+        for widget in (*self.metrics_stat_cells, *self.metrics_stat_dividers):
+            widget.grid_forget()
+        for column in range(count * 2 - 1):
+            panel.grid_columnconfigure(column, weight=0, uniform="")
+        if stacked:
+            panel.grid_columnconfigure(0, weight=1)
+            for index, cell in enumerate(self.metrics_stat_cells):
+                if index:
+                    self.metrics_stat_dividers[index - 1].grid(row=index * 2 - 1, column=0, sticky="ew")
+                cell.grid(row=index * 2, column=0, sticky="ew")
+            wrap = max(1, width - padding)
+        else:
+            for index, cell in enumerate(self.metrics_stat_cells):
+                if index:
+                    self.metrics_stat_dividers[index - 1].grid(row=0, column=index * 2 - 1, sticky="ns")
+                panel.grid_columnconfigure(index * 2, weight=1, uniform="metric-stats")
+                cell.grid(row=0, column=index * 2, sticky="nsew")
+            wrap = 0
+        for cell in self.metrics_stat_cells:
+            for label in cell.winfo_children():
+                label.configure(wraplength=wrap)
+
+    def _segmented(
+        self,
+        parent: tk.Misc,
+        variable: tk.Variable,
+        choices: tuple[tuple[str, object], ...],
+        command: Callable[[], None],
+    ) -> tuple[tk.Frame, dict[object, tk.Radiobutton]]:
+        """A compact segmented control: joined choices inside one hairline."""
+        frame = tk.Frame(parent, background=self.BORDER, padx=1, pady=1)
+        if not hasattr(self, "_segment_blank"):
+            # The selected choice is bold; each is sized for its bold label so
+            # selection never shifts its neighbours. A blank image lets Tk
+            # take that width in pixels rather than characters.
+            self._segment_bold = tkfont.Font(self.window, font=self.fonts["small"])
+            self._segment_bold.configure(weight="bold")
+            self._segment_blank = tk.PhotoImage(master=self.window, width=1, height=1)
+        bold, blank = self._segment_bold, self._segment_blank
+        height = self.fonts["small"].metrics("linespace") + self._scaled(8)
+        buttons: dict[object, tk.Radiobutton] = {}
+        for index, (label, value) in enumerate(choices):
+            button = tk.Radiobutton(
+                frame, text=label, variable=variable, value=value, command=command,
+                indicatoron=False, image=blank, compound="center",
+                width=bold.measure(label) + self._scaled(20), height=height,
+                # A flat 1px border paints as the face; focus turns it solid,
+                # so the keyboard ring never changes the control's size.
+                relief="flat", offrelief="flat", overrelief="", borderwidth=1,
+                highlightthickness=0, background=self.CARD, selectcolor=self.ACCENT,
+                activebackground=self.PEACH, activeforeground=self.INK,
+                foreground=self.INK, font=self.fonts["small"],
+                padx=0, pady=0, cursor=BUTTON_CURSOR, takefocus=True,
+            )
+            button.bind("<FocusIn>", lambda _e, b=button: b.configure(relief="solid", offrelief="solid"), add="+")
+            button.bind("<FocusOut>", lambda _e, b=button: b.configure(relief="flat", offrelief="flat"), add="+")
+            button.pack(side="left", padx=(0 if index == 0 else 1, 0))
+            buttons[value] = button
+        return frame, buttons
 
     def _build_metrics_controls(self, parent: tk.Frame) -> None:
-        self.metrics_controls = controls = tk.Frame(parent, background=self.CARD)
-        controls.pack(fill="x")
-        controls.grid_columnconfigure(0, weight=1)
-        controls.grid_columnconfigure(1, weight=1)
-
-        range_control = tk.Frame(controls, background=self.CARD)
-        range_control.grid(row=0, column=0, sticky="ew", padx=(0, 20))
-        range_control.grid_columnconfigure(1, weight=1)
-        self.metrics_range_label = tk.Label(
-            range_control,
-            text="Range",
-            background=self.CARD,
-            foreground=self.MUTED,
-            font=self.fonts["tiny"],
+        """Range, view and period navigation on one 44px toolbar row."""
+        self.metrics_toolbar = toolbar = tk.Frame(
+            parent, background=self.CARD, height=self._scaled(self.ROW_HEIGHT),
         )
-        self.metrics_range_label.grid(row=0, column=0, sticky="w", padx=(0, 12))
-        ranges = tk.Frame(range_control, background=self.CARD)
-        ranges.grid(row=0, column=1, sticky="e")
-        self.metrics_range_buttons: dict[int, tk.Radiobutton] = {}
-        for index, (label, days) in enumerate(
-            (("1d", 1), ("7d", 7), ("30d", 30))
-        ):
-            button = RoundedChoice(
-                ranges,
-                text=label,
-                variable=self.metrics_range_days,
-                value=days,
-                command=self._change_metrics_range,
-                indicatoron=False,
-                relief="flat",
-                borderwidth=0,
-                highlightthickness=1,
-                highlightbackground=self.BORDER,
-                background=self.CARD,
-                selectcolor=self.ACCENT,
-                activebackground=self.PEACH,
-                foreground=self.INK,
-                font=self.fonts["small"],
-                padx=12,
-                pady=5,
-                cursor=BUTTON_CURSOR,
-                takefocus=True,
-            )
-            button.grid(row=0, column=index)
-            self.metrics_range_buttons[days] = button
-
-        view_control = tk.Frame(controls, background=self.CARD)
-        view_control.grid(row=0, column=1, sticky="ew")
-        view_control.grid_columnconfigure(1, weight=1)
-        self.metrics_view_label = tk.Label(
-            view_control,
-            text="View",
-            background=self.CARD,
-            foreground=self.MUTED,
-            font=self.fonts["tiny"],
+        toolbar.pack(fill="x")
+        toolbar.pack_propagate(False)
+        self.metrics_range_control, self.metrics_range_buttons = self._segmented(
+            toolbar, self.metrics_range_days, (("1d", 1), ("7d", 7), ("30d", 30)),
+            self._change_metrics_range,
         )
-        self.metrics_view_label.grid(row=0, column=0, sticky="w", padx=(0, 12))
-        views = tk.Frame(view_control, background=self.CARD)
-        views.grid(row=0, column=1, sticky="e")
-        self.metrics_view_buttons: dict[str, tk.Radiobutton] = {}
-        for index, (label, view) in enumerate(
-            (("Line", "line"), ("Columns", "columns"))
-        ):
-            button = RoundedChoice(
-                views,
-                text=label,
-                variable=self.metrics_view,
-                value=view,
-                command=self._change_metrics_view,
-                indicatoron=False,
-                relief="flat",
-                borderwidth=0,
-                highlightthickness=1,
-                highlightbackground=self.BORDER,
-                background=self.CARD,
-                selectcolor=self.ACCENT,
-                activebackground=self.PEACH,
-                foreground=self.INK,
-                font=self.fonts["small"],
-                padx=12,
-                pady=5,
-                cursor=BUTTON_CURSOR,
-                takefocus=True,
-            )
-            button.grid(row=0, column=index)
-            self.metrics_view_buttons[view] = button
-
-        last_controls_width: int | None = None
-
-        def reflow(event: tk.Event[tk.Misc]) -> None:
-            nonlocal last_controls_width
-            if event.width <= 1 or event.width == last_controls_width:
-                return
-            last_controls_width = event.width
-            groups = (
-                (range_control, self.metrics_range_label, ranges,
-                 list(self.metrics_range_buttons.values())),
-                (view_control, self.metrics_view_label, views,
-                 list(self.metrics_view_buttons.values())),
-            )
-            natural_widths = [
-                label.winfo_reqwidth() + 12
-                + sum(button._natural_size[0] + max(0, button.winfo_reqwidth() - button._size[0])
-                      for button in buttons)
-                for _row, label, _choices, buttons in groups
-            ]
-            stacked = sum(natural_widths) + 20 > event.width
-            controls.grid_columnconfigure(1, weight=0 if stacked else 1)
-            range_control.grid_configure(padx=0 if stacked else (0, 20))
-            view_control.grid_configure(
-                row=1 if stacked else 0, column=0 if stacked else 1,
-                pady=(10, 0) if stacked else 0,
-            )
-            for index, (row, label, choices, buttons) in enumerate(groups):
-                available = event.width if stacked else natural_widths[index]
-                choices_width = sum(
-                    button._natural_size[0] + max(0, button.winfo_reqwidth() - button._size[0])
-                    for button in buttons
-                )
-                wrap_label = label.winfo_reqwidth() + 12 + choices_width > available
-                choices.grid_configure(
-                    row=1 if wrap_label else 0, column=0 if wrap_label else 1,
-                    columnspan=2 if wrap_label else 1,
-                    sticky="w" if wrap_label else "e",
-                    pady=(5, 0) if wrap_label else 0,
-                )
-                button_width = max(1, available // len(buttons))
-                for button in buttons:
-                    inset = max(0, button.winfo_reqwidth() - button._size[0])
-                    button.fit_width(
-                        max(1, button_width - inset)
-                        if choices_width > available else button._natural_size[0]
-                    )
-
-        controls.bind("<Configure>", reflow)
+        self.metrics_view_control, self.metrics_view_buttons = self._segmented(
+            toolbar, self.metrics_view, (("Line", "line"), ("Columns", "columns")),
+            self._change_metrics_view,
+        )
+        self.metrics_period = period = tk.Frame(toolbar, background=self.CARD)
+        glyph_width = self._scaled(24)
+        self.metrics_previous_button = RoundedAction(
+            period, text="‹", command=lambda: self._navigate_metrics_period(-1),
+            link=True, link_color=self.INK, font=self.fonts["section"],
+            min_width=glyph_width, accessible_name="Previous period", takefocus=True,
+        )
+        self.metrics_interval_label = tk.Label(
+            period, textvariable=self.metrics_interval_text, background=self.CARD,
+            foreground=self.MUTED, font=self.fonts["small"], borderwidth=0, padx=4, pady=0,
+        )
+        self.metrics_next_button = RoundedAction(
+            period, text="›", command=lambda: self._navigate_metrics_period(1),
+            link=True, link_color=self.INK, font=self.fonts["section"],
+            min_width=glyph_width, accessible_name="Next period", takefocus=True,
+        )
+        self.metrics_previous_button.pack(side="left")
+        self.metrics_interval_label.pack(side="left")
+        self.metrics_next_button.pack(side="left")
+        self._metrics_toolbar_layout: tuple[object, ...] | None = None
+        toolbar.bind("<Configure>", lambda _event: self._layout_metrics_toolbar(), add="+")
+        self.metrics_interval_text.trace_add(
+            "write", lambda *_args: self._layout_metrics_toolbar()
+        )
+        self._layout_metrics_toolbar()
         self._refresh_metrics_range_buttons()
         self._refresh_metrics_view_buttons()
 
-    STAT_FILL = "#FBF7F2"
+    def _layout_metrics_toolbar(self) -> None:
+        """One 44px row at the 720px window.
 
-    def _metric_stat(
-        self,
-        parent: tk.Frame,
-        *,
-        label: str,
-        value: tk.StringVar,
-    ) -> None:
-        """One headline total: a small label over a big number on a soft card."""
-        card = RoundedPanel(
-            parent, background=self.CARD, fill=self.STAT_FILL, border="#EFE7DF",
-            radius=14, padding=14,
-        )
-        content = card.content
-        title = tk.Label(
-            content, text=label, background=self.STAT_FILL, foreground=self.MUTED,
-            font=self.fonts["small"], anchor="w", justify="left",
-        )
-        title.pack(fill="x")
-        number = tk.Label(
-            content, textvariable=value, background=self.STAT_FILL, foreground=self.INK,
-            font=self.fonts["stat"], anchor="w", justify="left",
-        )
-        number.pack(fill="x", pady=(2, 0))
-        tk.Label(
-            content, text="keystrokes", background=self.STAT_FILL, foreground=self.MUTED,
-            font=self.fonts["tiny"], anchor="w", justify="left",
-        ).pack(fill="x")
-        value.trace_add("write", lambda *_args: self._reflow_metric_stats())
-        self.metric_stat_rows.append(card)
-        self.metric_stat_values.append(number)
-        if len(self.metric_stat_rows) == 1:
-            parent.bind("<Configure>", lambda _event: self._reflow_metric_stats(), add="+")
-
-    def _reflow_metric_stats(self) -> None:
-        """Lay the stat cards side by side when every number fits, else stack them."""
-        parent = self.metrics_summary
-        width = parent.winfo_width()
-        values = tuple(label.cget("text") for label in self.metric_stat_values)
-        layout = (width, values)
-        if width <= 1 or layout == getattr(self, "_metric_stats_layout", None):
+        Only when that row cannot fit (large text in a narrow window) does
+        each group take its own line, and the date range wrap within it,
+        since clipping the controls would be worse than a taller toolbar.
+        """
+        toolbar = self.metrics_toolbar
+        width = toolbar.winfo_width()
+        padx = self.ROW_PADX - self.PANEL_SIDE_GAP
+        gap = self._scaled(8)
+        groups = (self.metrics_range_control, self.metrics_view_control, self.metrics_period)
+        interval = self.fonts["small"].measure(self.metrics_interval_text.get()) + 8
+        glyphs = (self.metrics_previous_button.winfo_reqwidth()
+                  + self.metrics_next_button.winfo_reqwidth())
+        needed = (padx * 2 + gap * 2 + glyphs + interval
+                  + sum(group.winfo_reqwidth() for group in groups[:2]))
+        stacked = width > 1 and needed > width
+        room = width - padx * 2 - glyphs - 8
+        wrap = max(1, room) if stacked and interval > room else 0
+        layout = (stacked, wrap)
+        if layout == self._metrics_toolbar_layout:
             return
-        self._metric_stats_layout = layout
-        gap = 10
-        count = len(self.metric_stat_rows)
-        padding = 14 * 2 + 8
-        widest = max(self.fonts["stat"].measure(text) for text in values) + padding
-        columns = count if widest * count + gap * (count - 1) <= width else 1
-        for column in range(count):
-            parent.grid_columnconfigure(
-                column, weight=1 if column < columns else 0,
-                uniform="metric-stats" if column < columns else "",
-            )
-        card_width = (width - gap * (columns - 1)) // columns
-        for index, (card, number) in enumerate(zip(self.metric_stat_rows, self.metric_stat_values)):
-            row, column = divmod(index, columns)
-            card.grid(row=row, column=column, sticky="nsew",
-                      padx=(0 if column == 0 else gap, 0), pady=(0 if row == 0 else gap, 0))
-            wrap = max(1, card_width - padding)
-            for label in card.content.winfo_children():
-                if int(str(label.cget("wraplength"))) != wrap:
-                    label.configure(wraplength=wrap)
-
-    def _reflow_metrics_navigation(self, _event: tk.Event[tk.Misc] | None = None) -> None:
-        navigation = self.metrics_navigation
-        width = navigation.winfo_width()
-        layout = (width, self.metrics_interval_text.get())
-        if width <= 1 or layout == getattr(self, "_metrics_navigation_layout", None):
-            return
-        self._metrics_navigation_layout = layout
-        previous_width, next_width = (
-            max(68, tkfont.Font(button, font=button._font).measure(button.cget("text")) + 24)
-            for button in (self.metrics_previous_button, self.metrics_next_button)
-        )
-        interval_width = self.fonts["small"].measure(self.metrics_interval_text.get()) + 4
-        stacked = previous_width + next_width + interval_width + 24 > width
-        for button in (self.metrics_previous_button, self.metrics_next_button):
-            button.fit_width(max(1, width // 2 - 6))
-            button.grid_configure(row=1 if stacked else 0)
-        self.metrics_interval_label.configure(wraplength=max(1, width - 4))
-        self.metrics_interval_label.grid_configure(
-            row=0, column=0 if stacked else 1, columnspan=3 if stacked else 1,
-            padx=0 if stacked else 12, pady=(0, 8) if stacked else 0,
-        )
+        self._metrics_toolbar_layout = layout
+        self.metrics_interval_label.configure(wraplength=wrap, justify="center")
+        for group in groups:
+            group.pack_forget()
+        if stacked:
+            toolbar.pack_propagate(True)
+            self.metrics_range_control.pack(side="top", anchor="w", padx=padx, pady=(8, 0))
+            self.metrics_view_control.pack(side="top", anchor="w", padx=padx, pady=(6, 0))
+            self.metrics_period.pack(side="top", anchor="e", padx=padx, pady=6)
+        else:
+            toolbar.pack_propagate(False)
+            toolbar.configure(height=self._scaled(self.ROW_HEIGHT))
+            self.metrics_range_control.pack(side="left", padx=(padx, 0))
+            self.metrics_view_control.pack(side="left", padx=(gap, 0))
+            self.metrics_period.pack(side="right", padx=(gap, padx))
 
     def _change_metrics_range(self) -> None:
         self.metrics_period_offset = 0
@@ -1834,16 +1748,17 @@ class SettingsWindow:
         )
 
     def _refresh_metrics_range_buttons(self) -> None:
-        selected = self.metrics_range_days.get()
-        for days, button in self.metrics_range_buttons.items():
-            is_selected = days == selected
+        self._refresh_segments(self.metrics_range_buttons, self.metrics_range_days.get())
+
+    def _refresh_segments(self, buttons: dict[object, tk.Radiobutton], selected: object) -> None:
+        for value, button in buttons.items():
+            is_selected = value == selected
             button.configure(
                 background=self.ACCENT if is_selected else self.CARD,
                 selectcolor=self.ACCENT if is_selected else self.CARD,
-                foreground=self.INK,
-                highlightbackground=(
-                    self.FOCUS if is_selected else self.BORDER
-                ),
+                foreground=self.ACCENT_DARK if is_selected else self.INK,
+                font=self._segment_bold if is_selected else self.fonts["small"],
+                highlightbackground=self.FOCUS if is_selected else self.BORDER,
             )
 
     def _change_metrics_view(self) -> None:
@@ -1852,17 +1767,7 @@ class SettingsWindow:
         self._draw_metrics()
 
     def _refresh_metrics_view_buttons(self) -> None:
-        selected = self.metrics_view.get()
-        for view, button in self.metrics_view_buttons.items():
-            is_selected = view == selected
-            button.configure(
-                background=self.ACCENT if is_selected else self.CARD,
-                selectcolor=self.ACCENT if is_selected else self.CARD,
-                foreground=self.INK,
-                highlightbackground=(
-                    self.FOCUS if is_selected else self.BORDER
-                ),
-            )
+        self._refresh_segments(self.metrics_view_buttons, self.metrics_view.get())
 
     @staticmethod
     def _metric_axis(maximum: int) -> tuple[int, list[int]]:
@@ -2893,35 +2798,6 @@ class SettingsWindow:
         elif not offers_release and self.footer_release_link.winfo_manager():
             self.footer_release_link.pack_forget()
         self._fit_footer_links()
-
-    def _card(
-        self,
-        parent: tk.Misc,
-        title: str,
-        heading_actions: Callable[[tk.Frame], None] | None = None,
-    ) -> tuple[tk.Frame, tk.Frame]:
-        outer = RoundedPanel(
-            parent,
-            background=self.BACKGROUND,
-            fill=self.CARD,
-            border=self.BORDER,
-            radius=18,
-            padding=10,
-        )
-        heading = tk.Frame(outer.content, background=self.CARD)
-        heading.pack(fill="x", padx=20, pady=(17, 12))
-        if heading_actions is not None:
-            heading_actions(heading)
-        tk.Label(
-            heading,
-            text=title,
-            background=self.CARD,
-            foreground=self.INK,
-            font=self.fonts["section"],
-        ).pack(anchor="w")
-        content = tk.Frame(outer.content, background=self.CARD)
-        content.pack(fill="x", padx=20, pady=(0, 19))
-        return outer, content
 
     def _divider(self, parent: tk.Misc, *, color: str | None = None) -> tk.Frame:
         return tk.Frame(parent, background=color or self.BORDER, height=1)

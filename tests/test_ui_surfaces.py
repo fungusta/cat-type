@@ -40,6 +40,15 @@ class SoftPillTests(unittest.TestCase):
         self.assertTrue(link._link_face.cget("underline"))
         self.assertEqual(link.itemcget(link.find_all()[0], "fill"), "#AA5500")
 
+    def test_glyph_link_keeps_a_minimum_target_and_a_spoken_name(self):
+        link = RoundedAction(self.root, text="‹", command=lambda: None, link=True,
+                             min_width=28, accessible_name="Previous period")
+        self.assertEqual(link.winfo_reqwidth(), 28)
+        self.assertEqual(link.cget("text"), "‹")
+        self.assertEqual(link.cget("accessible_name"), "Previous period")
+        text = link.find_all()[0]
+        self.assertEqual(link.coords(text)[0], 14)
+
     def test_link_action_wraps_inside_a_narrow_width(self):
         link = RoundedAction(self.root, text="Cat Type 9.9.9 is available.",
                              command=lambda: None, link=True)
