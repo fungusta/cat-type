@@ -172,5 +172,77 @@ class CiRunnerTests(unittest.TestCase):
         self.assertIn('AssertionError: 100%25 broken', output.getvalue())
 
 
+class ModuleIsolationTests(unittest.TestCase):
+    """main() gives every module its own process and its own deadline."""
+
+    def run_main(self, fixtures: dict[str, str], **overrides):
+        from unittest.mock import patch
+        import os
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            for name, source in fixtures.items():
+                (Path(directory) / f'{name}.py').write_text(source)
+            env = {'PYTHONPATH': directory, 'CI_TEST_WORKERS': str(overrides.pop('workers', 2))}
+            patches = [
+                patch.dict(os.environ, env),
+                patch.object(run_ci_tests, 'TEST_MODULES', tuple(fixtures)),
+                patch.object(sys, 'platform', 'darwin'),
+            ] + [patch.object(run_ci_tests, key, value) for key, value in overrides.items()]
+            with contextlib.ExitStack() as stack:
+                for active in patches:
+                    stack.enter_context(active)
+                stack.enter_context(contextlib.redirect_stdout(output))
+                result = run_ci_tests.main()
+        return result, output.getvalue()
+
+    def test_state_leaked_by_one_module_cannot_reach_the_next(self):
+        # In one shared process the second module sees the first one's leak,
+        # the way leaked Tk roots once crashed unrelated Linux tests.
+        result, output = self.run_main({
+            'test_leaky_fixture': 'import os, unittest\nclass Leak(unittest.TestCase):\n def test_leak(self):\n  os.environ["CAT_TYPE_LEAK"] = "1"\n',
+            'test_clean_fixture': 'import os, unittest\nclass Clean(unittest.TestCase):\n def test_clean(self):\n  self.assertIsNone(os.environ.get("CAT_TYPE_LEAK"))\n',
+        }, workers=1)
+        self.assertEqual(result, 0, output)
+
+    def test_modules_run_at_the_same_time(self):
+        rendezvous = (
+            'import os, pathlib, tempfile, time, unittest\n'
+            'class Meet(unittest.TestCase):\n'
+            ' def test_meet(self):\n'
+            '  here = pathlib.Path(os.environ["PYTHONPATH"])\n'
+            '  (here / "{me}.ready").touch()\n'
+            '  deadline = time.monotonic() + 10\n'
+            '  while not (here / "{other}.ready").exists() and time.monotonic() < deadline: time.sleep(.02)\n'
+            '  self.assertTrue((here / "{other}.ready").exists(), "modules ran one after another")\n'
+        )
+        result, output = self.run_main({
+            'test_meet_a': rendezvous.format(me='a', other='b'),
+            'test_meet_b': rendezvous.format(me='b', other='a'),
+        }, workers=2)
+        self.assertEqual(result, 0, output)
+
+    def test_a_hung_module_is_named_and_does_not_sink_the_others(self):
+        result, output = self.run_main({
+            'test_hung_module_fixture': 'import time, unittest\nclass Hung(unittest.TestCase):\n def test_wait(self):\n  time.sleep(30)\n',
+            'test_quick_module_fixture': 'import unittest\nclass Quick(unittest.TestCase):\n def test_ok(self):\n  pass\n',
+        }, MODULE_TIMEOUT_SECONDS=3)
+        self.assertEqual(result, 124)
+        self.assertIn('::error title=Test timeout::test_hung_module_fixture exceeded 3 seconds', output)
+        self.assertNotIn('::error title=Test timeout::test_quick_module_fixture', output)
+        self.assertIn('test_quick_module_fixture passed', output)
+        # The stack dump says where it hung.
+        self.assertIn('test_hung_module_fixture.py", line 4 in test_wait', output)
+
+    def test_passing_modules_fold_away_and_failing_ones_stay_open(self):
+        result, output = self.run_main({
+            'test_pass_fold_fixture': 'import unittest\nclass Ok(unittest.TestCase):\n def test_ok(self):\n  pass\n',
+            'test_fail_open_fixture': 'import unittest\nclass Bad(unittest.TestCase):\n def test_bad(self):\n  self.fail("nope")\n',
+        })
+        self.assertEqual(result, 1)
+        self.assertIn('::group::test_pass_fold_fixture passed', output)
+        self.assertNotIn('::group::test_fail_open_fixture', output)
+        self.assertIn('FAIL: test_bad (test_fail_open_fixture.Bad.test_bad)', output)
+
+
 if __name__ == '__main__':
     unittest.main()

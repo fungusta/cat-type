@@ -11,27 +11,39 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: windows-latest
-            artifact: cat-type-windows-x64
-            output: dist/Cat Type.exe
-            executable: dist/Cat Type.exe
-          - runner: macos-15-intel
-            artifact: cat-type-macos-x64
-            output: dist/Cat Type.app
-            executable: dist/Cat Type.app/Contents/MacOS/Cat Type
-          - runner: macos-15
-            artifact: cat-type-macos-arm64
-            output: dist/Cat Type.app
-            executable: dist/Cat Type.app/Contents/MacOS/Cat Type
-          - runner: ubuntu-22.04
-            artifact: cat-type-linux-x64
-            output: dist/Cat Type
-            executable: dist/Cat Type
+        runner:
+          - windows-latest
+          - macos-15-intel
+          - macos-15
+          - ubuntu-22.04
+        # GitHub is often out of macOS arm64 runners: three runs in December
+        # sat 15 minutes and were cancelled before a step ran. Pull requests
+        # still build on macOS through Intel; main and releases build arm64.
+        exclude: >-
+          ${{ github.event_name == 'pull_request'
+          && fromJSON('[{"runner": "macos-15"}]')
+          || fromJSON('[]') }}
 
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+
+      - name: Name the build output for this runner
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows) output="dist/Cat Type.exe"; executable="$output" ;;
+            macOS) output="dist/Cat Type.app"; executable="$output/Contents/MacOS/Cat Type" ;;
+            Linux) output="dist/Cat Type"; executable="$output" ;;
+          esac
+          os="$(tr '[:upper:]' '[:lower:]' <<< "$RUNNER_OS")"
+          arch="$(tr '[:upper:]' '[:lower:]' <<< "$RUNNER_ARCH")"
+          {
+            echo "BUILD_OUTPUT=$output"
+            echo "BUILD_EXECUTABLE=$executable"
+            echo "BUILD_ARTIFACT=cat-type-$os-$arch"
+          } >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v7
         with:
@@ -63,35 +75,35 @@ jobs:
           python -m PyInstaller --noconfirm --clean CatType.spec
 
       - name: Verify bundled runtime assets
-        run: python -m scripts.check_bundled_icon "${{ matrix.executable }}"
+        run: python -m scripts.check_bundled_icon "${{ env.BUILD_EXECUTABLE }}"
 
       - name: Smoke test Linux package
         if: runner.os == 'Linux'
         run: >-
           xvfb-run --auto-servernum
           python -m scripts.smoke_linux_package
-          "${{ matrix.executable }}"
+          "${{ env.BUILD_EXECUTABLE }}"
 
       - name: Smoke test frozen Linux update
         if: runner.os == 'Linux'
         run: >-
           python -m scripts.smoke_linux_update
-          "${{ matrix.executable }}"
+          "${{ env.BUILD_EXECUTABLE }}"
 
       - name: Smoke test macOS update swap
         if: runner.os == 'macOS'
         run: >-
           python -m scripts.smoke_macos_update
-          --app "${{ matrix.output }}"
+          --app "${{ env.BUILD_OUTPUT }}"
 
       - name: Smoke test Windows shutdown handoff
         if: runner.os == 'Windows'
         run: >-
           python -m scripts.smoke_windows_package
-          "${{ matrix.executable }}"
+          "${{ env.BUILD_EXECUTABLE }}"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.artifact }}
-          path: ${{ matrix.output }}
+          name: ${{ env.BUILD_ARTIFACT }}
+          path: ${{ env.BUILD_OUTPUT }}
           if-no-files-found: error
