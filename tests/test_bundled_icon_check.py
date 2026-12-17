@@ -128,6 +128,19 @@ class BundledCatArtworkCheckTests(unittest.TestCase):
             with self.subTest(missing=entry), self.assertRaisesRegex(ValueError, entry):
                 validator(entries - {entry})
 
+    def test_every_typing_sound_is_required_in_release_packages(self):
+        from typing_sounds import ALL_SOUNDS
+        checker = importlib.import_module("scripts.check_bundled_icon")
+        entries = {f"assets/sounds/{name}.wav" for name in ALL_SOUNDS}
+        self.assertEqual(set(checker.validate_bundled_sounds(entries)), entries)
+        self.assertEqual(
+            set(checker.validate_bundled_sounds({entry.replace('/', '\\') for entry in entries})),
+            entries,
+        )
+        for entry in entries:
+            with self.subTest(missing=entry), self.assertRaisesRegex(ValueError, entry):
+                checker.validate_bundled_sounds(entries - {entry})
+
     def test_all_six_svg_masters_are_required(self):
         from cat_settings import CAT_VARIANTS
         checker = importlib.import_module("scripts.check_bundled_icon")

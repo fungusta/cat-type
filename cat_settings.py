@@ -36,6 +36,8 @@ class AppSettings:
     launch_at_startup: bool = False
     metrics_view: str = "line"
     animations: bool = True
+    sounds: bool = False
+    sound_volume: int = 50
     hat: str = "none"
     glasses: str = "none"
     neck: str = "none"
@@ -77,6 +79,8 @@ class AppSettings:
             launch_at_startup=bool(self.launch_at_startup),
             metrics_view=metrics_view,
             animations=bool(self.animations),
+            sounds=bool(self.sounds),
+            sound_volume=min(100, max(0, int(self.sound_volume))),
             **{slot: normalize_accessory(value, slot) for slot, value in self.outfit().items()},
         )
 

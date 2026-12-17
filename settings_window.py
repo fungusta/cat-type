@@ -459,6 +459,8 @@ class SettingsWindow:
         )
         self.launch_at_startup = tk.BooleanVar(value=settings.launch_at_startup)
         self.animations = tk.BooleanVar(value=settings.animations)
+        self.sounds = tk.BooleanVar(value=settings.sounds)
+        self.sound_volume = tk.IntVar(value=settings.sound_volume)
         self.keystroke_count_text = tk.StringVar(
             value=f"{self.usage_metrics.total_keystrokes:,}"
         )
@@ -505,11 +507,13 @@ class SettingsWindow:
             self.placement,
             self.launch_at_startup,
             self.animations,
+            self.sounds,
             self.metrics_view,
             *self.outfit_vars.values(),
         ):
             variable.trace_add("write", self._save)
         self.size_percent.trace_add("write", self._schedule_save)
+        self.sound_volume.trace_add("write", self._schedule_save)
 
     def _configure_fonts(self) -> None:
         available = set(tkfont.families(self.window))
@@ -2910,6 +2914,29 @@ class SettingsWindow:
         )
         self.animations_toggle.pack(fill="x")
         self._divider(content, color="#F1ECE7").pack(fill="x", pady=10)
+        self.sounds_toggle = Toggle(
+            content,
+            variable=self.sounds,
+            title="Play cat sounds",
+            description="Soft paw taps as you type, and the odd meow.",
+            background=self.CARD,
+            accent=self.ACCENT,
+            ink=self.INK,
+            title_font=self.fonts["control"],
+            description_font=self.fonts["small"],
+        )
+        self.sounds_toggle.pack(fill="x")
+        self._slider(
+            content,
+            "Sound volume",
+            self.sound_volume,
+            0,
+            100,
+            lambda value: f"{round(float(value))}%",
+            helper="How loud the paws and meows are.",
+            shelf_row=True,
+        )
+        self._divider(content, color="#F1ECE7").pack(fill="x", pady=10)
         self.launch_at_startup_toggle = Toggle(
             content,
             variable=self.launch_at_startup,
@@ -3609,6 +3636,8 @@ class SettingsWindow:
             placement=PLACEMENT_LABELS[self.placement.get()],
             launch_at_startup=self.launch_at_startup.get(),
             animations=self.animations.get(),
+            sounds=self.sounds.get(),
+            sound_volume=round(self.sound_volume.get()),
             metrics_view=self.metrics_view.get(),
             **self._selected_outfit(),
         ).normalized()

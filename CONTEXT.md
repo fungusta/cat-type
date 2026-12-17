@@ -7,6 +7,7 @@
 - **cat style** — one of the six visual cats: gray, ginger, charcoal, brown-tabby, white, or black-and-white.
 - **wardrobe** — the collection of equippable accessories that customize every cat.
 - **achievement** — a permanent reward earned through typing activity or active days.
+- **typing sounds** — optional soft paw taps as the cat types, a heavier pad for Enter, and a rare meow after a quiet cooldown. Off by default; Settings has a switch and a volume. Silent in password fields. Every sound is original and CC0.
 
 ## Website intent
 

@@ -1063,6 +1063,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
                     self.settings_window.placement_control,
                     self.settings_window.enabled_toggle.switch,
                     self.settings_window.animations_toggle.switch,
+                    self.settings_window.sounds_toggle.switch,
                     self.settings_window.launch_at_startup_toggle.switch)
         for control in controls:
             with self.subTest(control=control):
@@ -1301,6 +1302,11 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             "Keep the companion visible as you work.",
             "Animate my cat",
             "Blinks, stomps, and item effects like dragon fire.",
+            "Play cat sounds",
+            "Soft paw taps as you type, and the odd meow.",
+            "Sound volume",
+            "How loud the paws and meows are.",
+            "50%",
             "Start Cat Type when I sign in",
             "Have the companion ready when your day starts.",
             "Today",
@@ -2546,7 +2552,8 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
                 collect(child)
 
         collect(self.settings_window.window)
-        self.assertEqual(len(scales), 2)
+        # Preview scale, Hang around, and Sound volume.
+        self.assertEqual(len(scales), 3)
         scale = scales[0]
         self.settings_window.window.update()
 
@@ -2650,11 +2657,13 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
                 ("placement", "Below · left", "below-left"),
                 ("launch_at_startup", True, True),
                 ("animations", False, False),
+                ("sounds", True, True),
+                ("sound_volume", 80, 80),
             )
             for field, value, expected in cases:
                 with self.subTest(field=field, value=value):
                     getattr(self.settings_window, field).set(value)
-                    if field == "size_percent":
+                    if field in ("size_percent", "sound_volume"):
                         self.root.after(300, self.root.quit)
                         self.root.mainloop()
                     self.assertTrue(store.path.exists())

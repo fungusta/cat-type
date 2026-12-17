@@ -67,6 +67,10 @@ Close the settings window whenever you're done:
 - Choose which corner of the caret or pointer the cat prefers.
 - Adjust how long the cat remains and how quickly it fades.
 - Start Cat Type automatically when you sign in.
+- Turn on **Play cat sounds** for soft paw taps while the cat types and the odd
+  meow now and then, and set their volume. Sounds are off by default and stay
+  silent in password fields. Linux plays them with `pw-play`, `paplay` or
+  `aplay`, whichever is installed.
 - View all-time activity and navigate through current or previous 1-day, 7-day,
   or 30-day trends as an exact line or columns; Cat Type remembers the selected
   chart view.
@@ -345,4 +349,5 @@ are update checks. See the
 
 Cat Type, including its original cat and accessory artwork, is released under
 the [MIT License](LICENSE). Bundled third-party libraries keep their own
-licenses.
+licenses. The paw and meow sounds in `assets/sounds` are original, synthesized
+by `scripts/build_sounds.py`, and dedicated to the public domain under CC0 1.0.

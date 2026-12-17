@@ -21,6 +21,7 @@ TEST_MODULES = (
     "tests.test_macos_pointer",
     "tests.test_behavior",
     "tests.test_settings",
+    "tests.test_typing_sounds",
     "tests.test_cat_artwork",
     "tests.test_cat_animation",
     "tests.test_overlay_frames",

@@ -79,6 +79,7 @@ from platform_updater import (
     WindowsShutdownSignal,
 )
 from settings_window import SettingsWindow
+from typing_sounds import TypingSounds, create_sound_player
 from usage_metrics import UsageMetrics, UsageStore, UsageTracker
 
 
@@ -91,6 +92,7 @@ APP_DIR = Path(
     getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)
 )
 ASSETS_ROOT = APP_DIR / "assets"
+SOUNDS_ROOT = ASSETS_ROOT / "sounds"
 APP_ICON = APP_DIR / "assets" / icon_filename(sys.platform)
 FRAME_NAMES = ("idle", "tap-left", "tap-right", "excited")
 
@@ -1903,6 +1905,12 @@ class CatTypeApp:
             beta_eligible=IS_BETA_BUILD,
         )
         self.settings = self._validated_outfit(self.settings)
+        self.typing_sounds = TypingSounds(
+            lambda: create_sound_player(SOUNDS_ROOT, platform_name)
+        )
+        self.typing_sounds.configure(
+            self.settings.sounds, self.settings.sound_volume
+        )
         self.animation = AnimationState(
             hide_after=self.settings.hold_seconds,
             pop_out_seconds=self._pop_out_seconds(),
@@ -2963,6 +2971,9 @@ class CatTypeApp:
         pointer_clicks = getattr(self, "pointer_clicks", None)
         if pointer_clicks is not None:
             pointer_clicks.stop()
+        typing_sounds = getattr(self, "typing_sounds", None)
+        if typing_sounds is not None:
+            typing_sounds.close()
         self.keyboard.stop()
         self.tracker.stop()
         try:
@@ -3080,6 +3091,7 @@ class CatTypeApp:
             usage_metrics = usage_tracker.record()
             self.keystroke_count = usage_metrics.total_keystrokes
         self.animation.record_key(happened_at, paw)
+        self._play_key_sound(happened_at, paw)
         director = getattr(self, "director", None)
         if director is not None:
             director.record_key(happened_at, paw)
@@ -3102,6 +3114,15 @@ class CatTypeApp:
             unseen.update(item.id for item in earned)
             self._update_tray_monitoring_status()
             self._notify_accessories(earned)
+
+    def _play_key_sound(self, happened_at: float, paw: PawAction) -> None:
+        typing_sounds = getattr(self, "typing_sounds", None)
+        if typing_sounds is None or not typing_sounds.enabled:
+            return
+        # The cat hides in password fields, and so do its paws.
+        if self.tracker.snapshot().is_password:
+            return
+        typing_sounds.on_key(happened_at, paw)
 
     def _notify_accessories(self, earned: tuple[Accessory, ...]) -> None:
         icon = getattr(self, "_tray_icon", None)
@@ -3636,10 +3657,21 @@ class CatTypeApp:
                for slot, value in settings.outfit().items()},
         )
 
+    def _apply_sound_settings(self, previous: tuple[bool, int]) -> None:
+        typing_sounds = getattr(self, "typing_sounds", None)
+        if typing_sounds is None:
+            return
+        current = (self.settings.sounds, self.settings.sound_volume)
+        typing_sounds.configure(*current)
+        # Turning sound on or moving the volume plays one tap at the new level.
+        if self.settings.sounds and current != previous:
+            typing_sounds.preview()
+
     def apply_settings(self, settings: AppSettings) -> None:
         previous_enabled = self.settings.enabled
         previous_size = self.settings.size_percent
         previous_outfit = self.settings.outfit()
+        previous_sound = (self.settings.sounds, self.settings.sound_volume)
         settings = self._validated_outfit(settings.normalized())
         requires_input_monitoring = getattr(
             self,
@@ -3662,6 +3694,7 @@ class CatTypeApp:
         set_launch_at_startup(self.settings.launch_at_startup)
         self.animation.hide_after = self.settings.hold_seconds
         self.animation.pop_out_seconds = self._pop_out_seconds()
+        self._apply_sound_settings(previous_sound)
         if (
             self.settings.size_percent != previous_size
             or self.settings.outfit() != previous_outfit
