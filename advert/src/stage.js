@@ -17,7 +17,7 @@
 // leaves stretches out, cutTimeline plays the kept stretches back to back.
 
 import { renderCat } from "../../site/js/cat.js";
-import { ARRIVE_BEATS, burstAt, CARDS, CUTS, DURATION, END, END_BEATS, LOOKS, LOOK_CHANGES, SCENES as TIMES, STATS, TYPED_TEXT, UNLOCKS, WIDTH, cardsIn, cutDuration, cutTime, frameState, presses } from "./timeline.mjs";
+import { ARRIVE_BEATS, ENTER_BEATS, burstAt, CARDS, CUTS, DURATION, END, END_BEATS, LOOKS, LOOK_CHANGES, SCENES as TIMES, STATS, TYPED_TEXT, UNLOCKS, WIDTH, cardsIn, cutDuration, cutTime, frameState, presses } from "./timeline.mjs";
 
 // Camera scale for the wide opening shot; 1 is the close shot the CSS lays out.
 const CAMERA_WIDE = 0.6;
@@ -30,8 +30,6 @@ const CARET_BLINK = 0.5;
 const BLINK = 0.16;
 const TYPE_START = presses().find((press) => press.scene === "type").t;
 const TYPE_END = presses().filter((press) => press.scene === "type").at(-1).t;
-// One idle blink while the typed line holds (s).
-const IDLE_BLINK = 5.7;
 
 // Where #cat-spot puts the cat in each scene, as a move (px) and a scale about the cat's centre.
 const HOME = { x: 0, y: 0, scale: 1 };
@@ -372,8 +370,9 @@ function blinkEyes(tl, at) {
 
 /**
  * Scene 2 (2-7 s): the sentence types itself (applyFrame); the caret stays on and follows it while
- * typing, then blinks again while the finished line holds, and the cat blinks once, so the hold
- * never looks like a frozen frame.
+ * typing, then blinks again while the finished line holds. The cat presses Enter with a two-paw
+ * stomp and a squash (the paws, burst lines and proud smile come from frameState), then blinks
+ * once, so the hold never looks like a frozen frame.
  */
 function typeScene(tl) {
   const [, end] = TIMES.type;
@@ -381,7 +380,8 @@ function typeScene(tl) {
   for (let t = TYPE_END + CARET_BLINK, on = false; t < end; t += CARET_BLINK, on = !on) {
     tl.set("#caret", { opacity: on ? 1 : 0 }, t);
   }
-  blinkEyes(tl, IDLE_BLINK);
+  pop(tl, "#cat-rig", ENTER_BEATS.enter, { scaleX: 1.12, scaleY: 0.88 }, 0.3);
+  blinkEyes(tl, ENTER_BEATS.blink);
 }
 
 /** Scene 4 (8-13 s): the cat, centred and large (applyFrame), squashes as each outfit lands. */

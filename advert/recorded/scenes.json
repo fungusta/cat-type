@@ -1,0 +1,22 @@
+{
+  "name": "workday",
+  "out_dir": "out/recorded",
+  "region": [504, 12, 2432, 1368],
+  "pointer_start": [2700, 1250],
+  "lead_in": 1.5,
+  "tail": 1.0,
+  "scenes": [
+    {"name": "claude-code", "window": "class:CASCADIA_HOSTING_WINDOW_CLASS", "rect": [720, 90, 1240, 840],
+     "click": [1250, 640], "pointer_after": [1560, 820],
+     "text": "now add a function that suggests snacks for each activity", "cps": [7, 13], "hold": 2.2},
+    {"name": "vscode", "window": "planner.js - weekend-planner", "rect": [1380, 60, 1500, 870],
+     "click": [1980, 444], "pointer_after": [2500, 760],
+     "text": "// TODO: pack snacks. Very important.\nexport const snacks = ['popcorn', 'grapes'];", "cps": [8, 13], "hold": 2.2},
+    {"name": "docs", "window": "Weekend plans - Google Docs", "rect": [1180, 330, 1500, 960],
+     "click": [1560, 671],
+     "text": "Sunday: absolutely nothing. Maybe a nap. Definitely a nap!!!", "cps": [7, 12], "burst_from": 16, "burst_cps": 18, "hold": 2.2},
+    {"name": "gmail", "window": "Compose Mail", "rect": [1560, 540, 1290, 795],
+     "click": [1700, 797], "pointer_after": [2450, 1180],
+     "text": "Pizza at mine this Friday? I'll bring the board games!!!", "cps": [7, 12], "burst_from": 19, "burst_cps": 18, "hold": 2.4}
+  ]
+}

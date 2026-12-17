@@ -66,6 +66,10 @@ a = Analysis(
             str(project_root / "assets" / "effects"),
             "assets/effects",
         ),
+        (
+            str(project_root / "assets" / "sounds"),
+            "assets/sounds",
+        ),
         (str(icon_path), "assets"),
     ],
     hiddenimports=hidden_imports,

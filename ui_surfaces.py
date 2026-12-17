@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import functools
+import math
 import sys
 import time
 import tkinter as tk
 from collections.abc import Callable
 
 from tkinter import font as tkfont
-from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageTk
+from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageTk
 
 
 BUTTON_SHADOW = "#4A3428"
@@ -19,7 +20,6 @@ BUTTON_ACCENT = "#F2D66B"
 BUTTON_INK = "#302A33"
 BUTTON_MUTED = "#575059"
 BUTTON_DISABLED = "#F3EFEA"
-UNREAD_DOT = "#D9822B"
 BUTTON_DISABLED_EDGE = "#E8E1DA"
 SOFT_PILL_MAX_RADIUS = 14
 # The system pointing hand. Tk's "hand2" is the native hand on Windows and X11,
@@ -180,6 +180,14 @@ def soft_pill_image(
     cached = _pill_cache.get(key)
     if cached is not None:
         return cached
+
+    if (flat and not focused and not disabled
+            and ImageColor.getrgb(fill) == ImageColor.getrgb(surface) == ImageColor.getrgb(border)):
+        # A face that matches its surface would only leave resampling fringes
+        # at its edge, which read as a faint outline; draw the plain surface.
+        image = Image.new("RGB", (width, height), ImageColor.getrgb(surface)[:3])
+        _pill_cache[key] = image
+        return image
 
     pad_x, pad_top, pad_bottom = (1, 1, 1) if flat and not focused else (3, 3, 4)
     press = 1 if pressed and not disabled else 0
@@ -361,71 +369,21 @@ def nav_icon_image(kind: str, size: int, color: str = BUTTON_INK) -> Image.Image
             pen.arc((side * .4, side * .1, side * .6, side * .3), 180, 90, fill=color, width=stroke)
             pen.line(at(.5, .3, .5, .38, .08, .72, .92, .72, .5, .38), fill=color,
                      width=stroke, joint="curve")
-        else:  # trophy
-            pen.chord((side * .26, side * -.08, side * .74, side * .6), 0, 180, fill=color)
-            pen.rectangle((side * .26, side * .1, side * .74, side * .26), fill=color)
-            for box, start, end in (((.1, .14, .36, .42), 90, 270), ((.64, .14, .9, .42), 270, 90)):
-                pen.arc(tuple(side * value for value in box), start, end, fill=color, width=stroke)
-            pen.line(at(.5, .5, .5, .74), fill=color, width=stroke)
-            pen.rounded_rectangle((side * .3, side * .74, side * .7, side * .9),
-                                  radius=side * .04, fill=color)
+        else:
+            raise ValueError(f"no navigation icon named {kind!r}")
         return image.resize((size, size), Image.Resampling.LANCZOS)
 
     return _cached_mark(("nav", kind, size, color), draw)
-
-
-# Bold system faces for text drawn into images; Pillow's own font is the fallback.
-_BADGE_FONT_FILES = (
-    ("/System/Library/Fonts/Avenir Next.ttc", 0),  # Bold
-    ("/System/Library/Fonts/SFNS.ttf", 0),
-    ("C:/Windows/Fonts/seguisb.ttf", 0),  # Segoe UI Semibold
-    ("C:/Windows/Fonts/segoeuib.ttf", 0),
-    ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 0),
-)
-
-
-@functools.lru_cache(maxsize=16)
-def _badge_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    for path, index in _BADGE_FONT_FILES:
-        try:
-            return ImageFont.truetype(path, size, index=index)
-        except OSError:
-            continue
-    return ImageFont.load_default(size)
-
-
-def badge_image(text: str, height: int) -> Image.Image:
-    """A small Butter-orange capsule with white caps, e.g. an unread "NEW" mark."""
-    height = max(8, int(height))
-
-    def draw() -> Image.Image:
-        scale = _SUPERSAMPLE
-        font = _badge_font(max(4, round(height * .56)) * scale)
-        tracking = height * .06 * scale
-        glyphs = [font.getlength(char) for char in text]
-        text_width = sum(glyphs) + tracking * max(0, len(text) - 1)
-        width = round(text_width / scale + height * .9)
-        image = Image.new("RGBA", (width * scale, height * scale), (0, 0, 0, 0))
-        pen = ImageDraw.Draw(image)
-        pen.rounded_rectangle((0, 0, width * scale - 1, height * scale - 1),
-                              radius=height * scale / 2, fill=UNREAD_DOT)
-        x = (width * scale - text_width) / 2
-        for char, advance in zip(text, glyphs):
-            # Anchor on the cap-height middle so caps sit optically centred.
-            pen.text((x, height * scale / 2), char, font=font, fill="#FFFFFF", anchor="lm")
-            x += advance + tracking
-        return image.resize((width, height), Image.Resampling.LANCZOS)
-
-    return _cached_mark(("badge", text, height), draw)
 
 
 class RoundedChoice(tk.Radiobutton):
     """Native radio behavior with a softly rounded visual face.
 
     ``variant="ghost"`` keeps unselected items flush with their surface until
-    hovered, which suits navigation lists. ``icon`` names a ``nav_icon_image``
-    drawn just before the centred label; ``set_badge`` adds a small capsule,
-    such as an unread "NEW", just after it.
+    hovered, and draws the selected one as a flat fill with no outline or
+    shadow, which suits navigation lists. ``icon`` names a ``nav_icon_image``
+    drawn just before the centred label. ``align="left"`` starts the icon
+    and label at the face's left padding instead of centring them.
     """
 
     def __init__(self, parent: tk.Misc, **kwargs: object) -> None:
@@ -449,12 +407,11 @@ class RoundedChoice(tk.Radiobutton):
             text = str(variable.get())
         face = tkfont.Font(parent, font=kwargs.get("font"))
         self._icon = kwargs.pop("icon", None)
+        self._align_left = kwargs.pop("align", "center") == "left"
+        self._tail_pad = ""
         self._label_var = variable
         self._label_face = face
         self._icon_pad = ""
-        self._badge = ""
-        self._badge_pad = ""
-        self._compact = False
         self._display: tk.StringVar | None = None
         self._plain_label = text
         if self._icon:
@@ -480,6 +437,12 @@ class RoundedChoice(tk.Radiobutton):
         self._natural_size = self._size
         self._text_padding = padx
         self._vertical_padding = pady
+        if self._icon and self._align_left:
+            self._refresh_tail_pad()
+            if self._display is not None:
+                self._display.set(self._line())
+            else:
+                kwargs["text"] = self._line()
         super().__init__(
             parent,
             background=self._surface,
@@ -522,72 +485,58 @@ class RoundedChoice(tk.Radiobutton):
             return str(self._label_var.get())
         return self._plain_label
 
+    def _line(self) -> str:
+        return self._icon_pad + self._label() + self._tail_pad
+
+    def _refresh_tail_pad(self) -> None:
+        """Pad a left-aligned label so Tk's centred text starts at the padding.
+
+        Tk centres a button's text over its face image; trailing no-break
+        spaces (which Tk measures, unlike plain trailing spaces) push it left.
+        """
+        if not self._align_left:
+            return
+        face = self._label_face
+        room = self._size[0] - self._text_padding * 2 - 8
+        used = face.measure(self._icon_pad + self._label())
+        self._tail_pad = "\u00a0" * max(0, (room - used) // max(1, face.measure("\u00a0")))
+
     def _sync_icon_label(self) -> None:
-        # A compact item shows only its icon; the label stays the accessible name.
-        shown = "" if self._compact else self._icon_pad + self._label() + self._badge_pad
+        self._refresh_tail_pad()
+        shown = self._line()
         if self._display is not None:
             self._display.set(shown)
         else:
             super().configure(text=shown)
         self._render()
 
-    def set_compact(self, compact: bool) -> None:
-        """Show just the icon, for a navigation rail collapsed on narrow windows."""
-        if not self._icon or compact == self._compact:
-            return
-        self._compact = compact
-        self._size = ((max(44, self._icon_size + self._text_padding * 2 + 8), self._natural_size[1])
-                      if compact else self._natural_size)
-        self._sync_icon_label()
-
-    def set_badge(self, text: str) -> None:
-        """Show a small capsule such as "NEW" after the label; "" removes it.
-
-        Trailing spaces open room for it, as the leading ones do for the icon.
-        """
-        if not self._icon or text == self._badge:
-            return
-        self._badge = text
-        face = self._label_face
-        if text:
-            room = self._icon_gap + badge_image(text, self._icon_size).width
-            self._badge_pad = " " * -(-room // max(1, face.measure(" ")))
-        else:
-            self._badge_pad = ""
-        line = face.measure(self._icon_pad + self._label() + self._badge_pad)
-        self._natural_size = (
-            max(self._min_width, 60, line + self._text_padding * 2 + 8), self._natural_size[1],
-        )
-        if not self._compact:
-            self._size = self._natural_size
-        self._sync_icon_label()
-
     def _with_icon(self, image: Image.Image) -> Image.Image:
-        """Draw the icon and badge in the gaps the label's spaces leave."""
+        """Draw the icon in the gap the label's leading spaces leave."""
         width, height = self._size
         size = self._icon_size
         face = self._label_face
         nudge = 1 if self._pressed else 0
         top = (height - 1 - size) // 2 + nudge
-        if self._compact:
-            left = (width - size) // 2
-        else:
-            line = face.measure(self._icon_pad + self._label() + self._badge_pad)
-            start = (width - line) // 2
-            left = start + face.measure(self._icon_pad) - self._icon_gap - size
+        line = face.measure(self._line())
+        start = (width - line) // 2
+        left = start + face.measure(self._icon_pad) - self._icon_gap - size
         composed = image.convert("RGBA")
         composed.alpha_composite(nav_icon_image(self._icon, size), (max(0, left), max(0, top)))
-        if self._badge and not self._compact:
-            badge = badge_image(self._badge, size)
-            x = start + face.measure(self._icon_pad + self._label()) + self._icon_gap
-            y = (height - 1 - badge.height) // 2 + nudge
-            composed.alpha_composite(badge, (max(0, min(x, width - badge.width)), max(0, y)))
-        if self._compact and self._badge:
-            # Without its label, an unread item keeps a small marker by its icon.
-            dot = max(4, size // 4)
-            x, y = left + size - dot // 2, top - dot // 2
-            ImageDraw.Draw(composed).ellipse((x, y, x + dot, y + dot), fill=UNREAD_DOT)
         return composed.convert("RGB")
+
+    def set_min_width(self, width: int) -> None:
+        """Widen the face to at least ``width``, e.g. to match sibling rows."""
+        self._min_width = int(width)
+        self._natural_size = (max(self._min_width, self._natural_size[0]), self._natural_size[1])
+        self._size = self._natural_size
+        self._sync_icon_label()
+
+    def _set_label_font(self, font: object) -> None:
+        # The icon gap and left-aligned padding are measured in this face.
+        self._label_face = tkfont.Font(self, font=font)
+        if self._icon:
+            space = max(1, self._label_face.measure(" "))
+            self._icon_pad = " " * -(-(self._icon_size + self._icon_gap) // space)
 
     def fit_width(self, width: int) -> None:
         """Wrap the label when the available width cannot fit its natural face."""
@@ -635,7 +584,8 @@ class RoundedChoice(tk.Radiobutton):
             ),
             soft_pill_image(
                 _hex(self, self._surface), width, height, _hex(self, self._accent),
-                pressed=self._pressed, focused=self._focused, lift=hover,
+                pressed=self._pressed, focused=self._focused,
+                **(dict(flat=True, border=_hex(self, self._accent)) if self._ghost else dict(lift=hover)),
             ),
         ]
         if self._icon:
@@ -648,6 +598,10 @@ class RoundedChoice(tk.Radiobutton):
         if cnf is not None:
             return super().configure(cnf, **kwargs)
         redraw = False
+        if "font" in kwargs and self._icon:
+            self._set_label_font(kwargs["font"])
+            super().configure(font=kwargs.pop("font"))
+            self._sync_icon_label()
         for name, attribute in (
             ("background", "_face"),
             ("selectcolor", "_accent"),
@@ -679,29 +633,8 @@ class RoundedChoice(tk.Radiobutton):
         if key == "highlightbackground":
             return self._edge
         if key == "accessible_name":
-            label = self._label()
-            return f"{label}, {self._badge.lower()}" if self._badge else label
+            return self._label()
         return super().cget(key)
-
-
-def flow_choices(bar: tk.Frame, buttons: list[RoundedChoice], width: int, gap: int = 6) -> None:
-    """Wrap a row of choice chips onto as many lines as ``width`` needs.
-
-    Chips are placed rather than gridded so wrapped rows never share column
-    widths; the bar is given the height of the rows it holds.
-    """
-    x = y = row_height = 0
-    for button in buttons:
-        # Native chrome can add a pixel or two around the drawn face.
-        chrome = max(0, button.winfo_reqwidth() - button._size[0])
-        button.fit_width(width - chrome)
-        needed = max(button._size[0], button.winfo_reqwidth())
-        if x and x + needed > width:
-            x, y, row_height = 0, y + row_height + gap, 0
-        button.place(x=x, y=y)
-        x += needed + gap
-        row_height = max(row_height, button.winfo_reqheight())
-    bar.configure(height=max(1, y + row_height))
 
 
 class RoundedAction(tk.Canvas):
@@ -717,9 +650,19 @@ class RoundedAction(tk.Canvas):
         self._command = kwargs.pop("command", None)
         self._state = str(kwargs.pop("state", "normal"))
         style = str(kwargs.pop("style", ""))
+        # ``link=True`` draws only the label, as a quiet text link that
+        # underlines while hovered or focused, instead of a soft pill.
+        self._link = bool(kwargs.pop("link", False))
+        self._link_color = str(kwargs.pop("link_color", BUTTON_INK))
+        # ``min_width`` applies to links only (a pill is already at least
+        # 68px), so a glyph link such as "‹" keeps a usable target.
+        # ``accessible_name`` overrides the spoken name for any action.
+        self._min_width = int(kwargs.pop("min_width", 0))
+        self._accessible_name = kwargs.pop("accessible_name", None)
         self._accent = BUTTON_ACCENT
         self._ink = BUTTON_INK
-        self._muted = BUTTON_MUTED
+        # ``disabled_color`` lets a glyph link fade further back when off.
+        self._muted = str(kwargs.pop("disabled_color", BUTTON_MUTED))
         self._shadow = BUTTON_SHADOW
         self._border = BUTTON_BORDER
         self._fill = self._accent if "Accent" in style else "#FFFFFF"
@@ -728,9 +671,7 @@ class RoundedAction(tk.Canvas):
         self._focused = False
         self._hovered = False
         self._hover = Tween(self, lambda _value: self._draw())
-        face = tkfont.Font(parent, font=self._font)
-        self._width = max(68, face.measure(self._text) + 24)
-        self._height = max(34, face.metrics("linespace") + 18)
+        self._width, self._height = self._natural_size(parent)
         self._max_width: int | None = None
         self._wrap_width = 0
         super().__init__(
@@ -753,6 +694,12 @@ class RoundedAction(tk.Canvas):
         self.bind("<Return>", self._activate)
         self.bind("<space>", self._activate)
         self._draw()
+
+    def _natural_size(self, widget: tk.Misc | None = None) -> tuple[int, int]:
+        face = tkfont.Font(widget if widget is not None else self, font=self._font)
+        if self._link:
+            return max(self._min_width, face.measure(self._text) + 4), face.metrics("linespace") + 6
+        return max(68, face.measure(self._text) + 24), max(34, face.metrics("linespace") + 18)
 
     def _focus_changed(self, focused: bool) -> None:
         self._focused = focused
@@ -786,6 +733,24 @@ class RoundedAction(tk.Canvas):
 
     def fit_width(self, width: int) -> None:
         """Fit and wrap button text within the available width."""
+        if self._link:
+            # A link wraps onto extra lines rather than spilling past its width.
+            self._max_width = max(1, width)
+            natural_width, natural_height = self._natural_size()
+            if natural_width <= self._max_width:
+                new_width, new_height, wrap_width = natural_width, natural_height, 0
+            else:
+                wrap_width = max(1, self._max_width - 4)
+                measure = tk.Label(self, text=self._text, font=self._font,
+                                   wraplength=wrap_width, justify="center")
+                new_width = self._max_width
+                new_height = measure.winfo_reqheight() + 4
+                measure.destroy()
+            if (new_width, new_height, wrap_width) != (self._width, self._height, self._wrap_width):
+                self._width, self._height, self._wrap_width = new_width, new_height, wrap_width
+                super().configure(width=new_width, height=new_height)
+                self._draw()
+            return
         self._max_width = max(1, width)
         face = tkfont.Font(self, font=self._font)
         natural_width = max(68, face.measure(self._text) + 24)
@@ -807,6 +772,17 @@ class RoundedAction(tk.Canvas):
     def _draw(self) -> None:
         self.delete("all")
         width, height = self._width, self._height
+        if self._link:
+            face = tkfont.Font(self, font=self._font)
+            active = self._state != "disabled" and (self._hovered or self._focused)
+            face.configure(underline=active)
+            self._link_face = face
+            self.create_text(
+                width // 2, height // 2, text=self._text, font=face,
+                width=self._wrap_width, justify="center",
+                fill=self._link_color if self._state != "disabled" else self._muted,
+            )
+            return
         hover = getattr(self, "_hover", None)
         lift = hover.value if hover is not None else 0.0
         fill = self._fill if self._fill == self._accent else blend(self._fill, BUTTON_HOVER, lift)
@@ -857,8 +833,10 @@ class RoundedAction(tk.Canvas):
         redraw = False
         if "text" in kwargs:
             self._text = str(kwargs.pop("text"))
-            face = tkfont.Font(self, font=self._font)
-            self._width = max(68, face.measure(self._text) + 24)
+            self._width, natural_height = self._natural_size()
+            if self._link:
+                self._height, self._wrap_width = natural_height, 0
+                super().configure(height=self._height)
             super().configure(width=self._width)
             if self._max_width is not None:
                 self.fit_width(self._max_width)
@@ -888,7 +866,7 @@ class RoundedAction(tk.Canvas):
         if key == "accessible_role":
             return "button"
         if key == "accessible_name":
-            return self._text
+            return self._accessible_name or self._text
         if key == "accessible_state":
             return self._state
         return super().cget(key)
@@ -984,8 +962,15 @@ class RoundedPanel(tk.Canvas):
         border: str,
         radius: int = 18,
         padding: int = 12,
+        insets: tuple[int, int, int, int] | None = None,
         takefocus: bool = False,
     ) -> None:
+        """``insets`` (left, top, right, bottom) overrides ``padding`` per edge.
+
+        The face is drawn 2px in from the sides, 1px from the top and 4px
+        from the bottom (``FACE_OFFSETS``), leaving room for its shadow;
+        ``face_insets`` gives insets that clear the outline and its arcs.
+        """
         super().__init__(
             parent,
             background=background,
@@ -998,24 +983,41 @@ class RoundedPanel(tk.Canvas):
         self._border = border
         self._radius = radius
         self._padding = padding
+        self._insets = insets or (padding,) * 4
         self._focused = False
         self._last_draw_key: tuple[object, ...] | None = None
         self.content = tk.Frame(self, background=fill)
         self._content_id = self.create_window(
-            padding,
-            padding,
+            self._insets[0],
+            self._insets[1],
             anchor="nw",
             window=self.content,
         )
         self.content.bind("<Configure>", self._sync_size, add="+")
         self.bind("<Configure>", self._draw, add="+")
-        self.bind("<FocusIn>", lambda _event: self._set_focus(True), add="+")
+        # Tk also sends FocusIn to every ancestor of the focused widget; only
+        # outline the shelf when it holds focus itself, not a control inside it.
+        self.bind("<FocusIn>", lambda _event: self._set_focus(self.focus_get() is self), add="+")
         self.bind("<FocusOut>", lambda _event: self._set_focus(False), add="+")
         self.after_idle(self._sync_size)
 
     def _set_focus(self, focused: bool) -> None:
         self._focused = focused
         self._draw()
+
+    # Where the face sits inside the canvas: (left, top, right, bottom).
+    FACE_OFFSETS = (2, 1, 2, 4)
+
+    @classmethod
+    def face_insets(cls, radius: int) -> tuple[int, int, int, int]:
+        """Insets that keep square-cornered content inside the outline's arcs.
+
+        A content corner ``d`` px in from both straight edges stays inside
+        an arc of radius ``r`` (and off its 1px line) when
+        ``sqrt(2) * (r - d) <= r - 1``.
+        """
+        clear = max(1, math.ceil(radius - (radius - 1) / math.sqrt(2)))
+        return tuple(offset + clear for offset in cls.FACE_OFFSETS)  # type: ignore[return-value]
 
     def _sync_size(self, _event: tk.Event[tk.Misc] | None = None) -> None:
         if not self.winfo_exists():
@@ -1024,7 +1026,7 @@ class RoundedPanel(tk.Canvas):
         width = (
             max(1, self.content.winfo_reqwidth())
             if current_width <= 1
-            else max(1, current_width - self._padding * 2)
+            else max(1, current_width - self._insets[0] - self._insets[2])
         )
         height = max(1, self.content.winfo_reqheight())
         # Leave the embedded frame's height driven by its children. Pinning
@@ -1032,8 +1034,8 @@ class RoundedPanel(tk.Canvas):
         # shelves grow, so the outer canvas can retain a clipped old height.
         self.itemconfigure(self._content_id, width=width, height=0)
         if current_width <= 1:
-            self.configure(width=width + self._padding * 2)
-        self.configure(height=height + self._padding * 2)
+            self.configure(width=width + self._insets[0] + self._insets[2])
+        self.configure(height=height + self._insets[1] + self._insets[3])
         if current_width > 1:
             self._draw()
 
@@ -1113,7 +1115,8 @@ class RoundedPanel(tk.Canvas):
         if key == self._last_draw_key:
             return
         self._last_draw_key = key
-        self.itemconfigure(self._content_id, width=max(1, width - self._padding * 2))
+        self.itemconfigure(self._content_id,
+                           width=max(1, width - self._insets[0] - self._insets[2]))
         self.delete("shelf")
         # Long shelves are painted as two short caps and a run of solid
         # rectangles between them: one full-height image can exceed what an
@@ -1149,8 +1152,9 @@ class RoundedPanel(tk.Canvas):
         if surface is None:
             # Face inset leaves a few pixels below for a soft ambient shadow,
             # which is blurred at 1x: tall shelves would be costly at 4x.
-            left, top = 2, 1
-            right, bottom = max(left + 1, width - 2), max(top + 1, height - 4)
+            left, top, right_offset, bottom_offset = self.FACE_OFFSETS
+            right = max(left + 1, width - right_offset)
+            bottom = max(top + 1, height - bottom_offset)
             radius = min(self._radius, max(1, min(right - left, bottom - top) // 2))
             surface = Image.new("RGBA", (width, height),
                                 ImageColor.getrgb(self.cget("background"))[:3] + (255,))

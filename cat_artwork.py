@@ -11,7 +11,7 @@ from xml.etree import ElementTree as ET
 from PIL import Image
 import resvg_py
 
-from cat_accessories import ACCESSORY_SLOTS, normalize_accessory
+from cat_accessories import ACCESSORY_BY_ID, ACCESSORY_SLOTS, normalize_accessory
 from cat_animation import SQUASH, FrameState
 from cat_settings import CAT_VARIANTS
 
@@ -382,3 +382,48 @@ def load_frame(
         # Windows' transparent-color surface cannot composite partial alpha.
         frame.putalpha(frame.getchannel("A").point(lambda alpha: 255 if alpha >= 128 else 0))
     return frame
+
+
+_ITEM_MARGIN = 60  # units added on every side so art outside 0-120 isn't clipped
+_ITEM_OVERSAMPLE = 4
+_ITEM_PADDING = 4
+
+
+@lru_cache(maxsize=128)
+def _cached_item_png(source: Path, size: int) -> bytes:
+    root = ET.fromstring(source.read_text(encoding="utf-8"))
+    span = BASE_SIZE + 2 * _ITEM_MARGIN
+    root.set("viewBox", f"{-_ITEM_MARGIN} {-_ITEM_MARGIN} {span} {span}")
+    pixels = size * _ITEM_OVERSAMPLE * span // BASE_SIZE
+    root.set("width", str(pixels))
+    root.set("height", str(pixels))
+    rendered = resvg_py.svg_to_bytes(
+        svg_string=ET.tostring(root, encoding="unicode"),
+        width=pixels, height=pixels, skip_system_fonts=True,
+    )
+    with Image.open(BytesIO(rendered)) as image:
+        art = image.convert("RGBA")
+    box = art.getbbox()
+    if box is not None:
+        art = art.crop(box)
+    inner = max(1, size - _ITEM_PADDING)
+    scale = min(inner / art.width, inner / art.height)
+    art = art.resize(
+        (max(1, round(art.width * scale)), max(1, round(art.height * scale))),
+        Image.LANCZOS,
+    )
+    canvas = Image.new("RGBA", (size, size))
+    canvas.paste(art, ((size - art.width) // 2, (size - art.height) // 2))
+    output = BytesIO()
+    canvas.save(output, format="PNG")
+    return output.getvalue()
+
+
+def item_art(assets_root: Path, item_id: str, size: int) -> Image.Image:
+    """Return a size x size RGBA image of one accessory alone: no cat, whole,
+    trimmed to its painted bounds, fitted and centred."""
+    if item_id not in ACCESSORY_BY_ID:
+        raise ValueError(f"unknown accessory: {item_id!r}")
+    source = Path(assets_root) / "accessories" / f"{item_id}.svg"
+    with Image.open(BytesIO(_cached_item_png(source, size))) as image:
+        return image.convert("RGBA")

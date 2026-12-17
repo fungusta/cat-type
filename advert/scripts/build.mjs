@@ -1,6 +1,7 @@
 // Assembles the advert into self-contained HyperFrames projects, one per cut (CUTS in
 // src/timeline.mjs) in build/<cut>/: page, styles, bundled script, GSAP, fonts, the cat artwork the
-// advert uses and the cut's soundtrack WAV (lofi music under the sound effects).
+// advert uses and the cut's soundtrack WAV (lofi music under the sound effects). It also builds the
+// names video (src/names.*) into build/names/ the same way.
 
 import { existsSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -11,7 +12,8 @@ import * as esbuild from "esbuild";
 import { CUTS, LOOKS, SAMPLE_RATE, UNLOCKS, cardsIn, cutDuration, soundCues } from "../src/timeline.mjs";
 import { encodeWav, mixCues, parseWav, peakTo, soften } from "../src/mix.mjs";
 import { effectSounds, room } from "../src/effects.mjs";
-import { music } from "../src/music.mjs";
+import { music, namesMusic } from "../src/music.mjs";
+import { NAMES, NAMES_BEATS, NAMES_DURATION, namesSoundCues } from "../src/names.mjs";
 
 const advertDir = fileURLToPath(new URL("../", import.meta.url));
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -76,7 +78,32 @@ export async function build({ outDir = defaultOutDir } = {}) {
     await mkdir(join(cutDir, "sfx"), { recursive: true });
     await writeFile(join(cutDir, "sfx/soundtrack.wav"), await soundtrack(cut));
   }
+  await buildNames(join(out, "names"));
   return out;
+}
+
+/** The names video (src/names.html, names-stage.js, names.mjs) as its own project in `dir`. */
+async function buildNames(dir) {
+  const copies = [
+    [join(srcDir, "advert.css"), "advert.css"],
+    [join(srcDir, "names.css"), "names.css"],
+    [join(srcDir, "names.html"), "index.html"],
+    [join(modulesDir, "gsap/dist/gsap.min.js"), "js/gsap.min.js"],
+    ...FONTS.map((font) => [join(modulesDir, "@fontsource/nunito/files", font), `fonts/${font}`]),
+    ...NAMES.map(({ cat }) => [join(repoRoot, "assets/vector-cats", `${cat}.svg`), `assets/cats/${cat}.svg`]),
+  ];
+  for (const [from, to] of copies) {
+    if (!existsSync(from)) throw new Error(`missing source file ${from}`);
+    await mkdir(dirname(join(dir, to)), { recursive: true });
+    await copyFile(from, join(dir, to));
+  }
+  await esbuild.build({ entryPoints: [join(srcDir, "names-stage.js")], bundle: true, format: "iife", outfile: join(dir, "js/names.js"), supported: { "template-literal": false }, logLevel: "warning" });
+  const options = { sampleRate: SAMPLE_RATE, duration: NAMES_DURATION };
+  const { cues, sounds } = effectSounds(namesSoundCues(), {});
+  const effects = room(mixCues(cues, sounds, options));
+  const tune = namesMusic({ duration: NAMES_DURATION, end: NAMES_BEATS.end, hop: NAMES_BEATS.hop });
+  await mkdir(join(dir, "sfx"), { recursive: true });
+  await writeFile(join(dir, "sfx/soundtrack.wav"), encodeWav(mixCues([{ t: 0, sound: "effects", gain: 1 }, { t: 0, sound: "music", gain: 1 }], { effects, music: tune }, options), SAMPLE_RATE));
 }
 
 /**

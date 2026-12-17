@@ -80,6 +80,7 @@ from platform_updater import (
     WindowsShutdownSignal,
 )
 from settings_window import SettingsWindow
+from typing_sounds import TypingSounds, create_sound_player
 from usage_metrics import UsageMetrics, UsageStore, UsageTracker
 
 
@@ -92,6 +93,7 @@ APP_DIR = Path(
     getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)
 )
 ASSETS_ROOT = APP_DIR / "assets"
+SOUNDS_ROOT = ASSETS_ROOT / "sounds"
 APP_ICON = APP_DIR / "assets" / icon_filename(sys.platform)
 FRAME_NAMES = ("idle", "tap-left", "tap-right", "excited")
 
@@ -1813,6 +1815,7 @@ class CatTypeApp:
     USAGE_FLUSH_INTERVAL_MS = 30_000
     UPDATE_RECHECK_INTERVAL_MS = 3_600_000
     SECURE_INPUT_POLL_MS = 2_000
+    KEY_SOUND_MAX_WAIT_SECONDS = 0.25
 
     def __init__(
         self,
@@ -1887,6 +1890,12 @@ class CatTypeApp:
             beta_eligible=IS_BETA_BUILD,
         )
         self.settings = self._validated_outfit(self.settings)
+        self.typing_sounds = TypingSounds(
+            lambda: create_sound_player(SOUNDS_ROOT, platform_name)
+        )
+        self.typing_sounds.configure(
+            self.settings.sounds, self.settings.sound_volume
+        )
         self.animation = AnimationState(
             hide_after=self.settings.hold_seconds,
             pop_out_seconds=self._pop_out_seconds(),
@@ -2625,7 +2634,7 @@ class CatTypeApp:
         self._update_tray_monitoring_status()
 
     def _tray_title(self) -> str:
-        suffix = " · New achievement" if getattr(self, "_unseen_achievements", set()) else ""
+        suffix = " · New item" if getattr(self, "_unseen_achievements", set()) else ""
         if not getattr(self, "_requires_input_monitoring", False):
             return f"Cat Type{suffix}"
         monitoring_active = (
@@ -2697,7 +2706,7 @@ class CatTypeApp:
             pass
 
     def _settings_menu_label(self, _item: object) -> str:
-        return "Settings… · New achievement" if getattr(self, "_unseen_achievements", set()) else "Settings…"
+        return "Settings… · New item" if getattr(self, "_unseen_achievements", set()) else "Settings…"
 
     def _update_tray_monitoring_status(self) -> None:
         tray_icon = getattr(self, "_tray_icon", None)
@@ -2940,6 +2949,9 @@ class CatTypeApp:
         pointer_clicks = getattr(self, "pointer_clicks", None)
         if pointer_clicks is not None:
             pointer_clicks.stop()
+        typing_sounds = getattr(self, "typing_sounds", None)
+        if typing_sounds is not None:
+            typing_sounds.close()
         self.keyboard.stop()
         self.tracker.stop()
         try:
@@ -3014,6 +3026,7 @@ class CatTypeApp:
 
         now = time.monotonic()
         snapshot = self.tracker.snapshot()
+        self._release_key_sounds(snapshot, now)
         snapshot_is_current = snapshot.captured_at >= self._last_key_at - 0.05
         snapshot_allows_continuity = (
             self._overlay_visible
@@ -3059,6 +3072,7 @@ class CatTypeApp:
             usage_metrics = usage_tracker.record()
             self.keystroke_count = usage_metrics.total_keystrokes
         self.animation.record_key(happened_at, paw)
+        self._queue_key_sound(happened_at, paw)
         director = getattr(self, "director", None)
         if director is not None:
             director.record_key(happened_at, paw)
@@ -3073,7 +3087,7 @@ class CatTypeApp:
         ):
             self._settings_window.update_usage_metrics(usage_metrics)
             if earned:
-                self._settings_window.update_achievements(achievement_tracker.unlocked, earned)
+                self._settings_window.update_unlocks(achievement_tracker.unlocked, earned)
         if earned:
             unseen = getattr(self, "_unseen_achievements", None)
             if unseen is None:
@@ -3081,6 +3095,45 @@ class CatTypeApp:
             unseen.update(item.id for item in earned)
             self._update_tray_monitoring_status()
             self._notify_accessories(earned)
+
+    def _queue_key_sound(self, happened_at: float, paw: PawAction) -> None:
+        typing_sounds = getattr(self, "typing_sounds", None)
+        if typing_sounds is None or not typing_sounds.enabled:
+            return
+        pending = getattr(self, "_pending_key_sounds", None)
+        if pending is None:
+            pending = self._pending_key_sounds = deque(maxlen=16)
+        pending.append((happened_at, paw))
+
+    def _release_key_sounds(self, snapshot: CaretSnapshot, now: float) -> None:
+        """Play queued key sounds only once the caret is known to be safe.
+
+        The snapshot read at key time describes the caret before that key,
+        so a person who clicks into a password field and types at once could
+        otherwise hear taps. Fail closed instead: a sound waits for a
+        snapshot whose lookup began after its key, plays only where the cat itself
+        may appear, and is dropped if no such snapshot arrives in time.
+        """
+        pending = getattr(self, "_pending_key_sounds", None)
+        if not pending:
+            return
+        typing_sounds = getattr(self, "typing_sounds", None)
+        if typing_sounds is None or not typing_sounds.enabled or not self.settings.enabled:
+            pending.clear()
+            return
+        while pending:
+            happened_at, paw = pending[0]
+            # Both clocks are time.monotonic(), and captured_at is stamped
+            # when the caret lookup starts, so this snapshot looked after the
+            # key. Unlike the cat's own drawing rule, no slack is allowed.
+            if snapshot.captured_at > happened_at:
+                pending.popleft()
+                if snapshot.rect is not None and not snapshot.is_password:
+                    typing_sounds.on_key(happened_at, paw)
+            elif now - happened_at > self.KEY_SOUND_MAX_WAIT_SECONDS:
+                pending.popleft()
+            else:
+                return
 
     def _notify_accessories(self, earned: tuple[Accessory, ...]) -> None:
         icon = getattr(self, "_tray_icon", None)
@@ -3531,7 +3584,8 @@ class CatTypeApp:
             and self._settings_window.window.winfo_exists()
         ):
             if pending:
-                self._settings_window.set_new_achievements(pending)
+                self._settings_window.set_new_unlocks(pending)
+                self._settings_window.show_page("Wardrobe")
             getattr(self, "_unseen_achievements", set()).clear()
             self._update_tray_monitoring_status()
             self._settings_window.show()
@@ -3597,6 +3651,8 @@ class CatTypeApp:
                 else None
             ),
         )
+        if pending:
+            self._settings_window.show_page("Wardrobe")
         getattr(self, "_unseen_achievements", set()).clear()
         self._update_tray_monitoring_status()
 
@@ -3616,10 +3672,21 @@ class CatTypeApp:
                for slot, value in settings.outfit().items()},
         )
 
+    def _apply_sound_settings(self, previous: tuple[bool, int]) -> None:
+        typing_sounds = getattr(self, "typing_sounds", None)
+        if typing_sounds is None:
+            return
+        current = (self.settings.sounds, self.settings.sound_volume)
+        typing_sounds.configure(*current)
+        # Turning sound on or moving the volume plays one tap at the new level.
+        if self.settings.sounds and current != previous:
+            typing_sounds.preview()
+
     def apply_settings(self, settings: AppSettings) -> None:
         previous_enabled = self.settings.enabled
         previous_size = self.settings.size_percent
         previous_outfit = self.settings.outfit()
+        previous_sound = (self.settings.sounds, self.settings.sound_volume)
         settings = self._validated_outfit(settings.normalized())
         requires_input_monitoring = getattr(
             self,
@@ -3642,6 +3709,7 @@ class CatTypeApp:
         set_launch_at_startup(self.settings.launch_at_startup)
         self.animation.hide_after = self.settings.hold_seconds
         self.animation.pop_out_seconds = self._pop_out_seconds()
+        self._apply_sound_settings(previous_sound)
         if (
             self.settings.size_percent != previous_size
             or self.settings.outfit() != previous_outfit

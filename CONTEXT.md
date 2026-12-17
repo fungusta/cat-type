@@ -7,6 +7,7 @@
 - **cat style** — one of the six visual cats: gray, ginger, charcoal, brown-tabby, white, or black-and-white.
 - **wardrobe** — the collection of equippable accessories that customize every cat.
 - **achievement** — a permanent reward earned through typing activity or active days.
+- **typing sounds** — optional soft paw taps as the cat types, a heavier pad for Enter, and a rare meow after a quiet cooldown. Off by default; Settings has a switch and a volume. Silent in password fields. Every sound is original and CC0.
 
 ## Website intent
 
@@ -35,15 +36,13 @@
 - **settings button treatment** — soft toybox pill: navigation, choices, and actions share one rounded face, warm hairline border, soft ambient shadow that lifts on hover, Butter selected state, and a small pressed shift. Navigation items stay flush with the rail until hovered or selected.
 - **settings surface depth** — soft shelf: shelves use a hairline warm border and a faint diffuse shadow rather than heavy outlines; the scrollbar is a slim neutral thumb so Butter Sun stays reserved for active states.
 - **settings spacing** — roomy playroom: generous spacing that lets each settings group feel like a distinct object while keeping the page calm to scan.
-- **settings navigation** — toy rail: a stable vertical rail keeps Settings, Metrics, Wardrobe, and Achievements visible while the selected page owns the roomy content area.
-- **cat stage** — the large square at the top of the toy rail that shows the current cat and outfit. The rail stays pinned while pages scroll so the cat is always in view; on short windows the stage shrinks before any navigation item is hidden.
-- **accessory locker** — the Wardrobe page: every visible accessory as a tile, grouped by slot with filter chips instead of pages. Each slot starts with a **None** tile. Equipped tiles carry the Butter fill and a check mark; locked tiles are faded grey with a padlock and a small progress meter, and choosing one opens its achievement.
+- **settings navigation** — toy rail: a stable vertical rail keeps Settings, Metrics, and Wardrobe visible while the selected page owns the content area. There is no Achievements page; achievements still unlock wardrobe items.
+- **cat stage** — the short, wide peach card at the top of the toy rail that shows the current cat and outfit. The rail stays pinned while pages scroll so the cat is always in view. On the Wardrobe page a small **Mix it up** pill sits on the stage.
+- **accessory locker** — the Wardrobe page: one carousel per slot (Hats, Glasses, Neckwear, Back, Ears), five tiles at a time between ‹ and › arrows, with the page number on the slot heading. A carousel opens on the page holding a newly unlocked item, or else the worn one. Tiles show the item alone. Clicking an unlocked tile wears it; clicking the worn tile (Butter fill and a check mark) takes it off, so there are no None tiles. Locked tiles are faded grey with a padlock, and their tooltip says what unlocks them and how close it is. Every tooltip starts with the item's full name.
 - **try-on** — hovering a locker tile, locked ones included, dresses the cat stage in that accessory without saving; the stage holds that look until the pointer leaves.
-- **reward album** — the Achievements page: an overall completion meter, an **Up next** spotlight on the locked reward nearest completion, All / In progress / Unlocked filters, and sections for Typing milestones, Active days, and Discoveries. Secret rewards stay out of the album and its totals until earned, then appear under Discoveries.
 - **settings section grouping** — toy shelves: distinct rounded sections give Companion, Appearance, Behavior, and other settings groups equal visual weight.
 - **settings focus treatment** — Butter + ink ring: a dark inner focus ring with a Butter Sun outer ring keeps keyboard focus unmistakable while fitting the toybox language.
-- **settings save feedback** — Quiet inline: auto-save feedback stays as a small persistent status line near the action area, discoverable without interrupting the settings flow or adding transient notification noise.
-- **settings save error** — Inline + retry: a compact inline message explains the failure with wording and an icon, then exposes one direct Retry action while keeping the user in context.
+- **settings save feedback** — none: changes save automatically and silently, with no saving, saved, or retry display. A failed save is logged, retried on the next change, and tried once more when the window closes.
 - **setup guide** — the small macOS window that walks a person through turning on Input Monitoring in three numbered steps, with a picture of the switch to flip. It opens System Settings at the right pane, notices access on its own, and links to the help page. It opens on every launch until access is granted.
 - **secure input notice** — on macOS, when another app keeps Secure Keyboard Entry on for more than 30 seconds, Cat Type posts one notice per app per run and the menu bar names the app until it lets go. Short stretches in password fields stay silent.
 - **help page** — `help.html` on the website: fixes for a missing cat, ordered from most to least likely, including Secure Keyboard Entry. The landing page links to it only from the footer.

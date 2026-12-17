@@ -67,6 +67,12 @@ Close the settings window whenever you're done:
 - Choose which corner of the caret or pointer the cat prefers.
 - Adjust how long the cat remains and how quickly it fades.
 - Start Cat Type automatically when you sign in.
+- Turn on **Play cat sounds** for soft paw taps while the cat types and the odd
+  meow now and then, and set their volume. Sounds are off by default and play
+  only where the cat itself appears, so they stay silent in password fields
+  on Windows and macOS. Linux cannot detect password fields, so there the
+  sounds follow the cat everywhere. Linux plays them with `pw-play`, `paplay`
+  or `aplay`, whichever is installed.
 - View all-time activity and navigate through current or previous 1-day, 7-day,
   or 30-day trends as an exact line or columns; Cat Type remembers the selected
   chart view.
@@ -141,16 +147,17 @@ Packaged Windows, macOS, and Linux builds check the GitHub releases page
 (`github.com/fungusta/cat-type/releases/latest`) for a newer stable release at
 startup and again while running. After a successful check, Cat Type
 waits at least 24 hours before checking automatically again. You can check at
-any time with **Check for updates** in Settings. Checks never open a window.
+any time with the **Check for updates** link at the bottom of Settings.
+Checks never open a window.
 
-When a newer release exists, the Settings button becomes **Update to X** and
-the tray menu gains **Update to Cat Type X**. Choosing it downloads, verifies
-and prepares the update in the background while Cat Type keeps running; the
-Settings status shows progress. When it is ready, a notification says so and
-the button becomes **Restart to update**. Choosing it quits Cat Type, installs
+When a newer release exists, that link becomes **Update to X** and the tray
+menu gains **Update to Cat Type X**. Choosing it downloads, verifies and
+prepares the update in the background while Cat Type keeps running; the link
+shows progress. When it is ready, a notification says so and the link becomes
+**Restart to update**. Choosing it quits Cat Type, installs
 the update and reopens the new version. Quitting instead throws the prepared
-update away; it is offered again on the next check. A failed download or
-install shows the reason in Settings and offers **Update to X** again.
+update away; it is offered again on the next check. A failed download says
+so on that link, and choosing it tries again.
 
 Downloads come from the public Cat Type GitHub release and are accepted only
 when their SHA-256 digest matches the exact asset entry in the release's
@@ -345,4 +352,5 @@ are update checks. See the
 
 Cat Type, including its original cat and accessory artwork, is released under
 the [MIT License](LICENSE). Bundled third-party libraries keep their own
-licenses.
+licenses. The paw and meow sounds in `assets/sounds` are original, synthesized
+by `scripts/build_sounds.py`, and dedicated to the public domain under CC0 1.0.

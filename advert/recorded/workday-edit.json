@@ -1,0 +1,37 @@
+{
+  "take": "out/recorded/workday.mkv",
+  "log": "out/recorded/workday.log.json",
+  "work_dir": "out/recorded/work",
+  "output": "out/cat-type-workday.mp4",
+  "source": [1.0, 42.16],
+  "caption_y": 960,
+  "caption_size": 64,
+  "views": {
+    "wide": [1216, 684, 2432],
+    "claude-code": [700, 720, 1250],
+    "vscode": [1360, 380, 1250],
+    "docs": [1220, 650, 1250],
+    "gmail": [1660, 760, 1400]
+  },
+  "camera": [
+    [1.0, "wide"], [2.0, "wide"], [3.2, "claude-code"],
+    [11.5, "claude-code"], [12.6, "vscode"],
+    [23.3, "vscode"], [24.3, "docs"],
+    [32.9, "docs"], [34.0, "gmail"],
+    [39.9, "gmail"], [41.3, "wide"], [42.16, "wide"]
+  ],
+  "blur": [
+    {"box": [320, 182, 1010, 206], "from": 0, "to": 11.9},
+    {"box": [320, 182, 870, 206], "from": 11.9, "to": 99},
+    {"box": [2105, 360, 2160, 410], "from": 23.5, "to": 99},
+    {"box": [1080, 528, 1440, 562], "from": 32.9, "to": 99}
+  ],
+  "captions": [
+    {"text": "Meet your new typing buddy.", "from": 0.15, "to": 2.3},
+    {"text": "In your terminal,", "from": 2.4, "to": 10.4},
+    {"text": "your code,", "from": 11.6, "to": 21.7},
+    {"text": "your docs,", "from": 23.2, "to": 31.2},
+    {"text": "and your emails.", "from": 32.9, "to": 39.6}
+  ],
+  "end_card": {"video": "out/cat-type-names.mp4", "from": 7.16, "to": 11.0}
+}

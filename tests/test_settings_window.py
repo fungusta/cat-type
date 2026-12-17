@@ -14,10 +14,12 @@ from unittest.mock import Mock, call, patch
 
 from app_version import APP_VERSION, IS_BETA_BUILD
 from auto_update import UpdateUiState
+from cat_accessories import ACCESSORY_BY_ID
 from cat_settings import CAT_VARIANTS, AppSettings, SettingsStore
 from settings_window import CatScale, SettingsWindow
+from ui_surfaces import RoundedPanel
 from usage_metrics import UsageMetrics
-from ui_surfaces import BUTTON_ACCENT, RoundedAction, RoundedBadge, pill_border, soft_pill_radius
+from ui_surfaces import RoundedAction, RoundedBadge, pill_border, soft_pill_radius
 
 
 class SettingsWindowSizingTests(unittest.TestCase):
@@ -48,8 +50,8 @@ class SettingsWindowSizingTests(unittest.TestCase):
 
             SettingsWindow(Mock(), AppSettings(), Mock())
 
-        window.geometry.assert_called_once_with("920x800")
-        window.minsize.assert_called_once_with(700, 480)
+        window.geometry.assert_called_once_with("720x600")
+        window.minsize.assert_called_once_with(640, 480)
         window.resizable.assert_called_once_with(True, True)
 
     def test_preferred_size_is_clamped_to_available_screen(self) -> None:
@@ -95,9 +97,9 @@ class SettingsWindowSizingTests(unittest.TestCase):
             lambda *_args: None,
         )
 
-        self.assertEqual(viewport_height(300, 35), 239)
-        self.assertEqual(viewport_height(514, 35), 453)
-        self.assertEqual(viewport_height(363, 35), 302)
+        self.assertEqual(viewport_height(300, 35), 254)
+        self.assertEqual(viewport_height(514, 35), 468)
+        self.assertEqual(viewport_height(363, 35), 317)
         self.assertEqual(viewport_height(20, 35), 1)
 
     def test_center_reduces_minimum_when_screen_is_too_small(self) -> None:
@@ -120,7 +122,7 @@ class SettingsWindowSizingTests(unittest.TestCase):
         settings_window._center()
 
         window.minsize.assert_called_once_with(600, 400)
-        settings_window._settle_content_layout.assert_called_once_with(600, 339)
+        settings_window._settle_content_layout.assert_called_once_with(600, 354)
         self.assertEqual(
             window.geometry.call_args_list,
             [call("600x400"), call("600x400+20+24")],
@@ -524,6 +526,732 @@ class SettingsWindowScrollingTests(unittest.TestCase):
         )
 
 
+def settle_settings_window(view: SettingsWindow, passes: int = 6) -> None:
+    """Let startup hydration (deferred shelves, preview) run to completion."""
+    for _ in range(passes):
+        view.window.update()
+
+
+class CompactShellTests(unittest.TestCase):
+    def setUp(self) -> None:
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk display is unavailable: {error}")
+        self.root.withdraw()
+
+        def destroy_root():
+            for callback in self.root.tk.call("after", "info"):
+                self.root.tk.call("after", "cancel", callback)
+            self.root.destroy()
+        self.addCleanup(destroy_root)
+
+    def _view(self, *args, **kwargs) -> SettingsWindow:
+        view = SettingsWindow(self.root, AppSettings(), *args, **kwargs)
+        settle_settings_window(view)
+        return view
+
+    def test_default_size_is_compact(self):
+        self.assertEqual((SettingsWindow.PREFERRED_WIDTH, SettingsWindow.PREFERRED_HEIGHT), (720, 600))
+        self.assertEqual((SettingsWindow.MIN_WIDTH, SettingsWindow.MIN_HEIGHT), (640, 480))
+
+    def test_nav_has_three_pages(self):
+        view = self._view(Mock())
+        self.assertEqual(SettingsWindow.PAGE_LABELS, ("Settings", "Metrics", "Wardrobe"))
+        self.assertEqual(tuple(view.page_buttons), ("Settings", "Metrics", "Wardrobe"))
+        self.assertFalse(hasattr(view, "achievements"))
+        self.assertFalse(hasattr(view, "update_achievements"))
+
+    def test_rail_stage_is_short_and_wide(self):
+        view = self._view(Mock())
+        self.assertEqual((SettingsWindow.RAIL_WIDTH, SettingsWindow.RAIL_STAGE_HEIGHT), (176, 96))
+        self.assertEqual(int(view.rail_preview.cget("height")), SettingsWindow.RAIL_STAGE_HEIGHT)
+        self.assertEqual(int(view.rail_preview.cget("width")), SettingsWindow.RAIL_WIDTH - 24)
+        self.assertGreater(int(view.rail_preview.cget("width")), SettingsWindow.RAIL_STAGE_HEIGHT)
+        self.assertEqual(view.page_switcher.winfo_width(), SettingsWindow.RAIL_WIDTH)
+
+    def test_nav_rows_span_the_rail_and_the_selected_row_is_accent(self):
+        view = self._view(Mock())
+        for label, button in view.page_buttons.items():
+            self.assertEqual(button.winfo_width(), SettingsWindow.RAIL_WIDTH - 24, label)
+            self.assertEqual(button._icon, label.lower())
+        view.show_page("Metrics")
+        selected = view.page_buttons["Metrics"]
+        self.assertEqual(view.active_page.get(), "Metrics")
+        self.assertEqual(selected.cget("selectcolor"), view.ACCENT)
+        self.assertEqual(str(selected.cget("foreground")), view.ACCENT_DARK)
+        self.assertEqual(str(view.page_buttons["Settings"].cget("foreground")), view.INK)
+        self.assertTrue(view.metrics_page.winfo_manager())
+
+    def test_update_unlocks_forwards_to_the_wardrobe(self):
+        view = self._view(Mock())
+        reward = ACCESSORY_BY_ID["round-glasses"]
+        view.update_unlocks({reward.id}, (reward,))
+        self.assertEqual(view.unlocked_accessories, {reward.id})
+        view.show_page("Wardrobe")
+        self.assertIn(reward.id, view.wardrobe.unlocked)
+
+    def test_no_title_row_close_button_or_save_display(self):
+        view = self._view(Mock())
+        for name in ("page_heading", "save_status_label", "retry_button", "close_button",
+                     "update_status_label", "check_for_updates_button"):
+            self.assertFalse(hasattr(view, name), name)
+        # "Mix it up" lives on the rail cat's stage now (see test_wardrobe_integration).
+        self.assertFalse(hasattr(view, "mix_it_up_button"))
+
+    def test_footer_shows_update_link_and_version(self):
+        on_check = Mock()
+        view = self._view(Mock(), on_check_for_updates=on_check)
+        self.assertEqual(view.footer_update_link.cget("text"), "Check for updates")
+        expected = f"· v{APP_VERSION}" + (" · Beta" if IS_BETA_BUILD else "")
+        self.assertEqual(view.footer_version_label.cget("text"), expected)
+        view.footer_update_link.invoke()
+        on_check.assert_called_once_with()
+        view.set_update_status("Checking…", checking=True)
+        self.assertEqual(view.footer_update_link.cget("text"), "Checking…")
+        self.assertEqual(str(view.footer_update_link.cget("state")), "disabled")
+        view.set_update_status("Cat Type is up to date.")
+        self.assertEqual(str(view.footer_update_link.cget("state")), "normal")
+
+    def test_one_space_separates_the_update_link_from_the_version(self):
+        view = self._view(Mock(), on_check_for_updates=Mock())
+        settle_settings_window(view)
+        link, version = view.footer_update_link, view.footer_version_label
+        font = view.fonts["small"]
+        link_text_right = link.winfo_rootx() + (link.winfo_width() + font.measure(link.cget("text"))) // 2
+        version_text_left = (version.winfo_rootx() + int(str(version.cget("borderwidth")))
+                             + int(str(version.cget("padx"))))
+        self.assertTrue(str(version.cget("text")).startswith("· v"))
+        self.assertAlmostEqual(version_text_left - link_text_right, font.measure(" "), delta=1)
+
+    def test_footer_items_are_right_aligned_in_order(self):
+        view = self._view(Mock(), on_check_for_updates=Mock(), on_open_release_page=Mock())
+        view.set_update_status("Cat Type 9.9.9 is available.")
+        settle_settings_window(view)
+        link, version, release = (view.footer_update_link, view.footer_version_label,
+                                  view.footer_release_link)
+        self.assertLess(link.winfo_rootx(), version.winfo_rootx())
+        self.assertLess(version.winfo_rootx(), release.winfo_rootx())
+        footer_right = view.footer.winfo_rootx() + view.footer.winfo_width()
+        self.assertLessEqual(release.winfo_rootx() + release.winfo_width(), footer_right)
+        self.assertGreater(link.winfo_rootx(), view.footer.winfo_rootx() + view.footer.winfo_width() // 3)
+
+    def test_release_link_appears_only_when_an_update_offers_a_release(self):
+        on_release = Mock()
+        view = self._view(Mock(), on_check_for_updates=Mock(), on_open_release_page=on_release,
+                          update_status="Ready to check for updates.")
+        self.assertFalse(view.footer_release_link.winfo_manager())
+        view.set_update_status("Cat Type 9.9.9 is available.")
+        self.assertTrue(view.footer_release_link.winfo_manager())
+        view.footer_release_link.invoke()
+        on_release.assert_called_once_with()
+        view.set_update_status("Checking for updates…", checking=True)
+        self.assertFalse(view.footer_release_link.winfo_manager())
+        view.set_update_status("Cat Type is up to date.")
+        self.assertFalse(view.footer_release_link.winfo_manager())
+
+    def test_release_link_stays_hidden_without_a_release_handler(self):
+        view = self._view(Mock(), on_check_for_updates=Mock())
+        view.set_update_status("Cat Type 9.9.9 is available.")
+        self.assertFalse(view.footer_release_link.winfo_manager())
+
+    def test_long_update_status_is_shortened_for_the_footer(self):
+        view = self._view(Mock(), on_check_for_updates=Mock(), on_open_release_page=Mock())
+        view.set_update_status(
+            "Cat Type 9.9.9 is available. Download it from https://example.invalid/releases"
+        )
+        self.assertEqual(view.footer_update_link.cget("text"), "Cat Type 9.9.9 is available.")
+        self.assertEqual(view.update_status_text.get(),
+                         "Cat Type 9.9.9 is available. Download it from https://example.invalid/releases")
+
+    def test_terminal_status_reverts_to_check_for_updates_after_five_seconds(self):
+        view = self._view(Mock(), on_check_for_updates=Mock(), on_open_release_page=Mock())
+        with patch.object(view.window, "after", return_value="revert-1") as after, \
+                patch.object(view.window, "after_cancel") as cancel:
+            view.set_update_status("Cat Type is up to date.")
+            self.assertEqual(view.footer_update_link.cget("text"), "Cat Type is up to date.")
+            reverts = [c.args for c in after.call_args_list if c.args[0] == 5000]
+            self.assertEqual(len(reverts), 1)
+            # A newer status cancels the pending revert and schedules its own.
+            view.set_update_status("Update failed: network down")
+            cancel.assert_any_call("revert-1")
+            reverts = [c.args for c in after.call_args_list if c.args[0] == 5000]
+            self.assertEqual(len(reverts), 2)
+            reverts[-1][1]()
+        self.assertEqual(view.footer_update_link.cget("text"), "Check for updates")
+        self.assertIsNone(view._update_revert_after_id)
+
+    def test_release_and_checking_statuses_persist(self):
+        view = self._view(Mock(), on_check_for_updates=Mock(), on_open_release_page=Mock())
+        with patch.object(view.window, "after") as after:
+            view.set_update_status("Checking for updates…", checking=True)
+            view.set_update_status("Cat Type 9.9.9 is available.")
+        self.assertEqual([c for c in after.call_args_list if c.args[0] == 5000], [])
+        self.assertEqual(view.footer_update_link.cget("text"), "Cat Type 9.9.9 is available.")
+        self.assertTrue(view.footer_release_link.winfo_manager())
+
+    def test_pending_revert_is_cancelled_on_close(self):
+        view = self._view(Mock(), on_check_for_updates=Mock())
+        view.set_update_status("Cat Type is up to date.")
+        pending = view._update_revert_after_id
+        self.assertIsNotNone(pending)
+        view.close()
+        self.assertNotIn(pending, self.root.tk.call("after", "info"))
+
+    def test_disabled_footer_link_uses_the_arrow_cursor(self):
+        view = self._view(Mock(), on_check_for_updates=Mock())
+        view.set_update_status("Checking…", checking=True)
+        self.assertEqual(str(view.footer_update_link.cget("cursor")), "arrow")
+        view.set_update_status("Cat Type is up to date.")
+        self.assertNotEqual(str(view.footer_update_link.cget("cursor")), "arrow")
+
+    def test_failed_save_is_logged_not_shown(self):
+        on_save = Mock(side_effect=OSError("disk full"))
+        view = self._view(on_save)
+        with patch("sys.stderr") as err:
+            view.enabled.set(not view.enabled.get())
+            self.root.update()
+            self.assertFalse(view._save())
+        self.assertTrue(err.write.called)
+        self.assertTrue(view._save_failed)
+        self.assertFalse(hasattr(view, "save_status"))
+
+    def test_close_still_closes_when_the_last_save_raises_something_unexpected(self):
+        on_close = Mock()
+        view = self._view(Mock(), on_close=on_close)
+        view._on_save = Mock(side_effect=ValueError("bad settings"))
+        view.size_percent.set(140)  # a pending (debounced) save
+        with patch("sys.stderr") as err:
+            view.close()
+        view._on_save.assert_called_once()
+        self.assertTrue(err.write.called)
+        self.assertIn("bad settings", "".join(c.args[0] for c in err.write.call_args_list))
+        self.assertFalse(view.window.winfo_exists())
+        on_close.assert_called_once_with()
+
+    def _view_requiring_input_monitoring(self, **kwargs) -> SettingsWindow:
+        # Input Monitoring is a macOS permission; asking for the row directly
+        # lets its states be checked on every platform.
+        return self._view(Mock(), requires_input_monitoring=True,
+                          on_request_input_monitoring=Mock(), **kwargs)
+
+    @staticmethod
+    def _descendants(widget: tk.Misc):
+        for child in widget.winfo_children():
+            yield child
+            yield from CompactShellTests._descendants(child)
+
+    def test_settings_sections_and_rows(self):
+        view = self._view(Mock())
+        self.assertEqual(view.settings_section_titles, ["COMPANION", "APPEARANCE", "TIMING & SOUND"])
+        self.assertFalse(hasattr(view, "cat_style_buttons"))
+        self.assertEqual(tuple(view.cat_style_menu.cget("values")),
+                         ("Mix it up", "Mushroom", "Donut", "Peanut", "Leo", "Maru", "Allie"))
+        view.cat_style_menu.set("Donut")
+        self.root.update()
+        self.assertEqual(view.cat_style.get(), "Donut")
+        self.assertEqual(view._settings_from_controls().cat_style, "ginger")
+
+    def test_section_panel_content_clears_the_rounded_corners(self):
+        from ui_surfaces import RoundedPanel
+        view = self._view_requiring_input_monitoring()
+        view.show_page("Metrics"); settle_settings_window(view)
+        panels = {row.master.master for row in view.settings_rows}
+        panels |= {w for w in self._descendants(view.metrics_page)
+                   if isinstance(w, RoundedPanel) and w.master is view.metrics_page}
+        self.assertEqual(len(panels), 5)
+        left, top, right, bottom = RoundedPanel.face_insets(view.PANEL_RADIUS)
+        for panel in panels:
+            content = panel.content
+            with self.subTest(panel=str(panel)):
+                self.assertEqual((content.winfo_x(), content.winfo_y()), (left, top))
+                self.assertGreaterEqual(panel.winfo_width() - content.winfo_x() - content.winfo_width(), right)
+                self.assertGreaterEqual(panel.winfo_height() - content.winfo_y() - content.winfo_height(),
+                                        bottom)
+
+    def test_settings_rows_are_44px_with_dividers_between_them(self):
+        view = self._view(Mock())
+        rows = view.settings_rows
+        self.assertEqual(len(rows), 8)
+        for row in rows:
+            # The first and last rows absorb the panel's inner gap, so each
+            # reads as a 44px cell between the border and its dividers.
+            top, bottom = view._row_cell_gaps(row)
+            self.assertEqual(row.winfo_height() + top + bottom, round(44 * view._ui_scale()), row)
+        for select in (view.cat_style_menu, view.placement_control):
+            self.assertEqual(select.winfo_width(), round(190 * view._ui_scale()))
+        for scale in (view.size_scale, view.hold_scale, view.sound_volume_scale):
+            self.assertEqual(scale.winfo_width(), round(150 * view._ui_scale()))
+        # One hairline between neighbouring rows, none above a panel's first row.
+        for panel in {row.master for row in rows}:
+            children = panel.winfo_children()
+            self.assertIn(children[0], rows)
+            dividers = [child for child in children if child not in rows]
+            self.assertEqual(len(dividers), len(children) // 2)
+            self.assertTrue(all(int(d.cget("height")) == 1 for d in dividers))
+
+    def test_input_monitoring_row_states(self):
+        view = self._view_requiring_input_monitoring()
+        view.set_input_monitoring_status(False)
+        self.root.update()
+        self.assertEqual(view.input_monitoring_button.cget("text"), "Set Up…")
+        self.assertEqual(view.input_monitoring_hint.cget("text"),
+                         "Your cat needs this to notice your typing.")
+        self.assertTrue(view.input_monitoring_button.winfo_ismapped())
+        self.assertTrue(view.input_monitoring_hint.winfo_ismapped())
+        self.assertFalse(view.input_monitoring_badge.winfo_ismapped())
+        view.set_input_monitoring_status(False, request_attempted=True)
+        self.assertEqual(view.input_monitoring_button.cget("text"), "Show Setup Steps")
+        self.assertEqual(view.input_monitoring_hint.cget("text"),
+                         "Switch on Cat Type in System Settings.")
+        view.set_input_monitoring_status(True)
+        self.root.update()
+        self.assertFalse(view.input_monitoring_button.winfo_ismapped())
+        self.assertFalse(view.input_monitoring_hint.winfo_ismapped())
+        self.assertTrue(view.input_monitoring_badge.winfo_ismapped())
+        self.assertEqual(view.input_monitoring_badge.cget("text"), "On")
+        # Granted, the row still reads as a 44px cell like its neighbours.
+        self.assertEqual(view.input_monitoring_row.winfo_height() + view.PANEL_BOTTOM_GAP,
+                         round(44 * view._ui_scale()))
+        view.set_input_monitoring_status(False)
+        self.root.update()
+        self.assertTrue(view.input_monitoring_button.winfo_ismapped())
+        self.assertFalse(view.input_monitoring_badge.winfo_ismapped())
+
+    def test_every_page_fits_without_scrolling_at_default_size(self):
+        def assert_fits(view):
+            self.assertEqual((view.window.winfo_width(), view.window.winfo_height()), (720, 600))
+            bbox = view.scroll_canvas.bbox("all")
+            self.assertLessEqual(bbox[3] - bbox[1], view.scroll_canvas.winfo_height() + 1)
+            self.assertFalse(view.scrollbar.winfo_ismapped())
+
+        view = self._view(Mock())
+        for page in SettingsWindow.PAGE_LABELS:
+            with self.subTest(page=page):
+                view.show_page(page); settle_settings_window(view)
+                assert_fits(view)
+        # The Input Monitoring row is only built on macOS; force it on so the
+        # Settings page is held to fit with it in each of its states.
+        for granted, attempted in ((False, False), (False, True), (True, False)):
+            with self.subTest(page="Settings", input_monitoring_granted=granted,
+                              request_attempted=attempted):
+                im_view = self._view_requiring_input_monitoring()
+                im_view.set_input_monitoring_status(granted, request_attempted=attempted)
+                im_view.show_page("Settings"); settle_settings_window(im_view)
+                if not granted:
+                    # The hint never wraps: one line that fits its column, so
+                    # a font that runs wide fails here rather than as overflow.
+                    hint = im_view.input_monitoring_hint
+                    self.assertEqual(hint.winfo_reqheight(),
+                                     im_view.fonts["small"].metrics("linespace"))
+                    self.assertLessEqual(hint.winfo_reqwidth(), hint.master.winfo_width())
+                assert_fits(im_view)
+
+    def test_content_changes_after_startup_scroll_instead_of_growing_the_window(self):
+        view = self._view_requiring_input_monitoring()
+        self.assertEqual((view.window.winfo_width(), view.window.winfo_height()), (720, 600))
+        view.set_input_monitoring_status(False, request_attempted=True)
+        tk.Frame(view.columns, height=300, background=view.BACKGROUND).pack(fill="x")
+        settle_settings_window(view)
+        self.assertEqual((view.window.winfo_width(), view.window.winfo_height()), (720, 600))
+        self.assertTrue(view.scrollbar.winfo_ismapped())
+
+    def test_opening_on_wardrobe_then_visiting_settings_never_moves_or_grows_the_window(self):
+        # cat_type opens straight onto Wardrobe when there are unseen unlocks.
+        view = SettingsWindow(self.root, AppSettings(), Mock())
+        view.show_page("Wardrobe")
+        settle_settings_window(view)
+        view.window.geometry("+37+41")
+        settle_settings_window(view)
+        moved = (view.window.winfo_x(), view.window.winfo_y())
+        view.show_page("Settings")
+        settle_settings_window(view, passes=12)
+        self.assertTrue(view._settings_built)
+        self.assertEqual((view.window.winfo_x(), view.window.winfo_y()), moved)
+        self.assertEqual((view.window.winfo_width(), view.window.winfo_height()), (720, 600))
+
+    def test_footer_is_a_ruled_strip_that_the_rail_divider_meets(self):
+        view = self._view(Mock())
+        rule = view.footer_rule
+        self.assertEqual((rule.winfo_height(), rule.cget("background")), (1, view.BORDER))
+        self.assertEqual(rule.winfo_width(), view.body.winfo_width())
+        # The rail and its divider run down to the rule, with no gap.
+        self.assertEqual(view.page_switcher.winfo_rooty() + view.page_switcher.winfo_height(),
+                         rule.winfo_rooty())
+        strip = view.body.winfo_rooty() + view.body.winfo_height() - rule.winfo_rooty()
+        self.assertEqual(strip, view.footer.winfo_reqheight() + sum(view.FOOTER_VERTICAL_PADDING)
+                         + view.FOOTER_RULE_HEIGHT)
+
+    def test_input_monitoring_button_requests_permission(self):
+        request = Mock()
+        view = self._view(Mock(), requires_input_monitoring=True,
+                          on_request_input_monitoring=request)
+        view.input_monitoring_button.invoke()
+        request.assert_called_once_with()
+
+    def test_input_monitoring_row_is_absent_when_not_required(self):
+        view = self._view(Mock())
+        self.assertFalse(hasattr(view, "input_monitoring_button"))
+        self.assertEqual(len(view.settings_rows), 8)
+
+    def test_privacy_text_lives_in_the_input_monitoring_tooltip(self):
+        from settings_window import InfoTip
+        view = self._view_requiring_input_monitoring()
+        for name in ("privacy_details_button", "privacy_explanation", "_toggle_privacy_details"):
+            self.assertFalse(hasattr(view, name), name)
+        tips = [w.text for w in self._descendants(view.columns) if isinstance(w, InfoTip)]
+        self.assertTrue(any(tip.startswith("Privacy: Cat Type observes key-press events")
+                            for tip in tips))
+
+    def test_rows_carry_their_descriptions_as_tooltips(self):
+        from settings_window import InfoTip
+        view = self._view(Mock())
+        tips = [w.text for w in self._descendants(view.columns) if isinstance(w, InfoTip)]
+        self.assertIn("Blinks, stomps, and item effects like dragon fire.", tips)
+        self.assertIn("Keep the companion visible as you work.", tips)
+        self.assertEqual(len(tips), 8)
+
+    def test_info_tip_shows_after_hover_delay_and_hides_on_leave(self):
+        from settings_window import InfoTip
+        view = self._view(Mock())
+        tip = next(w for w in self._descendants(view.columns) if isinstance(w, InfoTip))
+        with patch.object(tip, "after", return_value="tip-1") as after:
+            tip.event_generate("<Enter>")
+            after.assert_called_once()
+            self.assertEqual(after.call_args.args[0], 400)
+            after.call_args.args[1]()
+        self.assertIsNotNone(tip.popup)
+        self.assertTrue(tip.popup.winfo_exists())
+        tip.event_generate("<Leave>")
+        self.assertIsNone(tip.popup)
+
+    def _first_tip(self, view):
+        from settings_window import InfoTip
+        return next(w for w in self._descendants(view.columns) if isinstance(w, InfoTip))
+
+    def _popup_origin(self, tip):
+        self.root.update_idletasks()
+        geometry = tip.popup.wm_geometry()
+        x, y = (int(v) for v in __import__("re").findall(r"[+-]-?\d+", geometry)[-2:])
+        return x, y
+
+    def test_info_tip_stays_on_the_monitor_holding_its_icon(self):
+        import settings_window
+        view = self._view(Mock())
+        tip = self._first_tip(view)
+        # A secondary monitor left of the primary (negative x), and one far right.
+        for area, icon in (((-1920, -200, 0, 880), (-300, 100)),
+                           ((3440, -470, 4520, 1450), (4400, 1400))):
+            with self.subTest(area=area), \
+                    patch.object(settings_window, "work_area_at", return_value=area) as lookup, \
+                    patch.object(tip, "winfo_rootx", return_value=icon[0]), \
+                    patch.object(tip, "winfo_rooty", return_value=icon[1]):
+                tip._show()
+                lookup.assert_called_once_with(tip, icon[0], icon[1])
+                x, y = self._popup_origin(tip)
+                width, height = tip.popup.winfo_reqwidth(), tip.popup.winfo_reqheight()
+                left, top, right, bottom = area
+                self.assertGreaterEqual(x, left)
+                self.assertLessEqual(x + width, right)
+                self.assertGreaterEqual(y, top)
+                self.assertLessEqual(y + height, bottom)
+                self.assertLess(abs(x - icon[0]), width + 16)
+                self.assertLess(abs(y - icon[1]), height + 40)
+                tip._hide()
+
+    def test_info_tip_work_area_falls_back_to_the_virtual_root(self):
+        import settings_window
+        tip = self._first_tip(self._view(Mock()))
+        with patch.dict(sys.modules, {"cat_type": None}), \
+                patch.object(tip, "winfo_vrootx", return_value=-1920), \
+                patch.object(tip, "winfo_vrooty", return_value=-470), \
+                patch.object(tip, "winfo_vrootwidth", return_value=6440), \
+                patch.object(tip, "winfo_vrootheight", return_value=1920):
+            self.assertEqual(settings_window.work_area_at(tip, -500, 100),
+                             (-1920, -470, 4520, 1450))
+
+    def test_info_tip_does_not_show_while_unmapped(self):
+        tip = self._first_tip(self._view(Mock()))
+        with patch.object(tip, "winfo_ismapped", return_value=False):
+            tip._show()
+        self.assertIsNone(tip.popup)
+
+    def test_select_box_menu_entry_changes_and_saves_the_setting(self):
+        on_save = Mock()
+        view = self._view(on_save)
+        menus = []
+        # Record the real menu instead of letting tk_popup block on it.
+        with patch.object(tk.Menu, "tk_popup", autospec=True,
+                          side_effect=lambda menu, *_args: menus.append(menu)):
+            view.cat_style_menu.event_generate("<ButtonRelease-1>")
+            self.root.update()
+        menu = menus[-1]
+        labels = [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)]
+        self.assertEqual(labels, list(view.cat_style_menu.cget("values")))
+        menu.invoke(labels.index("Allie"))
+        self.root.update()
+        self.assertEqual(view.cat_style.get(), "Allie")
+        self.assertEqual(view.cat_style_menu.cget("text"), "Allie")
+        self.assertEqual(on_save.call_args.args[0].cat_style, "black-white")
+
+    def test_select_box_reuses_one_menu_across_opens(self):
+        view = self._view(Mock())
+        menus = []
+        with patch.object(tk.Menu, "tk_popup", autospec=True,
+                          side_effect=lambda menu, *_args: menus.append(menu)):
+            for _ in range(3):
+                view.cat_style_menu.open_menu()
+        self.assertEqual(len(menus), 3)
+        self.assertEqual(len({str(menu) for menu in menus}), 1)
+        children = [w for w in view.cat_style_menu.winfo_children() if isinstance(w, tk.Menu)]
+        self.assertEqual(len(children), 1)
+
+    def test_settings_has_no_keystroke_counter(self):
+        view = self._view(Mock())
+        texts = [str(w.cget("text")) for w in self._descendants(view.columns)
+                 if isinstance(w, tk.Label)]
+        self.assertNotIn("All-time keystrokes", texts)
+        self.assertNotIn(view.keystroke_count_text.get(), texts)
+
+    def test_metrics_layout(self):
+        view = SettingsWindow(self.root, AppSettings(), Mock()); view.show_page("Metrics"); settle_settings_window(view)
+        self.assertEqual(view.metrics_section_titles, ["KEYSTROKES", "ACTIVITY"])
+        self.assertEqual(set(view.metrics_stat_labels), {"Today", "Last 7 days", "All time"})
+        rows = {w.winfo_y() for w in view.metrics_toolbar.winfo_children() if w.winfo_ismapped()}
+        self.assertEqual(len({y // 10 for y in rows}), 1)  # one row
+
+    def test_metrics_stats_share_one_panel_side_by_side(self):
+        view = self._view(Mock())
+        view.show_page("Metrics")
+        settle_settings_window(view)
+        values = view.metrics_stat_labels
+        self.assertEqual(str(values["Today"].cget("textvariable")), str(view.metrics_today_text))
+        self.assertEqual(str(values["Last 7 days"].cget("textvariable")), str(view.metrics_week_text))
+        self.assertEqual(str(values["All time"].cget("textvariable")), str(view.metrics_total_text))
+        # One panel: every stat sits in the same row of the KEYSTROKES panel.
+        cells = [label.master for label in values.values()]
+        self.assertEqual(len({cell.master for cell in cells}), 1)
+        self.assertEqual(len({cell.winfo_rooty() for cell in cells}), 1)
+        xs = [cell.winfo_rootx() for cell in cells]
+        self.assertEqual(xs, sorted(xs))
+        # 1px dividers between neighbouring stats.
+        dividers = view.metrics_stat_dividers
+        self.assertEqual(len(dividers), 2)
+        for divider in dividers:
+            self.assertTrue(divider.winfo_ismapped())
+            self.assertEqual(divider.winfo_width(), 1)
+        for value in values.values():
+            self.assertEqual(str(value.cget("font")), str(view.fonts["stat"]))
+        # 24px at 100%, in the semibold display face the other headings use.
+        self.assertEqual(view.fonts["stat"].cget("size"), 18)
+
+    def test_metrics_toolbar_has_glyph_navigation_and_segmented_controls(self):
+        view = self._view(Mock())
+        view.show_page("Metrics")
+        settle_settings_window(view)
+        self.assertEqual(view.metrics_previous_button.cget("text"), "‹")
+        self.assertEqual(view.metrics_next_button.cget("text"), "›")
+        self.assertEqual(str(view.metrics_next_button.cget("state")), "disabled")
+        self.assertFalse(hasattr(view, "metrics_range_label"))
+        self.assertFalse(hasattr(view, "metrics_view_label"))
+        self.assertFalse(hasattr(view, "_reflow_metrics_navigation"))
+        toolbar = view.metrics_toolbar
+        for widget in (*view.metrics_range_buttons.values(), *view.metrics_view_buttons.values(),
+                       view.metrics_previous_button, view.metrics_interval_label,
+                       view.metrics_next_button):
+            ancestor = widget
+            while ancestor is not None and ancestor is not toolbar:
+                ancestor = ancestor.master
+            self.assertIs(ancestor, toolbar, widget)
+        # The date range sits at the right edge; nothing wraps.
+        self.assertEqual(int(str(view.metrics_interval_label.cget("wraplength"))), 0)
+        right = toolbar.winfo_rootx() + toolbar.winfo_width()
+        edge = view.metrics_next_button.winfo_rootx() + view.metrics_next_button.winfo_width()
+        self.assertLessEqual(right - edge, 16)
+        self.assertEqual(toolbar.winfo_height(), round(44 * view._ui_scale()))
+        view.metrics_previous_button.invoke()
+        self.assertEqual(view.metrics_period_offset, -1)
+        self.assertEqual(str(view.metrics_next_button.cget("state")), "normal")
+        view.metrics_next_button.invoke()
+        self.assertEqual(view.metrics_period_offset, 0)
+
+    def test_metrics_page_fits_720x600_without_scrolling(self):
+        view = self._view(Mock())
+        today = datetime.now().astimezone().date()
+        daily = {(today - timedelta(days=i)).isoformat(): 1_234_567 for i in range(60)}
+        view.update_usage_metrics(UsageMetrics(total_keystrokes=987_654_321, daily=daily))
+        view.show_page("Metrics")
+        for days in (1, 7, 30):
+            view.metrics_range_buttons[days].invoke()
+            view.metrics_previous_button.invoke()
+            settle_settings_window(view)
+            with self.subTest(days=days):
+                self.assertEqual((view.window.winfo_width(), view.window.winfo_height()), (720, 600))
+                self.assertLessEqual(view.scroll_content.winfo_reqheight(),
+                                     view.scroll_canvas.winfo_height())
+                self.assertFalse(view.scrollbar.winfo_ismapped())
+                rows = {w.winfo_y() // 10 for w in view.metrics_toolbar.winfo_children()
+                        if w.winfo_ismapped()}
+                self.assertEqual(len(rows), 1)
+            view.metrics_next_button.invoke()
+
+
+    def _metrics_at(self, percent):
+        """A Metrics page at ``percent`` text scaling in a fresh 720x600 window."""
+        root = tk.Tk()
+        root.withdraw()
+        # Tk scaling leaks between interpreters here; put both back afterwards.
+        restore = [(interp, float(interp.tk.call("tk", "scaling"))) for interp in (self.root, root)]
+        self.addCleanup(root.destroy)
+        root.tk.call("tk", "scaling", percent / 100 * 96 / 72)
+        view = SettingsWindow(root, AppSettings(), Mock())
+        self.addCleanup(view.close)
+        self.addCleanup(lambda: [interp.tk.call("tk", "scaling", value) for interp, value in restore])
+        today = datetime.now().astimezone().date()
+        daily = {(today - timedelta(days=i)).isoformat(): 1_234_567 for i in range(60)}
+        view.update_usage_metrics(UsageMetrics(total_keystrokes=987_654_321, daily=daily))
+        view.show_page("Metrics")
+        view.window.geometry("720x600")
+        settle_settings_window(view)
+        return view
+
+    @staticmethod
+    def _toolbar_rows(view):
+        groups = (view.metrics_range_control, view.metrics_view_control, view.metrics_period)
+        return len({group.winfo_y() // 10 for group in groups if group.winfo_ismapped()})
+
+    def test_metrics_fit_720x600_at_larger_text_sizes(self):
+        for percent, most_rows in ((112.5, 1), (125, 2)):
+            view = self._metrics_at(percent)
+            for days in (1, 7, 30):
+                view.metrics_range_buttons[days].invoke()
+                view.metrics_previous_button.invoke()
+                settle_settings_window(view)
+                with self.subTest(percent=percent, days=days):
+                    self.assertEqual((view.window.winfo_width(), view.window.winfo_height()),
+                                     (720, 600))
+                    self.assertLessEqual(self._toolbar_rows(view), most_rows)
+                    # Nothing on the toolbar is squeezed or pushed past its edge.
+                    toolbar = view.metrics_toolbar
+                    for group in (view.metrics_range_control, view.metrics_view_control,
+                                  view.metrics_period):
+                        self.assertGreaterEqual(group.winfo_width(), group.winfo_reqwidth())
+                        self.assertLessEqual(group.winfo_x() + group.winfo_width(),
+                                             toolbar.winfo_width())
+                    self.assertFalse(view.scrollbar.winfo_ismapped())
+                    self.assertLessEqual(view.scroll_content.winfo_reqheight(),
+                                         view.scroll_canvas.winfo_height())
+                    # The totals stay side by side.
+                    cells = view.metrics_stat_cells
+                    self.assertEqual(len({cell.winfo_rooty() for cell in cells}), 1)
+                view.metrics_next_button.invoke()
+
+    def test_metrics_toolbar_uses_two_rows_before_three(self):
+        view = self._view(Mock())
+        view.show_page("Metrics")
+        settle_settings_window(view)
+        toolbar = view.metrics_toolbar
+        segments = (view.metrics_range_control.winfo_reqwidth()
+                    + view.metrics_view_control.winfo_reqwidth())
+        for width, layout in ((segments + 40, "two"), (segments - 40, "stack")):
+            with self.subTest(width=width), patch.object(toolbar, "winfo_width", return_value=width):
+                view._layout_metrics_toolbar()
+                self.assertEqual(view._metrics_toolbar_layout[0], layout)
+        with patch.object(toolbar, "winfo_width", return_value=segments + 40):
+            view._layout_metrics_toolbar()
+            self.root.update_idletasks()
+            range_y = view.metrics_range_control.winfo_y()
+            self.assertEqual(view.metrics_view_control.winfo_y(), range_y)
+            self.assertGreater(view.metrics_period.winfo_y(), range_y)
+            self.assertEqual(view.metrics_period.pack_info()["anchor"], "e")
+
+    def test_metrics_segments_are_rounded_with_a_palette_focus_ring(self):
+        from ui_surfaces import RoundedPanel
+        view = self._view(Mock())
+        view.show_page("Metrics")
+        settle_settings_window(view)
+        for control in (view.metrics_range_control, view.metrics_view_control):
+            self.assertIsInstance(control, RoundedPanel)
+            self.assertEqual(control._radius, view._scaled(8))
+            self.assertEqual(control._border, view.BORDER)
+            # The panel hugs its segments rather than Tk's default canvas width.
+            self.assertEqual(control.winfo_width(),
+                             control.content.winfo_reqwidth()
+                             + control._insets[0] + control._insets[2])
+        button = view.metrics_range_buttons[1]
+        self.assertEqual(int(button.cget("highlightthickness")), 1)
+        self.assertEqual(str(button.cget("highlightcolor")), view.FOCUS)
+        width = button.winfo_reqwidth()
+        button.focus_force()
+        button.event_generate("<FocusIn>")
+        self.root.update()
+        self.assertEqual(str(button.cget("relief")), "flat")
+        self.assertEqual(button.winfo_reqwidth(), width)
+        # Unfocused, the ring takes its segment's own fill and disappears.
+        selected = view.metrics_range_buttons[view.metrics_range_days.get()]
+        self.assertEqual(str(selected.cget("highlightbackground")), view.ACCENT)
+        self.assertEqual(str(button.cget("highlightbackground")), view.CARD)
+
+
+    def test_metrics_segments_leave_their_rounded_outline_uncovered(self):
+        from PIL import ImageColor
+        for percent in (100, 125):
+            view = self._metrics_at(percent)
+            for control in (view.metrics_range_control, view.metrics_view_control):
+                width, height = control.winfo_width(), control.winfo_height()
+                face = control._shelf_surface(width, height)
+                content = control.content
+                left, top = content.winfo_x(), content.winfo_y()
+                right, bottom = left + content.winfo_width(), top + content.winfo_height()
+                fill = ImageColor.getrgb(view.CARD)
+
+                def first_edge(steps):
+                    """Walk out from the centre; the first non-fill pixel is the hairline."""
+                    return next(i for i, (x, y) in steps if face.getpixel((x, y)) != fill)
+
+                cx, cy = width // 2, height // 2
+                outline_top = first_edge((y, (cx, y)) for y in range(cy, -1, -1))
+                outline_bottom = first_edge((y, (cx, y)) for y in range(cy, height))
+                outline_left = first_edge((x, (x, cy)) for x in range(cx, -1, -1))
+                outline_right = first_edge((x, (x, cy)) for x in range(cx, width))
+                with self.subTest(percent=percent, control=control):
+                    # The hairline is drawn around the content, never under it.
+                    self.assertLess(outline_top, top)
+                    self.assertGreaterEqual(outline_bottom, bottom)
+                    self.assertLess(outline_left, left)
+                    self.assertGreaterEqual(outline_right, right)
+                    # Each content corner sits on the face's fill, inside the arcs:
+                    # at most a faint antialias fringe, nowhere near the hairline.
+                    hairline = sum(abs(a - b) for a, b in zip(face.getpixel((cx, outline_bottom)), fill))
+                    self.assertGreater(hairline, 20)
+                    for x, y in ((left, top), (right - 1, top),
+                                 (left, bottom - 1), (right - 1, bottom - 1)):
+                        tint = sum(abs(a - b) for a, b in zip(face.getpixel((x, y)), fill))
+                        self.assertLessEqual(tint, 6, (x, y))
+
+
+    def test_two_line_tooltip_fits_the_chart_at_its_floor_height(self):
+        for percent in (100, 125):
+            view = self._metrics_at(percent)
+            canvas = view.metrics_chart
+            floor = max(180, view.fonts["small"].metrics("linespace") * 8)
+            canvas.configure(height=floor)
+            settle_settings_window(view)
+            for index in (0, len(view._metrics_positions) - 1):
+                view._show_metrics_inspection(index)
+                text = canvas.find_withtag("metric-tooltip-text")[0]
+                with self.subTest(percent=percent, index=index):
+                    self.assertEqual(int(canvas.cget("height")), floor)
+                    self.assertGreaterEqual(canvas.itemcget(text, "text").count("\n"), 1)
+                    for tag in ("metric-tooltip", "metric-tooltip-text"):
+                        for item in canvas.find_withtag(tag):
+                            x0, y0, x1, y1 = canvas.bbox(item)
+                            self.assertGreaterEqual(y0, 0)
+                            self.assertLessEqual(y1, canvas.winfo_height())
+                            self.assertGreaterEqual(x0, 0)
+                            self.assertLessEqual(x1, canvas.winfo_width())
+
+
 class SettingsWindowUpdateCardTests(unittest.TestCase):
     def test_preview_error_visibility_changes_release_scrollbar_latch(self):
         view = SettingsWindow.__new__(SettingsWindow)
@@ -541,17 +1269,6 @@ class SettingsWindowUpdateCardTests(unittest.TestCase):
         view._preview_errors.clear()
         view._refresh_preview_error()
         view._invalidate_scrollbar_reflow.assert_called_once_with()
-
-    def test_one_pixel_wraplength_jitter_does_not_reconfigure_label(self) -> None:
-        settings_window = SettingsWindow.__new__(SettingsWindow)
-        label = Mock()
-        label.cget.side_effect = {"wraplength": "381", "padx": "0",
-                                  "borderwidth": "0", "highlightthickness": "0"}.get
-        settings_window.update_status_label = label
-
-        settings_window._on_update_card_configure(SimpleNamespace(width=380))
-
-        label.configure.assert_not_called()
 
 
 class SettingsWindowTkLayoutTests(unittest.TestCase):
@@ -803,7 +1520,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.assertEqual(press("Home"), 0.0)
         self.assertEqual(press("Up"), 0.0)
 
-    def test_native_close_retries_pending_save_and_preserves_window_on_failure(self):
+    def test_native_close_retries_pending_save_and_closes_even_on_failure(self):
         import sys
         if sys.platform != "win32":
             self.skipTest("Windows system close command")
@@ -811,70 +1528,37 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         view.size_percent.set(view.size_percent.get() + 1)
         self.on_save.side_effect = OSError("test save failure")
         chrome = view._window_chrome
-        chrome.user.SendMessageW(chrome.hwnd, 0x112, 0xF060, 0)
-        view.window.update()
-        self.assertTrue(view.window.winfo_exists())
-        self.assertTrue(view._save_failed)
-        self.on_save.side_effect = None
-        chrome.user.SendMessageW(chrome.hwnd, 0x112, 0xF060, 0)
-        self.root.update()
+        with patch("sys.stderr") as err:
+            chrome.user.SendMessageW(chrome.hwnd, 0x112, 0xF060, 0)
+            self.root.update()
+        self.assertTrue(err.write.called)
+        self.assertGreaterEqual(self.on_save.call_count, 1)
         self.assertFalse(view.window.winfo_exists())
-        self.assertGreaterEqual(self.on_save.call_count, 2)
-
-    def test_settings_uses_companion_and_behavior_shelves(self) -> None:
-        texts = self._widget_texts(self.settings_window.columns)
-        self.assertIn("Companion", texts)
-        self.assertIn("Behavior", texts)
-        self.assertIn("Choose the look that follows your outfit.", texts)
-        self.assertIn("Where your typing companion settles in.", texts)
-        self.assertIn("Set how large your cat looks.", texts)
-        self.assertIn("Keep the companion visible as you work.", texts)
-        self.assertIn("Have the companion ready when your day starts.", texts)
-        self.assertNotIn("Keep the cat close, calm, and easy to personalize.", texts)
-        self.assertNotIn("Make it feel like yours.", texts)
 
     def test_metrics_keeps_summary_and_chart_in_one_activity_shelf(self) -> None:
         self.settings_window.active_page.set("Metrics")
         self.settings_window._switch_page()
         self.settings_window.window.update()
-        self.assertEqual(len(self.settings_window.metric_stat_rows), 3)
+        self.assertEqual(len(self.settings_window.metrics_stat_cells), 3)
         self.assertTrue(self.settings_window.metrics_chart.winfo_ismapped())
+        self.assertIs(self.settings_window.metrics_chart.master,
+                      self.settings_window.metrics_activity_content)
 
-    def test_metric_totals_are_big_cards_that_stack_when_narrow(self) -> None:
+    def test_metric_totals_stack_only_when_narrow(self) -> None:
         view = self.settings_window
         view.window.minsize(1, 1)
         view.window.geometry("920x900")
         view.page_buttons["Metrics"].invoke()
         view.window.update()
-        for number in view.metric_stat_values:
+        cells = view.metrics_stat_cells
+        for number in view.metrics_stat_labels.values():
             self.assertEqual(str(number.cget("font")), str(view.fonts["stat"]))
-        self.assertEqual({int(card.grid_info()["column"]) for card in view.metric_stat_rows}, {0, 1, 2})
-        with patch.object(view.metrics_summary, "winfo_width", return_value=160):
+        self.assertEqual([int(cell.grid_info()["column"]) for cell in cells], [0, 2, 4])
+        with patch.object(view.metrics_stats, "winfo_width", return_value=160):
             view._reflow_metric_stats()
-        self.assertEqual({int(card.grid_info()["column"]) for card in view.metric_stat_rows}, {0})
-        self.assertEqual({int(card.grid_info()["row"]) for card in view.metric_stat_rows}, {0, 1, 2})
-
-    def test_rail_collapses_to_icons_when_the_page_would_be_crowded(self) -> None:
-        view = self.settings_window
-        view.window.minsize(1, 1)
-        full = view._rail_expanded_width
-        roomy = full * 2 + view.RAIL_OUTER + 26 + 80
-        view.window.geometry(f"{roomy}x700")
-        view.window.update()
-        self.assertFalse(view.rail_compact)
-        view.window.geometry(f"{full * 2 + view.RAIL_OUTER + 26 - 40}x700")
-        view.window.update()
-        self.assertTrue(view.rail_compact)
-        self.assertLess(view.page_switcher.winfo_width(), full)
-        for label, button in view.page_buttons.items():
-            # Icon only, but the label stays the button's name.
-            self.assertTrue(button._compact)
-            self.assertEqual(button.cget("text"), label)
-            self.assertTrue(button.winfo_ismapped())
-        self.assertLessEqual(view._rail_stage_size, view.page_switcher.content.winfo_width())
-        view.window.geometry(f"{roomy}x700")
-        view.window.update()
-        self.assertFalse(view.rail_compact)
+        self.assertEqual({int(cell.grid_info()["column"]) for cell in cells}, {0})
+        self.assertEqual([int(cell.grid_info()["row"]) for cell in cells], [0, 2, 4])
+        self.assertEqual({str(d.grid_info()["sticky"]) for d in view.metrics_stat_dividers}, {"ew"})
 
     def test_navigation_items_carry_icons(self) -> None:
         for label, button in self.settings_window.page_buttons.items():
@@ -917,10 +1601,9 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             self.assertIn("2025", view.metrics_interval_text.get())
             self.assertIn("2026", view.metrics_interval_text.get())
             for widget in (
-                *view.metric_stat_values,
+                *view.metrics_stat_labels.values(),
                 *view.metrics_range_buttons.values(),
                 *view.metrics_view_buttons.values(),
-                view.metrics_range_label, view.metrics_view_label,
                 view.metrics_interval_label,
                 view.metrics_previous_button, view.metrics_next_button,
             ):
@@ -971,69 +1654,17 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             expected.add(compact if axis_font.measure(full) > gutter_limit else full)
         self.assertEqual(axis_texts, expected)
 
-    def test_wardrobe_heading_owns_the_mix_action(self) -> None:
-        self.assertFalse(self.settings_window.mix_it_up_button.winfo_ismapped())
-        self.settings_window.page_buttons["Wardrobe"].invoke()
-        self.settings_window.window.update()
-        self.assertTrue(self.settings_window.mix_it_up_button.winfo_ismapped())
-        self.assertEqual(
-            self.settings_window.mix_it_up_button.cget("text"),
-            "Mix it up",
-        )
-
-    def test_page_headings_and_save_feedback_fit_narrow_high_dpi_windows(self) -> None:
-        self.root.tk.call("tk", "scaling", 2.5)
-        view = SettingsWindow(self.root, AppSettings(), Mock())
-        self.addCleanup(view.close)
-        view.window.minsize(1, 1)
-        for width in (600, 620):
-            for _ in range(2):
-                view.window.geometry(f"{width}x600")
-                view.window.update()
-            for page in ("Wardrobe", "Achievements"):
-                view.page_buttons[page].invoke()
-                for status in ("", "Saved!", "Couldn't save this change. Try again."):
-                    view.save_status.set(status)
-                    view.window.update()
-                    widgets = [view.page_heading_label]
-                    if page == "Wardrobe":
-                        widgets.append(view.mix_it_up_button)
-                    if status:
-                        widgets.append(view.save_status_surface)
-                        self.assertTrue(view.save_status_surface.winfo_ismapped())
-                        self.assertGreaterEqual(view.save_status_label.winfo_width(),
-                                                view.save_status_label.winfo_reqwidth())
-                    else:
-                        self.assertFalse(view.save_status_surface.winfo_ismapped())
-                    for widget in widgets:
-                        with self.subTest(width=width, page=page, status=status, widget=widget):
-                            self.assertGreaterEqual(widget.winfo_rootx(), view.page_heading.winfo_rootx())
-                            self.assertLessEqual(widget.winfo_rootx() + widget.winfo_reqwidth(),
-                                                 view.page_heading.winfo_rootx() + view.page_heading.winfo_width())
-                            self.assertGreaterEqual(widget.winfo_width(), widget.winfo_reqwidth())
-                    if page == "Wardrobe":
-                        button = view.mix_it_up_button
-                        text = next(item for item in button.find_all() if button.type(item) == "text")
-                        left, top, right, bottom = button.bbox(text)
-                        self.assertGreaterEqual(left, 0)
-                        self.assertGreaterEqual(top, 0)
-                        self.assertLessEqual(right, button.winfo_width())
-                        self.assertLessEqual(bottom, button.winfo_height())
-                        # Narrow fonts may keep the action beside the title;
-                        # wider ones stack it underneath. Either way the two
-                        # must not overlap.
-                        label = view.page_heading_label
-                        below = button.winfo_rooty() >= label.winfo_rooty() + label.winfo_height()
-                        beside = button.winfo_rootx() >= label.winfo_rootx() + label.winfo_width()
-                        self.assertTrue(below or beside)
-
     def test_settings_rows_keep_controls_on_the_right(self) -> None:
         self.settings_window.active_page.set("Settings")
         self.settings_window._switch_page()
         self.settings_window.window.update_idletasks()
-        self.assertLess(
-            self.settings_window.cat_style_control.winfo_rootx(),
-            self.settings_window.columns.winfo_rootx() + self.settings_window.columns.winfo_width(),
+        menu = self.settings_window.cat_style_menu
+        row = menu.master.master
+        label = row._cat_parts[0]
+        self.assertGreater(menu.winfo_rootx(), label.winfo_rootx() + label.winfo_width())
+        self.assertLessEqual(
+            menu.winfo_rootx() + menu.winfo_width(),
+            row.winfo_rootx() + row.winfo_width(),
         )
 
     def test_settings_sliders_align_with_their_labels_at_wide_width(self) -> None:
@@ -1045,39 +1676,37 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
                 yield child
                 yield from descendants(child)
 
-        widgets = list(descendants(self.settings_window.cat_style_content))
+        widgets = list(descendants(self.settings_window.columns))
         scales = [widget for widget in widgets if isinstance(widget, CatScale)]
-        self.assertEqual(len(scales), 2)
-        for title, scale in zip(("Preview scale", "Hang around"), scales):
+        self.assertEqual(len(scales), 3)
+        for title, scale in zip(("Cat size", "Hang around", "Play cat sounds"), scales):
             label = next(widget for widget in widgets
                          if isinstance(widget, tk.Label) and widget.cget("text") == title)
+            row = label.master.master
             with self.subTest(title=title):
                 self.assertGreater(scale.winfo_rootx(), label.winfo_rootx() + label.winfo_width())
-                self.assertLess(scale.winfo_rooty(), label.winfo_rooty() + label.master.winfo_height())
+                self.assertGreaterEqual(scale.winfo_rooty(), row.winfo_rooty())
+                self.assertLessEqual(scale.winfo_rooty() + scale.winfo_height(),
+                                     row.winfo_rooty() + row.winfo_height())
 
     def test_narrow_settings_rows_keep_controls_inside_the_shelf(self) -> None:
-        self.settings_window.window.minsize(1, 1)
-        self.settings_window.window.geometry("600x600")
-        self.settings_window.window.update()
-        shelf = self.settings_window.cat_style_content
-        controls = (self.settings_window.cat_style_control,
-                    self.settings_window.placement_control,
-                    self.settings_window.enabled_toggle.switch,
-                    self.settings_window.animations_toggle.switch,
-                    self.settings_window.launch_at_startup_toggle.switch)
+        view = self.settings_window
+        view.window.minsize(1, 1)
+        view.window.geometry("600x600")
+        view.window.update()
+        controls = (view.cat_style_menu, view.placement_control,
+                    view.size_scale, view.hold_scale, view.sound_volume_scale,
+                    view.enabled_toggle.switch, view.animations_toggle.switch,
+                    view.launch_at_startup_toggle.switch, view.sounds_toggle.switch)
         for control in controls:
+            shelf = control
+            while not isinstance(shelf.master, RoundedPanel):
+                shelf = shelf.master
             with self.subTest(control=control):
                 self.assertGreaterEqual(control.winfo_rootx(), shelf.winfo_rootx())
                 self.assertLessEqual(control.winfo_rootx() + control.winfo_width(),
                                      shelf.winfo_rootx() + shelf.winfo_width())
                 self.assertGreaterEqual(control.winfo_width(), control.winfo_reqwidth())
-
-        for control in (self.settings_window.check_for_updates_button,
-                        self.settings_window.open_release_page_button):
-            with self.subTest(control=control):
-                self.assertGreaterEqual(control.winfo_width(), control.winfo_reqwidth())
-                self.assertLessEqual(control.winfo_rootx() + control.winfo_width(),
-                                     shelf.winfo_rootx() + shelf.winfo_width())
 
     def test_scaled_narrow_settings_keep_choices_and_copy_reachable(self) -> None:
         self.root.tk.call("tk", "scaling", 2.5)
@@ -1098,42 +1727,38 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             view.window.geometry(f"{width}x600")
             view.window.update()
             self.assertEqual(view.window.winfo_width(), width)
-            content = view.cat_style_content
-            labels = [child for child in descendants(content)
-                      if isinstance(child, tk.Label) and child.winfo_ismapped()]
-            for widget in (*view.cat_style_buttons.values(), *labels):
-                with self.subTest(width=width, widget=widget):
-                    self.assertGreaterEqual(widget.winfo_rootx(), content.winfo_rootx())
-                    self.assertLessEqual(widget.winfo_rootx() + widget.winfo_reqwidth(),
-                                         content.winfo_rootx() + content.winfo_width())
-                    self.assertGreaterEqual(widget.winfo_width(), widget.winfo_reqwidth())
-            for choice in view.cat_style_buttons.values():
-                visible = False
-                for step in range(41):
-                    view.scroll_canvas.yview_moveto(step / 40)
-                    view.window.update()
-                    top = view.scroll_canvas.winfo_rooty()
-                    bottom = top + view.scroll_canvas.winfo_height()
-                    if top <= choice.winfo_rooty() and (
-                        choice.winfo_rooty() + choice.winfo_height() <= bottom
-                    ):
-                        visible = True
-                        break
-                self.assertTrue(visible, choice.cget("text"))
+            # Rows too narrow for label and controls side by side stack them,
+            # so every label and control stays whole inside its panel.
+            for row in view.settings_rows:
+                panel = row.master
+                widgets = [child for child in descendants(row)
+                           if child.winfo_ismapped() and not isinstance(child, tk.Frame)]
+                for widget in widgets:
+                    with self.subTest(width=width, widget=widget):
+                        self.assertGreaterEqual(widget.winfo_rootx(), panel.winfo_rootx())
+                        self.assertLessEqual(widget.winfo_rootx() + widget.winfo_width(),
+                                             panel.winfo_rootx() + panel.winfo_width())
+                        self.assertGreaterEqual(widget.winfo_width(), widget.winfo_reqwidth())
+                        self.assertGreaterEqual(widget.winfo_rooty(), row.winfo_rooty())
+                        self.assertLessEqual(widget.winfo_rooty() + widget.winfo_height(),
+                                             row.winfo_rooty() + row.winfo_height())
+            last = view.sound_volume_scale
+            visible = False
+            for step in range(41):
+                view.scroll_canvas.yview_moveto(step / 40)
+                view.window.update()
+                top = view.scroll_canvas.winfo_rooty()
+                bottom = top + view.scroll_canvas.winfo_height()
+                if top <= last.winfo_rooty() and last.winfo_rooty() + last.winfo_height() <= bottom:
+                    visible = True
+                    break
+            self.assertTrue(visible)
 
-            for button in (view.placement_control, view.check_for_updates_button,
-                           view.open_release_page_button):
+            for button in (view.placement_control, view.cat_style_menu):
                 with self.subTest(width=width, button=button.cget("text")):
                     text_bounds = button.bbox("all")
-                    self.assertLessEqual(button.winfo_rootx() + button.winfo_width(),
-                                         content.winfo_rootx() + content.winfo_width())
-                    self.assertGreaterEqual(button.winfo_width(), button.winfo_reqwidth())
                     self.assertGreaterEqual(text_bounds[0], 0)
                     self.assertLessEqual(text_bounds[2], button.winfo_width())
-
-        view.window.geometry("1200x600")
-        view.window.update()
-        self.assertEqual(view.cat_style_buttons["Mushroom"].grid_info()["column"], 1)
 
     def test_setting_action_text_fits_its_face_at_default_and_large_scaling(self) -> None:
         def assert_text_fits(button):
@@ -1172,57 +1797,24 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             with self.subTest(placement=placement, scale="large"):
                 assert_text_fits(scaled.placement_control)
         for checking in (True, False):
-            scaled.set_update_status("Checking for updates…" if checking else "Ready", checking)
+            scaled.set_update_status("Checking for updates…" if checking
+                                     else "Cat Type 9.9.9 is available.", checking)
             scaled.window.update()
-            for button in (scaled.check_for_updates_button, scaled.open_release_page_button):
+            links = [scaled.footer_update_link]
+            if scaled.footer_release_link.winfo_manager():
+                links.append(scaled.footer_release_link)
+            self.assertEqual(len(links), 1 if checking else 2)
+            for button in links:
                 with self.subTest(button=button.cget("text"), checking=checking):
                     assert_text_fits(button)
-        for granted, attempted in ((False, False), (False, True), (True, True)):
-            scaled.set_input_monitoring_status(granted, request_attempted=attempted)
+        for attempted in (False, True):
+            scaled.set_input_monitoring_status(False, request_attempted=attempted)
             scaled.window.update()
             with self.subTest(button=scaled.input_monitoring_button.cget("text")):
                 assert_text_fits(scaled.input_monitoring_button)
-        for _ in range(2):
-            scaled._toggle_privacy_details()
-            scaled.window.update()
-            with self.subTest(button=scaled.privacy_details_button.cget("text")):
-                assert_text_fits(scaled.privacy_details_button)
-
-    def test_settings_page_matches_companion_studio_shelf_layout(self) -> None:
-        self.settings_window.active_page.set("Settings")
-        self.settings_window._switch_page()
-        self.settings_window.window.update_idletasks()
-
-        self.assertEqual(
-            tuple(self.settings_window.settings_shelf_titles),
-            ("Companion", "Behavior", "Updates"),
-        )
-        self.assertTrue(
-            all(
-                shelf.master is self.settings_window.columns
-                for shelf in self.settings_window.settings_shelves
-            )
-        )
-        self.assertFalse(self.settings_window.preview_canvas.winfo_ismapped())
-        self.assertNotIn(
-            "All-time keystrokes",
-            self._widget_texts(self.settings_window.columns),
-        )
-
-        texts = self._widget_texts(self.settings_window.columns)
-        self.assertIn("Choose the look that follows your outfit.", texts)
-        self.assertIn("Where your typing companion settles in.", texts)
-        self.assertIn("How long the cat stays after typing.", texts)
-
-    def test_settings_placement_control_uses_the_shared_soft_pill(self) -> None:
-        self.assertIsInstance(self.settings_window.placement_control, RoundedAction)
-
-    def test_settings_slider_values_use_shared_pill_badges(self) -> None:
-        self.assertTrue(self.settings_window._slider_value_badges)
-        self.assertTrue(
-            all(isinstance(badge, RoundedBadge)
-                for badge in self.settings_window._slider_value_badges)
-        )
+        scaled.set_input_monitoring_status(True)
+        scaled.window.update()
+        assert_text_fits(scaled.input_monitoring_badge)
 
     def test_settings_uses_only_functional_copy_and_starts_with_switcher(
         self,
@@ -1265,51 +1857,33 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             "Settings",
             "Metrics",
             "Wardrobe",
-            "Achievements",
-            "Companion",
-            "Behavior",
             "Cat style",
-            "Choose the look that follows your outfit.",
-            "Updates",
-            "Activity",
+            "Cat size",
+            "\u200a".join("COMPANION"),
+            "\u200a".join("APPEARANCE"),
+            "\u200a".join("TIMING & SOUND"),
+            "\u200a".join("KEYSTROKES"),
+            "\u200a".join("ACTIVITY"),
+            "ⓘ",
             "Above · right",
             "All time",
-            "All-time keystrokes",
-            "Allie",
-            "Leo",
-            "Close",
-            "Peanut",
             "Check for updates",
             "Columns",
             "Favorite spot",
-            "Where your typing companion settles in.",
-            "Donut",
-            "Mushroom",
             "Hang around",
-            "How long the cat stays after typing.",
             "Last 7 days",
             "Line",
             "Mix it up",
-            "Next →",
+            "›",
             "Open release page",
-            "Preview scale",
-            "Set how large your cat looks.",
-            "Range",
-            "Ready to check.",
-            "Retry",
             "Retry previews",
             "Show my cat while I type",
-            "Keep the companion visible as you work.",
+            "Play cat sounds",
             "Animate my cat",
-            "Blinks, stomps, and item effects like dragon fire.",
             "Start Cat Type when I sign in",
-            "Have the companion ready when your day starts.",
             "Today",
-            "Maru",
-            f"Version {APP_VERSION}" + (" · Beta" if IS_BETA_BUILD else ""),
-            "View",
-            "keystrokes",
-            "← Previous",
+            f"· v{APP_VERSION}" + (" · Beta" if IS_BETA_BUILD else ""),
+            "‹",
         }
 
         self.assertTrue(filler_copy.isdisjoint(texts))
@@ -1322,34 +1896,17 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             self.settings_window.page_switcher.master,
             self.settings_window.scroll_host,
         )
-        self.assertIs(
-            self.settings_window.preview_canvas.master,
-            self.settings_window.cat_style_content,
-        )
+        self.assertFalse(hasattr(self.settings_window, "preview_canvas"))
         self.assertFalse(hasattr(self.settings_window, "hero"))
 
     def test_companion_studio_shell_puts_preview_in_the_rail(self) -> None:
-        rail = self.settings_window.page_switcher
-        self.assertIs(self.settings_window.rail_preview.master, rail.content)
+        rail = self.settings_window.rail_content
+        self.assertIs(rail.master, self.settings_window.page_switcher)
+        self.assertIs(self.settings_window.rail_preview.master, rail)
         # The cat stage stands alone: no brand title or subtitle under it.
         self.assertFalse(hasattr(self.settings_window, "rail_brand_title"))
         self.assertFalse(hasattr(self.settings_window, "rail_brand_subtitle"))
         self.assertFalse(hasattr(self.settings_window, "companion_header"))
-
-    def test_rail_preview_is_a_large_square_stage_above_the_navigation(self) -> None:
-        self.settings_window.window.geometry("920x800")
-        self.settings_window.window.update()
-        preview = self.settings_window.rail_preview
-        width, height = int(preview.cget("width")), int(preview.cget("height"))
-        self.assertEqual(width, height)
-        # Fonts differ by platform, so measure against the nav pills the
-        # stage spans rather than a fixed pixel size.
-        pill_width = next(iter(self.settings_window.page_buttons.values()))._size[0]
-        self.assertEqual(width, self.settings_window._rail_stage_max)
-        self.assertGreaterEqual(width, pill_width)
-        self.assertGreaterEqual(width, 120)
-        nav = next(iter(self.settings_window.page_buttons.values())).master
-        self.assertGreater(int(nav.grid_info()["row"]), int(preview.grid_info()["row"]))
 
     def test_rail_preview_stays_in_view_while_the_page_scrolls(self) -> None:
         self.settings_window.window.geometry("920x600")
@@ -1360,24 +1917,16 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.settings_window.window.update()
         self.assertEqual(preview.winfo_rooty(), before)
 
-    def test_short_window_shrinks_the_stage_to_keep_navigation_visible(self) -> None:
+    def test_minimum_window_keeps_the_stage_above_every_nav_row(self) -> None:
         view = self.settings_window
-        view.window.minsize(1, 1)
-        view.window.geometry("700x800")
-        view.window.update()
-        # Derive the height from the rail's own metrics, which vary by
-        # platform: room for a stage halfway between its minimum and maximum.
-        chrome_height = view.window.winfo_height() - view.scroll_host.winfo_height()
-        rail_without_stage = (view.page_switcher.content.winfo_reqheight()
-                              - int(view.rail_preview.cget("height")))
-        host_height = (rail_without_stage + 24 + 18 + view.page_switcher._padding * 2
-                       + (view._rail_stage_min + view._rail_stage_max) // 2)
-        view.window.geometry(f"700x{host_height + chrome_height}")
+        view.window.geometry(f"{view.MIN_WIDTH}x{view.MIN_HEIGHT}")
         view.window.update()
         view.window.update()
-        self.assertLess(int(view.rail_preview.cget("width")), view._rail_stage_max)
-        self.assertGreaterEqual(int(view.rail_preview.cget("width")), view._rail_stage_min)
-        last_tab = view.page_buttons["Achievements"]
+        preview = view.rail_preview
+        nav = next(iter(view.page_buttons.values())).master
+        self.assertGreater(int(nav.grid_info()["row"]), int(preview.grid_info()["row"]))
+        self.assertEqual(int(preview.cget("height")), view.RAIL_STAGE_HEIGHT)
+        last_tab = view.page_buttons["Wardrobe"]
         self.assertLessEqual(
             last_tab.winfo_rooty() + last_tab.winfo_height(),
             view.scroll_host.winfo_rooty() + view.scroll_host.winfo_height(),
@@ -1389,7 +1938,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.settings_window.window.update_idletasks()
         self.assertLessEqual(
             next(iter(widths)),
-            self.settings_window.page_switcher.content.winfo_width() - 8,
+            self.settings_window.rail_preview.winfo_width(),
         )
 
     def test_page_content_starts_in_the_main_host(self) -> None:
@@ -1532,11 +2081,12 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             bounds[3] - bounds[1],
             measured_content_heights,
         )
-        self.assertGreater(
-            bounds[3] - bounds[1],
-            fitted_window.scroll_canvas.winfo_height(),
+        # The compact Settings page can now fit outright; the scrollbar
+        # shows exactly when the measured content still overflows.
+        self.assertEqual(
+            bounds[3] - bounds[1] > fitted_window.scroll_canvas.winfo_height(),
+            bool(fitted_window.scrollbar.winfo_ismapped()),
         )
-        self.assertTrue(fitted_window.scrollbar.winfo_ismapped())
 
     def test_opening_remeasures_after_scrollbar_changes_layout_mode(
         self,
@@ -1554,9 +2104,8 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
                 Mock(),
             )
             self.addCleanup(fitted_window.close)
-            fitted_window.settings_shelves[0].pack_forget()
-            for card in fitted_window.settings_shelves[1:]:
-                card.pack_forget()
+            for section in fitted_window.columns.winfo_children():
+                section.pack_forget()
             # Give the remeasure pass enough virtual screen height to hide
             # the scrollbar after the content grows; native runner displays
             # otherwise disagree about the available desktop height.
@@ -1612,29 +2161,31 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
                 content_height + non_scroll_height,
             )
 
-    def test_updates_card_shows_version_status_and_invokes_callback_once(
+    def test_footer_shows_version_status_and_invokes_callbacks_once(
         self,
     ) -> None:
         self.assertEqual(
-            self.settings_window.update_version_label.cget("text"),
-            f"Version {APP_VERSION}" + (" · Beta" if IS_BETA_BUILD else ""),
+            self.settings_window.footer_version_label.cget("text"),
+            f"· v{APP_VERSION}" + (" · Beta" if IS_BETA_BUILD else ""),
         )
         self.assertEqual(
             self.settings_window.update_status_text.get(),
             "Ready to check.",
         )
         self.assertEqual(
-            self.settings_window.check_for_updates_button.cget("text"),
+            self.settings_window.footer_update_link.cget("text"),
             "Check for updates",
         )
 
-        self.settings_window.check_for_updates_button.invoke()
-        self.settings_window.open_release_page_button.invoke()
+        self.settings_window.footer_update_link.invoke()
+        self.settings_window.set_update_status("Cat Type 9.9.9 is available.")
+        self.assertTrue(self.settings_window.footer_release_link.winfo_manager())
+        self.settings_window.footer_release_link.invoke()
 
         self.on_check_for_updates.assert_called_once_with()
         self.on_open_release_page.assert_called_once_with()
 
-    def test_macos_updates_card_keeps_direct_download_controls(self) -> None:
+    def test_macos_footer_keeps_direct_download_controls(self) -> None:
         macos_window = SettingsWindow(
             self.root,
             AppSettings(),
@@ -1653,8 +2204,10 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             macos_window.launch_at_startup_toggle.winfo_manager(),
             "pack",
         )
-        macos_window.check_for_updates_button.invoke()
-        macos_window.open_release_page_button.invoke()
+        macos_window.set_update_status("Cat Type 9.9.9 is available.")
+        self.assertTrue(macos_window.footer_release_link.winfo_manager())
+        macos_window.footer_update_link.invoke()
+        macos_window.footer_release_link.invoke()
         self.on_check_for_updates.assert_called_once_with()
         self.on_open_release_page.assert_called_once_with()
 
@@ -1672,12 +2225,12 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
 
         texts = self._widget_texts(macos_window.window)
         self.assertIn(
-            "Your cat needs Input Monitoring to notice your typing.",
+            "Your cat needs this to notice your typing.",
             texts,
         )
         self.assertEqual(
             macos_window.input_monitoring_button.cget("text"),
-            "Set Up Input Monitoring…",
+            "Set Up…",
         )
 
         macos_window.input_monitoring_button.invoke()
@@ -1694,87 +2247,80 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.assertEqual(open_guide.call_count, 2)
 
         macos_window.set_input_monitoring_status(True)
-        self.assertEqual(
-            macos_window.input_monitoring_button.cget("text"),
-            "Input Monitoring On",
-        )
+        self.assertEqual(macos_window.input_monitoring_badge.cget("text"), "On")
         macos_window.input_monitoring_button.invoke()
         self.assertEqual(open_guide.call_count, 2)
 
-    def test_macos_privacy_explanation_toggles_from_details_button(
-        self,
-    ) -> None:
-        macos_window = SettingsWindow(
-            self.root,
-            AppSettings(enabled=False),
-            Mock(),
-            requires_input_monitoring=True,
-        )
-        self.addCleanup(macos_window.close)
-
-        self.assertEqual(macos_window.privacy_explanation.winfo_manager(), "")
-        self.assertEqual(
-            macos_window.privacy_details_button.cget("text"),
-            "Privacy details",
-        )
-
-        macos_window.privacy_details_button.invoke()
-        macos_window.window.update_idletasks()
-
-        self.assertEqual(
-            macos_window.privacy_explanation.winfo_manager(),
-            "pack",
-        )
-        self.assertEqual(
-            macos_window.privacy_details_button.cget("text"),
-            "Hide privacy details",
-        )
-
-        macos_window.privacy_details_button.invoke()
-        macos_window.window.update_idletasks()
-
-        self.assertEqual(macos_window.privacy_explanation.winfo_manager(), "")
-
-    def test_update_state_drives_button_label_style_and_state(self) -> None:
+    def test_update_state_drives_the_footer_link(self) -> None:
+        link = self.settings_window.footer_update_link
+        release = self.settings_window.footer_release_link
         cases = [
-            (UpdateUiState("idle", "Cat Type is up to date."), "Check for updates", "normal", False),
-            (UpdateUiState("checking", "Checking for updates…"), "Check for updates", "disabled", False),
+            # state, link text, link state, release link shown
+            (UpdateUiState("idle", "Ready to check for updates."), "Check for updates", "normal", False),
+            (UpdateUiState("checking", "Checking for updates…"), "Checking for updates…", "disabled", False),
             (UpdateUiState("available", "Cat Type 1.1.0 is available.", "1.1.0"), "Update to 1.1.0", "normal", True),
-            (UpdateUiState("downloading", "Downloading update… 42%", "1.1.0"), "Updating…", "disabled", False),
-            (UpdateUiState("ready", "Cat Type 1.1.0 is ready. Restart to finish updating.", "1.1.0"), "Restart to update", "normal", True),
-            (UpdateUiState("idle", "Cat Type is up to date."), "Check for updates", "normal", False),
+            (UpdateUiState("downloading", "Downloading update… 42%", "1.1.0"), "Downloading update… 42%", "disabled", False),
+            (UpdateUiState("ready", "Cat Type 1.1.0 is ready. Restart to finish updating.", "1.1.0"), "Restart to update", "normal", False),
+            (UpdateUiState("idle", "Ready to check for updates."), "Check for updates", "normal", False),
         ]
-        button = self.settings_window.check_for_updates_button
-        for state, label, enabled, accent in cases:
-            with self.subTest(phase=state.phase, label=label):
+        for state, text, enabled, offers_release in cases:
+            with self.subTest(phase=state.phase, text=text):
                 self.settings_window.set_update_state(state)
 
                 self.assertEqual(self.settings_window.update_status_text.get(), state.status)
-                self.assertEqual(button.cget("text"), label)
-                self.assertEqual(str(button.cget("state")), enabled)
-                self.assertEqual(button._fill == BUTTON_ACCENT, accent)
+                self.assertEqual(link.cget("text"), text)
+                self.assertEqual(str(link.cget("state")), enabled)
+                self.assertEqual(bool(release.winfo_manager()), offers_release)
 
+    def test_failed_download_says_so_on_the_link(self) -> None:
         self.settings_window.set_update_state(
-            UpdateUiState("available", "Cat Type 1.1.0 is available.", "1.1.0")
-        )
-        button.invoke()
-        self.on_check_for_updates.assert_called_once_with()
+            UpdateUiState("downloading", "Downloading update… 40%", "1.1.0"))
+        self.settings_window.set_update_state(
+            UpdateUiState("available", "Update failed: checksum mismatch", "1.1.0"))
 
-    def test_download_progress_updates_text_without_restyling_the_button(self) -> None:
-        downloading = UpdateUiState("downloading", "Downloading update… 1%", "1.1.0")
-        self.settings_window.set_update_state(downloading)
-        button = self.settings_window.check_for_updates_button
+        link = self.settings_window.footer_update_link
+        self.assertEqual(link.cget("text"), "Update failed. Try again")
+        self.assertEqual(str(link.cget("state")), "normal")
+        self.assertEqual(self.settings_window.update_status_text.get(),
+                         "Update failed: checksum mismatch")
 
-        with patch.object(button, "configure", wraps=button.configure) as configure:
+    def test_footer_link_runs_the_primary_update_action(self) -> None:
+        link = self.settings_window.footer_update_link
+        for state in (
+            UpdateUiState("available", "Cat Type 1.1.0 is available.", "1.1.0"),
+            UpdateUiState("ready", "Cat Type 1.1.0 is ready. Restart to finish updating.", "1.1.0"),
+        ):
+            with self.subTest(phase=state.phase):
+                self.on_check_for_updates.reset_mock()
+                self.settings_window.set_update_state(state)
+                link.invoke()
+                self.on_check_for_updates.assert_called_once_with()
+
+    def test_offers_and_progress_never_fade_back_to_check_for_updates(self) -> None:
+        with patch.object(self.settings_window.window, "after") as after:
+            for state in (
+                UpdateUiState("available", "Cat Type 1.1.0 is available.", "1.1.0"),
+                UpdateUiState("downloading", "Downloading update… 1%", "1.1.0"),
+                UpdateUiState("downloading", "Downloading update… 2%", "1.1.0"),
+                UpdateUiState("ready", "Cat Type 1.1.0 is ready. Restart to finish updating.", "1.1.0"),
+            ):
+                self.settings_window.set_update_state(state)
             self.settings_window.set_update_state(
-                UpdateUiState("downloading", "Downloading update… 2%", "1.1.0")
-            )
+                UpdateUiState("idle", "Update failed: network down"))
+        fades = [c for c in after.call_args_list if c.args[0] == 5000]
+        self.assertEqual(len(fades), 1)
 
-        self.assertEqual(
-            self.settings_window.update_status_text.get(), "Downloading update… 2%"
-        )
-        styled = [c for c in configure.call_args_list if "style" in c.kwargs or "text" in c.kwargs]
-        self.assertEqual(styled, [])
+    def test_same_phase_rewording_leaves_the_link_alone(self) -> None:
+        ready = "Cat Type 1.1.0 is ready. Restart to finish updating."
+        self.settings_window.set_update_state(UpdateUiState("ready", ready, "1.1.0"))
+        link = self.settings_window.footer_update_link
+
+        with patch.object(link, "configure", wraps=link.configure) as configure:
+            self.settings_window.set_update_state(
+                UpdateUiState("ready", ready + " ", "1.1.0"))
+
+        self.assertEqual(configure.call_args_list, [])
+        self.assertEqual(link.cget("text"), "Restart to update")
 
     def test_update_state_given_at_construction_is_shown(self) -> None:
         view = SettingsWindow(
@@ -1788,13 +2334,13 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         )
         self.addCleanup(view.close)
 
-        self.assertEqual(view.check_for_updates_button.cget("text"), "Restart to update")
+        self.assertEqual(view.footer_update_link.cget("text"), "Restart to update")
         self.assertEqual(
             view.update_status_text.get(),
             "Cat Type 1.1.0 is ready. Restart to finish updating.",
         )
 
-    def test_update_status_changes_live_and_disables_button_while_checking(
+    def test_update_status_changes_live_and_disables_link_while_checking(
         self,
     ) -> None:
         self.settings_window.set_update_status(
@@ -1807,12 +2353,8 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             "Checking for updates…",
         )
         self.assertEqual(
-            str(self.settings_window.check_for_updates_button.cget("state")),
+            str(self.settings_window.footer_update_link.cget("state")),
             "disabled",
-        )
-        self.assertEqual(
-            str(self.settings_window.check_for_updates_button.cget("cursor")),
-            "arrow",
         )
 
         self.settings_window.set_update_status("Cat Type is up to date.")
@@ -1822,19 +2364,12 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             "Cat Type is up to date.",
         )
         self.assertEqual(
-            str(self.settings_window.check_for_updates_button.cget("state")),
+            str(self.settings_window.footer_update_link.cget("state")),
             "normal",
         )
-        self.assertEqual(
-            str(self.settings_window.check_for_updates_button.cget("cursor")),
-            "arrow",
-        )
 
-    def test_persistent_keystroke_counter_is_visible_and_updates_live(self) -> None:
-        self.assertEqual(
-            self.settings_window.keystroke_count_title.cget("text"),
-            "All-time keystrokes",
-        )
+    def test_persistent_keystroke_counter_updates_live(self) -> None:
+        self.assertFalse(hasattr(self.settings_window, "keystroke_count_title"))
         self.assertEqual(
             self.settings_window.keystroke_count_text.get(),
             "1,234",
@@ -1891,10 +2426,8 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             self.settings_window.ACCENT,
         )
         self.assertEqual(
-            self.settings_window.metrics_range_buttons[1].cget(
-                "highlightbackground"
-            ),
-            self.settings_window.FOCUS,
+            self.settings_window.metrics_range_buttons[1].cget("foreground"),
+            self.settings_window.ACCENT_DARK,
         )
 
         self.settings_window.metrics_range_days.set(30)
@@ -1924,14 +2457,6 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.assertEqual(
             set(self.settings_window.metrics_view_buttons),
             {"line", "columns"},
-        )
-        self.assertEqual(
-            self.settings_window.metrics_range_label.cget("text"),
-            "Range",
-        )
-        self.assertEqual(
-            self.settings_window.metrics_view_label.cget("text"),
-            "View",
         )
         self.assertTrue(self.settings_window.metrics_interval_text.get())
         line_ids = self.settings_window.metrics_chart.find_withtag(
@@ -2402,11 +2927,14 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.settings_window.window.minsize(1, 1)
         self.settings_window.window.geometry("600x480")
         self.settings_window.window.update()
+        self.settings_window.set_update_status("Cat Type 9.9.9 is available.")
+        self.settings_window.window.update()
         buttons = [
             button
-            for button in self.settings_window.footer_buttons.winfo_children()
+            for button in self.settings_window.footer.winfo_children()
             if button.winfo_ismapped()
         ]
+        self.assertEqual(len(buttons), 3)
 
         for button in buttons:
             with self.subTest(button=button.cget("text")):
@@ -2432,17 +2960,17 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.settings_window.window.update()
 
         self.assertEqual(self.settings_window._layout_mode, "narrow")
-        self.assertTrue(
-            all(shelf.master is self.settings_window.columns
-                for shelf in self.settings_window.settings_shelves)
-        )
-        self.assertFalse(self.settings_window.preview_canvas.winfo_ismapped())
+        panels = [child for child in self.settings_window.columns.winfo_children()
+                  if isinstance(child, RoundedPanel)]
+        self.assertEqual(len(panels), 3)
+        self.assertEqual(len({panel.winfo_rootx() for panel in panels}), 1)
+        self.assertFalse(hasattr(self.settings_window, "preview_canvas"))
         self.assertFalse(hasattr(self.settings_window, "hero_headline"))
 
-    def test_narrow_layout_can_scroll_to_every_cat_style_choice(self) -> None:
+    def test_narrow_layout_can_scroll_to_the_last_setting(self) -> None:
         self.settings_window.window.geometry("700x480")
         self.settings_window.window.update()
-        last_button = self.settings_window.cat_style_buttons["Allie"]
+        last_control = self.settings_window.sound_volume_scale
         fully_visible = False
         for step in range(21):
             self.settings_window.scroll_canvas.yview_moveto(step / 20)
@@ -2451,9 +2979,9 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             viewport_bottom = (
                 viewport_top + self.settings_window.scroll_canvas.winfo_height()
             )
-            button_top = last_button.winfo_rooty()
-            button_bottom = button_top + last_button.winfo_height()
-            if button_top >= viewport_top and button_bottom <= viewport_bottom:
+            control_top = last_control.winfo_rooty()
+            control_bottom = control_top + last_control.winfo_height()
+            if control_top >= viewport_top and control_bottom <= viewport_bottom:
                 fully_visible = True
                 break
         self.assertTrue(fully_visible)
@@ -2463,11 +2991,11 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.settings_window.window.update()
 
         self.assertEqual(self.settings_window._layout_mode, "wide")
-        self.assertTrue(
-            all(shelf.master is self.settings_window.columns
-                for shelf in self.settings_window.settings_shelves)
-        )
-        self.assertFalse(self.settings_window.preview_canvas.winfo_ismapped())
+        panels = [child for child in self.settings_window.columns.winfo_children()
+                  if isinstance(child, RoundedPanel)]
+        self.assertEqual(len(panels), 3)
+        self.assertEqual(len({panel.winfo_rootx() for panel in panels}), 1)
+        self.assertFalse(hasattr(self.settings_window, "preview_canvas"))
 
     def test_shelf_content_fits_when_window_is_resized(self) -> None:
         from settings_window import RoundedPanel
@@ -2476,73 +3004,37 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             self.settings_window.window.minsize(1, 1)
             self.settings_window.window.geometry(f"{width}x600")
             self.settings_window.window.update()
-            for shelf in self.settings_window.settings_shelves:
+            for shelf in self.settings_window.columns.winfo_children():
                 if isinstance(shelf, RoundedPanel):
                     with self.subTest(width=width, shelf=shelf):
                         self.assertLessEqual(
                             shelf.content.winfo_x() + shelf.content.winfo_width(),
-                            shelf.winfo_width() - shelf._padding,
+                            shelf.winfo_width() - shelf._insets[2],
                         )
 
     def test_rounded_shelf_reuses_image_when_geometry_is_unchanged(self) -> None:
-        shelf = self.settings_window.page_switcher
+        shelf = next(child for child in self.settings_window.columns.winfo_children()
+                     if isinstance(child, RoundedPanel))
         self.settings_window.window.update()
         first_image = shelf._shelf_images
         shelf._draw()
         self.assertIs(first_image, shelf._shelf_images)
 
-    def test_update_status_wraps_to_the_available_card_width(self) -> None:
-        self.settings_window.set_update_status(
-            "A longer update status that needs to wrap cleanly inside the card."
-        )
-        self.settings_window.window.geometry("700x480")
-        self.settings_window.window.update()
-
-        label = self.settings_window.update_status_label
-        inset = 2 * sum(int(float(str(label.cget(option))))
-                        for option in ("padx", "borderwidth", "highlightthickness"))
-        self.assertLessEqual(
-            abs(int(float(label.cget("wraplength"))) - (label.master.winfo_width() - inset)), 1,
-        )
-        self.assertLessEqual(
-            self.settings_window.update_status_label.winfo_reqwidth(),
-            self.settings_window.update_status_label.winfo_width(),
-        )
-
     def test_custom_toggles_are_keyboard_focusable_and_title_only(self) -> None:
+        # Each switch is bare: its row carries the label, its ⓘ the description.
         cases = (
-            (
-                self.settings_window.enabled_toggle,
-                self.settings_window.enabled,
-                "Show my cat while I type",
-            ),
-            (
-                self.settings_window.launch_at_startup_toggle,
-                self.settings_window.launch_at_startup,
-                "Start Cat Type when I sign in",
-            ),
+            (self.settings_window.enabled_toggle, self.settings_window.enabled),
+            (self.settings_window.animations_toggle, self.settings_window.animations),
+            (self.settings_window.launch_at_startup_toggle,
+             self.settings_window.launch_at_startup),
         )
 
-        for toggle, variable, title in cases:
-            with self.subTest(title=title):
-                copy = next(
-                    child
-                    for child in toggle.winfo_children()
-                    if isinstance(child, tk.Frame)
-                )
-                labels = copy.winfo_children()
+        for toggle, variable in cases:
+            with self.subTest(toggle=toggle):
                 self.assertEqual(
-                    [label.cget("text") for label in labels],
-                    [
-                        title,
-                        (
-                            "Keep the companion visible as you work."
-                            if title == "Show my cat while I type"
-                            else "Have the companion ready when your day starts."
-                        ),
-                    ],
+                    [child for child in toggle.winfo_children() if child.winfo_manager()],
+                    [toggle.switch],
                 )
-                self.assertGreater(copy.winfo_reqheight(), labels[0].winfo_reqheight())
                 self.assertTrue(bool(int(toggle.cget("takefocus"))))
 
                 value_before = variable.get()
@@ -2554,7 +3046,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
                 self.assertEqual(variable.get(), not value_before)
 
     def test_soft_pill_focus_highlight_tracks_pressed_face(self) -> None:
-        button = self.settings_window.check_for_updates_button
+        button = self.settings_window.preview_retry_button
         button._focused = True
         button._pressed = False
         button._draw()
@@ -2567,7 +3059,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.assertIsNot(normal_surface, pressed_surface)
 
     def test_soft_pill_actions_do_not_draw_a_dark_lower_rail(self) -> None:
-        button = self.settings_window.check_for_updates_button
+        button = self.settings_window.preview_retry_button
         button._focused = False
         button._pressed = False
         button._draw()
@@ -2588,7 +3080,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
     def test_soft_pill_style_switch_keeps_primary_and_secondary_faces_consistent(
         self,
     ) -> None:
-        button = self.settings_window.check_for_updates_button
+        button = self.settings_window.preview_retry_button
 
         button.configure(style=self.settings_window.primary_button_style)
         self.assertEqual(button._fill, self.settings_window.ACCENT)
@@ -2606,7 +3098,8 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
                 collect(child)
 
         collect(self.settings_window.window)
-        self.assertEqual(len(scales), 2)
+        # Preview scale, Hang around, and Sound volume.
+        self.assertEqual(len(scales), 3)
         scale = scales[0]
         self.settings_window.window.update()
 
@@ -2618,26 +3111,6 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.settings_window.window.update()
 
         self.assertEqual(self.settings_window.size_percent.get(), 175)
-
-    def test_selected_cat_style_has_a_stable_accent_border(self) -> None:
-        widths_before = {
-            label: button.winfo_reqwidth()
-            for label, button in self.settings_window.cat_style_buttons.items()
-        }
-
-        self.settings_window.cat_style_buttons["Donut"].invoke()
-        self.settings_window.window.update()
-
-        self.assertEqual(self.settings_window.cat_style.get(), "Donut")
-        for label, button in self.settings_window.cat_style_buttons.items():
-            with self.subTest(label=label):
-                expected = (
-                    self.settings_window.FOCUS
-                    if label == "Donut"
-                    else self.settings_window.BORDER
-                )
-                self.assertEqual(button.cget("highlightbackground"), expected)
-                self.assertEqual(button.winfo_reqwidth(), widths_before[label])
 
     def test_preview_loader_includes_every_cat_variant(self) -> None:
         icon_path = (
@@ -2678,7 +3151,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
 
     def test_settings_offer_six_cats_and_mix_it_up(self) -> None:
         self.assertEqual(
-            tuple(self.settings_window.cat_style_buttons),
+            tuple(self.settings_window.cat_style_menu.cget("values")),
             (
                 "Mix it up",
                 "Mushroom",
@@ -2691,7 +3164,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         )
 
     def test_non_white_cat_choice_is_applied_automatically(self) -> None:
-        self.settings_window.cat_style_buttons["Allie"].invoke()
+        self.settings_window.cat_style_menu.set("Allie")
 
         saved_settings = self.on_save.call_args.args[0]
         self.assertEqual(saved_settings.cat_style, "black-white")
@@ -2710,11 +3183,13 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
                 ("placement", "Below · left", "below-left"),
                 ("launch_at_startup", True, True),
                 ("animations", False, False),
+                ("sounds", True, True),
+                ("sound_volume", 80, 80),
             )
             for field, value, expected in cases:
                 with self.subTest(field=field, value=value):
                     getattr(self.settings_window, field).set(value)
-                    if field == "size_percent":
+                    if field in ("size_percent", "sound_volume"):
                         self.root.after(300, self.root.quit)
                         self.root.mainloop()
                     self.assertTrue(store.path.exists())
@@ -2726,7 +3201,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
 
     def test_opening_or_reselecting_settings_does_not_save(self) -> None:
         self.settings_window.enabled.set(True)
-        self.settings_window.cat_style_buttons["Mix it up"].invoke()
+        self.settings_window.cat_style_menu.set("Mix it up")
         self.settings_window.size_percent.set(100)
         self.on_save.assert_not_called()
 
@@ -2746,7 +3221,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             self.settings_window._on_save = lambda settings: store.save(settings)
             with patch.object(store, "save", side_effect=OSError("disk full")):
                 self.settings_window.metrics_view_buttons["columns"].invoke()
-                self.assertIn("Couldn't save", self.settings_window.save_status.get())
+                self.assertTrue(self.settings_window._save_failed)
             self.settings_window.close()
             self.assertEqual(store.load().metrics_view, "columns")
 
@@ -2771,60 +3246,40 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             self.assertEqual(store.load().size_percent, 140)
             self.assertFalse(self.settings_window.window.winfo_exists())
 
-    def test_failed_autosave_is_reported_and_retried_before_close(self) -> None:
+    def test_failed_autosave_is_retried_once_then_closes_anyway(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             store = SettingsStore(Path(directory) / "settings.json")
             self.settings_window._on_save = lambda settings: store.save(settings)
-            with patch.object(store, "save", side_effect=OSError("disk full")):
+            with patch.object(store, "save", side_effect=OSError("disk full")) as save, \
+                    patch("sys.stderr") as err:
                 self.settings_window.enabled.set(False)
-                self.assertIn("Couldn't save", self.settings_window.save_status.get())
-                self.assertFalse(store.path.exists())
+                self.assertTrue(self.settings_window._save_failed)
+                attempts = save.call_count
+                err.write.reset_mock()
                 self.settings_window.close()
-                self.assertTrue(self.settings_window.window.winfo_exists())
-            self.settings_window.close()
-            self.assertFalse(store.load().enabled)
+                self.assertEqual(save.call_count, attempts + 1)
+                self.assertTrue(err.write.called)
+            self.assertFalse(store.path.exists())
             self.assertFalse(self.settings_window.window.winfo_exists())
 
-    def test_failed_autosave_exposes_inline_retry_action(self) -> None:
+    def test_failed_autosave_recovers_on_the_next_save(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             store = SettingsStore(Path(directory) / "settings.json")
             self.settings_window._on_save = lambda settings: store.save(settings)
             with patch.object(store, "save", side_effect=OSError("disk full")):
                 self.settings_window.enabled.set(False)
-                self.assertEqual(
-                    self.settings_window.save_status.get(),
-                    "Couldn't save this change. Try again.",
-                )
-                self.assertEqual(
-                    str(self.settings_window.retry_button.cget("state")),
-                    "normal",
-                )
+                self.assertTrue(self.settings_window._save_failed)
             self.settings_window._on_save = lambda settings: store.save(settings)
-            self.settings_window.retry_button.invoke()
-            self.assertEqual(
-                self.settings_window.save_status.get(),
-                "Saved!",
-            )
-            self.assertEqual(str(self.settings_window.retry_button.cget("state")), "disabled")
+            self.assertTrue(self.settings_window._save())
+            self.assertFalse(self.settings_window._save_failed)
+            self.assertFalse(store.load().enabled)
 
-    def test_save_feedback_is_empty_until_a_change_saves(self) -> None:
-        self.assertEqual(self.settings_window.save_status.get(), "")
-        self.assertFalse(self.settings_window.save_status_surface.winfo_ismapped())
+    def test_a_change_saves_silently(self) -> None:
+        self.on_save.assert_not_called()
         self.settings_window.enabled.set(not self.settings_window.enabled.get())
         self.settings_window.window.update()
-        self.assertEqual(self.settings_window.save_status.get(), "Saved!")
-        self.assertTrue(self.settings_window.save_status_surface.winfo_ismapped())
-        self.assertEqual(self.settings_window.save_status_surface._fill, self.settings_window.ACCENT)
-        self.assertEqual(self.settings_window.save_status_label.cget("foreground"), self.settings_window.INK)
-        # "Saved!" fits easily; it must read on one line, not "Saved" over "!".
-        label = self.settings_window.save_status_label
-        self.assertLessEqual(label.winfo_reqheight(),
-                             self.settings_window.fonts["control"].metrics("linespace") + 8)
-        self.assertGreaterEqual(
-            self.settings_window.save_status_surface.winfo_width(),
-            self.settings_window.save_status_label.winfo_reqwidth()
-            + (self.settings_window.save_status_surface._padding * 2),
-        )
+        self.on_save.assert_called_once()
+        self.assertFalse(hasattr(self.settings_window, "save_status"))
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS native title bar")
     def test_macos_title_bar_stays_light_in_dark_mode(self) -> None:
@@ -2864,129 +3319,69 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             view._begin_window_drag(SimpleNamespace(x_root=right - 200, y_root=top.y_root + 15))
             drag.assert_called_once()
 
-    def test_successful_save_schedules_status_clear(self) -> None:
-        with patch.object(self.settings_window.window, "after", wraps=self.settings_window.window.after) as after:
-            self.settings_window.enabled.set(not self.settings_window.enabled.get())
-            self.settings_window._save()
-        self.assertIn(call(1600, self.settings_window._clear_save_feedback), after.call_args_list)
-        self.settings_window._clear_save_feedback()
-
-    def test_saved_feedback_text_is_centered_inside_its_pill(self) -> None:
-        self.assertEqual(self.settings_window.save_status_label.cget("anchor"), "center")
-        self.assertEqual(self.settings_window.save_status_label.cget("justify"), "center")
-        pack_info = self.settings_window.save_status_label.pack_info()
-        self.assertEqual(pack_info.get("fill"), "both")
-        self.assertTrue(bool(int(pack_info.get("expand", 0))))
-
-    def test_saved_pill_edge_is_not_broken_by_the_label_corners(self) -> None:
-        view = self.settings_window
-        view.save_status.set("Saved!")
-        view.window.update()
-        surface = view.save_status_surface
-        self.assertEqual(surface._border, pill_border(view.ACCENT))
-        radius, padding = surface._radius, surface._padding
-        height = surface.winfo_height()
-        # The shelf face is inset 2px at the sides, 1px at the top and 4px at
-        # the bottom; the label's square corners must sit inside its curve.
-        for corner, centre in (
-            ((padding, padding), (2 + radius, 1 + radius)),
-            ((padding, height - padding), (2 + radius, height - 4 - radius)),
-        ):
-            with self.subTest(corner=corner):
-                self.assertLessEqual(math.dist(corner, centre), radius)
-        view._clear_save_feedback()
-
-    def test_failure_status_surface_has_room_for_retry_copy(self) -> None:
-        self.settings_window.save_status.set("Couldn't save this change. Try again.")
-        self.settings_window.window.update_idletasks()
-        self.assertGreaterEqual(
-            self.settings_window.save_status_surface.winfo_width(),
-            self.settings_window.save_status_label.winfo_reqwidth()
-            + (self.settings_window.save_status_surface._padding * 2),
-        )
-
-    def test_achievements_new_indicator_is_a_badge_that_fits_the_rail(self) -> None:
-        button = self.settings_window.page_buttons["Achievements"]
-        rail_width = self.settings_window.page_switcher.content.winfo_width()
-        self.settings_window._achievements_unread = True
-        self.settings_window._refresh_achievement_indicator()
-        self.settings_window.window.update_idletasks()
-        # The label stays "Achievements"; the unread state is a separate badge.
-        self.assertEqual(button.cget("text"), "Achievements")
-        self.assertEqual(button._badge, "NEW")
-        self.assertEqual(button.cget("accessible_name"), "Achievements, new")
-        self.assertLessEqual(button.winfo_reqwidth(), rail_width)
-        # The rail was sized for the badge, so it does not grow when one appears.
-        self.assertEqual(self.settings_window.page_switcher.content.winfo_width(), rail_width)
-        self.settings_window._achievements_unread = False
-        self.settings_window._refresh_achievement_indicator()
-        self.assertEqual(button._badge, "")
-
-    def test_achievements_new_indicator_scales_with_tk_font(self) -> None:
+    def test_nav_rows_share_one_width_with_the_stage_at_high_scaling(self) -> None:
         root_scaling = float(self.root.tk.call("tk", "scaling"))
-        scaled_root = tk.Tk()
-        scaled_root.withdraw()
-        previous_scaling = float(scaled_root.tk.call("tk", "scaling"))
-        scaled_root.tk.call("tk", "scaling", 2.5)
-        try:
-            scaled = SettingsWindow(scaled_root, AppSettings(), Mock())
-            scaled._achievements_unread = True
-            scaled._refresh_achievement_indicator()
-            scaled.window.update_idletasks()
-            button = scaled.page_buttons["Achievements"]
-            self.assertEqual(button._badge, "NEW")
-            self.assertLessEqual(
-                button.winfo_reqwidth(),
-                scaled.page_switcher.content.winfo_width(),
-            )
-        finally:
-            if "scaled" in locals():
-                scaled.close()
-            self.root.tk.call("tk", "scaling", root_scaling)
-            scaled_root.tk.call("tk", "scaling", previous_scaling)
-            scaled_root.destroy()
+        for scaling in (2.0, 2.5):
+            with self.subTest(scaling=scaling):
+                scaled_root = tk.Tk()
+                scaled_root.withdraw()
+                previous_scaling = float(scaled_root.tk.call("tk", "scaling"))
+                scaled_root.tk.call("tk", "scaling", scaling)
+                try:
+                    scaled = SettingsWindow(scaled_root, AppSettings(), Mock())
+                    scaled.window.geometry("720x600")
+                    scaled.window.update()
+                    buttons = list(scaled.page_buttons.values())
+                    faces = {button._size[0] for button in buttons}
+                    widths = {button.winfo_width() for button in buttons}
+                    self.assertEqual(len(faces), 1, faces)
+                    self.assertEqual(len(widths), 1, widths)
+                    stage = scaled.rail_preview
+                    self.assertEqual(int(stage.cget("width")), widths.pop())
+                    self.assertEqual(stage.winfo_rootx(), buttons[0].winfo_rootx())
+                    for label, button in scaled.page_buttons.items():
+                        # No row clips its label in the selected (widest) face.
+                        line = scaled.fonts["control"].measure(button._icon_pad + label)
+                        self.assertLessEqual(line + button._text_padding * 2, button._size[0], label)
+                finally:
+                    if "scaled" in locals():
+                        scaled.close()
+                        del scaled
+                    self.root.tk.call("tk", "scaling", root_scaling)
+                    scaled_root.tk.call("tk", "scaling", previous_scaling)
+                    scaled_root.destroy()
+
+    def test_selected_nav_row_is_bold_and_the_others_regular(self) -> None:
+        view = self.settings_window
+        view.show_page("Wardrobe")
+        for label, button in view.page_buttons.items():
+            expected = view.fonts["control" if label == "Wardrobe" else "nav"]
+            self.assertEqual(str(button.cget("font")), str(expected), label)
+        self.assertNotEqual(view.fonts["control"].actual("family") + view.fonts["control"].actual("weight"),
+                            view.fonts["nav"].actual("family") + view.fonts["nav"].actual("weight"))
 
     def test_custom_actions_expose_button_accessibility_metadata(self) -> None:
-        button = self.settings_window.check_for_updates_button
+        button = self.settings_window.footer_update_link
         self.assertEqual(button.cget("accessible_role"), "button")
         self.assertEqual(button.cget("accessible_name"), "Check for updates")
         self.assertEqual(button.cget("accessible_state"), "normal")
         button.configure(state="disabled")
         self.assertEqual(button.cget("accessible_state"), "disabled")
 
-    def test_save_feedback_clears_after_success_timeout(self) -> None:
-        self.settings_window.save_status.set("Saved!")
-        self.settings_window._clear_save_feedback()
-        self.assertEqual(self.settings_window.save_status.get(), "")
-
-    def test_save_failure_keeps_actionable_status_and_retry(self) -> None:
+    def test_save_failure_is_remembered_for_the_next_save(self) -> None:
         self.on_save.side_effect = OSError("disk full")
-        self.settings_window._save_feedback_after_id = "stale-success"
-        with patch.object(self.settings_window.window, "after_cancel") as cancel:
-            self.settings_window.enabled.set(not self.settings_window.enabled.get())
-            self.assertFalse(self.settings_window._save())
-        # Updating the status also cancels pending scrollbar synchronization.
-        cancel.assert_any_call("stale-success")
-        self.assertIsNone(self.settings_window._save_feedback_after_id)
+        self.settings_window.enabled.set(not self.settings_window.enabled.get())
+        self.assertFalse(self.settings_window._save())
         self.assertTrue(self.settings_window._save_failed)
-        self.assertEqual(
-            self.settings_window.save_status.get(),
-            "Couldn't save this change. Try again.",
-        )
-        self.assertEqual(str(self.settings_window.retry_button.cget("state")), "normal")
+        # The failed change is retried even though nothing changed since.
+        self.on_save.side_effect = None
+        self.on_save.reset_mock()
+        self.assertTrue(self.settings_window._save())
+        self.on_save.assert_called_once()
 
-    def test_footer_closes_without_reverting_changes(self) -> None:
+    def test_window_close_saves_pending_changes(self) -> None:
         self.settings_window.window.update()
-        self.assertEqual(
-            [
-                button.cget("text")
-                for button in self.settings_window.footer_buttons.winfo_children()
-                if button.winfo_ismapped()
-            ],
-            ["Close"],
-        )
-        self.assertFalse(self.settings_window.retry_button.winfo_ismapped())
         self.settings_window.enabled.set(False)
-        self.settings_window.close_button.invoke()
+        self.settings_window._close_from_chrome()
         self.assertFalse(self.on_save.call_args.args[0].enabled)
         self.assertFalse(self.settings_window.window.winfo_exists())
