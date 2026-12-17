@@ -77,8 +77,8 @@ goes, and Wardrobe becomes a compact set of item carousels.
 - Each row's description moves into a tooltip on an ⓘ icon next to the label.
 - **Input Monitoring row:**
   - **When it's off:** a one-line hint under the label and an accent "Set Up…" button. The hint is
-    "Your cat needs this to notice your typing." before any attempt, and "Waiting for Cat Type to be
-    switched on in System Settings." after one. After one attempt the button reads
+    "Your cat needs this to notice your typing." before any attempt, and "Switch on Cat Type in
+    System Settings." after one. The hint never wraps, so the row stays the same height. After one attempt the button reads
     "Show Setup Steps".
   - **When it's on:** only a green "On" badge, with no button and no hint line.
   - The ⓘ tooltip holds the full Privacy text that "Privacy details" shows today. The Privacy details

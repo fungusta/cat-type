@@ -1172,7 +1172,16 @@ class SettingsWindow:
             self._build_settings_sections(self.columns)
             self._invalidate_scrollbar_reflow()
             self._display_preview()
-        self._shelves_after_id = self.window.after(0, self._fit_hydrated_content)
+        self._shelves_after_id = self.window.after(0, self._finish_startup_fit)
+
+    def _finish_startup_fit(self) -> None:
+        """Fit the window to the hydrated page once, then stop auto-sizing.
+
+        Later content changes (a new Input Monitoring hint, a preview error)
+        scroll inside the window instead of growing it under the user.
+        """
+        self._fit_hydrated_content()
+        self._startup_fit_remaining = 0
 
     def _fit_hydrated_content(self) -> None:
         self._shelves_after_id = None
@@ -1534,7 +1543,7 @@ class SettingsWindow:
             self.input_monitoring_badge.pack(side="right")
             return
         hint = (
-            "Waiting for Cat Type to be switched on in System Settings."
+            "Switch on Cat Type in System Settings."
             if request_attempted
             else "Your cat needs this to notice your typing."
         )
@@ -2865,12 +2874,6 @@ class SettingsWindow:
             fill="#E4F3E4", foreground="#2F6B33",
         )
 
-        def wrap_hint(event: tk.Event[tk.Misc]) -> None:
-            wrap = max(1, event.width - 4)
-            if abs(int(float(str(self.input_monitoring_hint.cget("wraplength")))) - wrap) > 1:
-                self.input_monitoring_hint.configure(wraplength=wrap)
-
-        copy.bind("<Configure>", wrap_hint, add="+")
         # A floor so the row stays a 44px cell once only the On badge remains.
         floor = tk.Frame(row, background=self.CARD, width=0,
                          height=self._scaled(self.ROW_HEIGHT) - self.PANEL_BOTTOM_GAP)

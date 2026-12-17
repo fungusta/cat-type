@@ -760,7 +760,7 @@ class CompactShellTests(unittest.TestCase):
         view.set_input_monitoring_status(False, request_attempted=True)
         self.assertEqual(view.input_monitoring_button.cget("text"), "Show Setup Steps")
         self.assertEqual(view.input_monitoring_hint.cget("text"),
-                         "Waiting for Cat Type to be switched on in System Settings.")
+                         "Switch on Cat Type in System Settings.")
         view.set_input_monitoring_status(True)
         self.root.update()
         self.assertFalse(view.input_monitoring_button.winfo_ismapped())
@@ -788,15 +788,32 @@ class CompactShellTests(unittest.TestCase):
                 view.show_page(page); settle_settings_window(view)
                 assert_fits(view)
         # The Input Monitoring row is only built on macOS; force it on so the
-        # Settings page is held to fit with it in both of its states.
-        for granted in (False, True):
-            with self.subTest(page="Settings", input_monitoring_granted=granted):
+        # Settings page is held to fit with it in each of its states.
+        for granted, attempted in ((False, False), (False, True), (True, False)):
+            with self.subTest(page="Settings", input_monitoring_granted=granted,
+                              request_attempted=attempted):
                 im_view = self._view_requiring_input_monitoring()
-                im_view.set_input_monitoring_status(granted)
+                im_view.set_input_monitoring_status(granted, request_attempted=attempted)
                 im_view.show_page("Settings"); settle_settings_window(im_view)
+                if not granted:
+                    # The hint never wraps: one line that fits its column, so
+                    # a font that runs wide fails here rather than as overflow.
+                    hint = im_view.input_monitoring_hint
+                    self.assertEqual(hint.winfo_reqheight(),
+                                     im_view.fonts["small"].metrics("linespace"))
+                    self.assertLessEqual(hint.winfo_reqwidth(), hint.master.winfo_width())
                 assert_fits(im_view)
 
-    def test_footer_is_a_ruled_34px_strip_that_the_rail_divider_meets(self):
+    def test_content_changes_after_startup_scroll_instead_of_growing_the_window(self):
+        view = self._view_requiring_input_monitoring()
+        self.assertEqual((view.window.winfo_width(), view.window.winfo_height()), (720, 600))
+        view.set_input_monitoring_status(False, request_attempted=True)
+        tk.Frame(view.columns, height=300, background=view.BACKGROUND).pack(fill="x")
+        settle_settings_window(view)
+        self.assertEqual((view.window.winfo_width(), view.window.winfo_height()), (720, 600))
+        self.assertTrue(view.scrollbar.winfo_ismapped())
+
+    def test_footer_is_a_ruled_strip_that_the_rail_divider_meets(self):
         view = self._view(Mock())
         rule = view.footer_rule
         self.assertEqual((rule.winfo_height(), rule.cget("background")), (1, view.BORDER))
@@ -805,7 +822,8 @@ class CompactShellTests(unittest.TestCase):
         self.assertEqual(view.page_switcher.winfo_rooty() + view.page_switcher.winfo_height(),
                          rule.winfo_rooty())
         strip = view.body.winfo_rooty() + view.body.winfo_height() - rule.winfo_rooty()
-        self.assertEqual(strip, 34)
+        self.assertEqual(strip, view.footer.winfo_reqheight() + sum(view.FOOTER_VERTICAL_PADDING)
+                         + view.FOOTER_RULE_HEIGHT)
 
     def test_input_monitoring_button_requests_permission(self):
         request = Mock()
