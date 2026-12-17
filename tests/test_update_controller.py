@@ -519,6 +519,39 @@ class UpdateFlowTests(unittest.TestCase):
         self.assertEqual(app.update_ui_state.phase, "downloading")
         self.assertEqual(app.update_ui_state.status, "Downloading update…")
 
+    def test_download_progress_redraws_only_when_something_visible_changes(
+        self,
+    ) -> None:
+        runner = DeferredRunner()
+        app = self.make_app(service=FakeService(result=available_update()), runner=runner)
+        app.check_for_updates(manual=True)
+        runner.jobs.pop()[0]()  # type: ignore[operator]
+        app._drain_update_events()
+        app.download_update()
+        operation_id = app._active_update_operation_id
+        assert operation_id is not None
+        tray = Mock()
+        settings = Mock()
+        settings.window.winfo_exists.return_value = True
+        app._tray_icon = tray
+        app._settings_window = settings
+
+        for received in (1, 2, 3, 500, 501, 1000):
+            app._handle_update_event(
+                UpdateEvent(operation_id, "progress", received=received, total=1000)
+            )
+
+        shown = [call.args[0].status for call in settings.set_update_state.call_args_list]
+        self.assertEqual(
+            shown,
+            [
+                "Downloading update… 0%",
+                "Downloading update… 50%",
+                "Downloading update… 100%",
+            ],
+        )
+        tray.update_menu.assert_not_called()
+
     def test_download_error_offers_retry(self) -> None:
         installer = FakeInstaller()
         app = self.available_app(

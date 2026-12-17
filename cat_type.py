@@ -2272,6 +2272,11 @@ class CatTypeApp:
         self.check_for_updates(manual=True)
 
     def _set_update_ui(self, state: UpdateUiState) -> None:
+        previous = self.update_ui_state
+        if state == previous:
+            # Download progress repeats the same rounded percent for many
+            # chunks; redrawing Settings for each one stalls the cat.
+            return
         self.update_ui_state = state
         self._update_status = state.status
         settings_window = getattr(self, "_settings_window", None)
@@ -2281,7 +2286,10 @@ class CatTypeApp:
         ):
             settings_window.set_update_state(state)
         tray_icon = getattr(self, "_tray_icon", None)
-        if tray_icon is not None:
+        if tray_icon is not None and (state.phase, state.version) != (
+            previous.phase,
+            previous.version,
+        ):
             try:
                 tray_icon.update_menu()
             except Exception:

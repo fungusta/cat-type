@@ -3900,13 +3900,23 @@ class SettingsWindow:
 
     def set_update_state(self, state: UpdateUiState) -> None:
         """Show the update phase: Check for updates, Update or Restart."""
+        previous = self._update_state
         self._update_state = state
+        if (
+            previous is not None
+            and (previous.phase, previous.version) == (state.phase, state.version)
+            and getattr(self, "_update_button_phase", None) == state.phase
+        ):
+            # Only the status line changed (download progress).
+            self.update_status_text.set(state.status)
+            return
         self.set_update_status(
             state.status, checking=state.phase in {"checking", "downloading"}
         )
         button = getattr(self, "check_for_updates_button", None)
         if button is None:
             return
+        self._update_button_phase = state.phase
         if state.phase == "available":
             label = f"Update to {state.version}"
         elif state.phase == "downloading":

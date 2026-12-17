@@ -1760,6 +1760,22 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         button.invoke()
         self.on_check_for_updates.assert_called_once_with()
 
+    def test_download_progress_updates_text_without_restyling_the_button(self) -> None:
+        downloading = UpdateUiState("downloading", "Downloading update… 1%", "1.1.0")
+        self.settings_window.set_update_state(downloading)
+        button = self.settings_window.check_for_updates_button
+
+        with patch.object(button, "configure", wraps=button.configure) as configure:
+            self.settings_window.set_update_state(
+                UpdateUiState("downloading", "Downloading update… 2%", "1.1.0")
+            )
+
+        self.assertEqual(
+            self.settings_window.update_status_text.get(), "Downloading update… 2%"
+        )
+        styled = [c for c in configure.call_args_list if "style" in c.kwargs or "text" in c.kwargs]
+        self.assertEqual(styled, [])
+
     def test_update_state_given_at_construction_is_shown(self) -> None:
         view = SettingsWindow(
             self.root,
