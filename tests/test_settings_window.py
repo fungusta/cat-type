@@ -618,6 +618,47 @@ class CompactShellTests(unittest.TestCase):
         self.assertEqual(view.update_status_text.get(),
                          "Cat Type 9.9.9 is available. Download it from https://example.invalid/releases")
 
+    def test_terminal_status_reverts_to_check_for_updates_after_five_seconds(self):
+        view = self._view(Mock(), on_check_for_updates=Mock(), on_open_release_page=Mock())
+        with patch.object(view.window, "after", return_value="revert-1") as after, \
+                patch.object(view.window, "after_cancel") as cancel:
+            view.set_update_status("Cat Type is up to date.")
+            self.assertEqual(view.footer_update_link.cget("text"), "Cat Type is up to date.")
+            reverts = [c.args for c in after.call_args_list if c.args[0] == 5000]
+            self.assertEqual(len(reverts), 1)
+            # A newer status cancels the pending revert and schedules its own.
+            view.set_update_status("Update failed: network down")
+            cancel.assert_any_call("revert-1")
+            reverts = [c.args for c in after.call_args_list if c.args[0] == 5000]
+            self.assertEqual(len(reverts), 2)
+            reverts[-1][1]()
+        self.assertEqual(view.footer_update_link.cget("text"), "Check for updates")
+        self.assertIsNone(view._update_revert_after_id)
+
+    def test_release_and_checking_statuses_persist(self):
+        view = self._view(Mock(), on_check_for_updates=Mock(), on_open_release_page=Mock())
+        with patch.object(view.window, "after") as after:
+            view.set_update_status("Checking for updates…", checking=True)
+            view.set_update_status("Cat Type 9.9.9 is available.")
+        self.assertEqual([c for c in after.call_args_list if c.args[0] == 5000], [])
+        self.assertEqual(view.footer_update_link.cget("text"), "Cat Type 9.9.9 is available.")
+        self.assertTrue(view.footer_release_link.winfo_manager())
+
+    def test_pending_revert_is_cancelled_on_close(self):
+        view = self._view(Mock(), on_check_for_updates=Mock())
+        view.set_update_status("Cat Type is up to date.")
+        pending = view._update_revert_after_id
+        self.assertIsNotNone(pending)
+        view.close()
+        self.assertNotIn(pending, self.root.tk.call("after", "info"))
+
+    def test_disabled_footer_link_uses_the_arrow_cursor(self):
+        view = self._view(Mock(), on_check_for_updates=Mock())
+        view.set_update_status("Checking…", checking=True)
+        self.assertEqual(str(view.footer_update_link.cget("cursor")), "arrow")
+        view.set_update_status("Cat Type is up to date.")
+        self.assertNotEqual(str(view.footer_update_link.cget("cursor")), "arrow")
+
     def test_failed_save_is_logged_not_shown(self):
         on_save = Mock(side_effect=OSError("disk full"))
         view = self._view(on_save)
@@ -897,7 +938,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.assertEqual(press("Home"), 0.0)
         self.assertEqual(press("Up"), 0.0)
 
-    def test_native_close_retries_pending_save_and_preserves_window_on_failure(self):
+    def test_native_close_retries_pending_save_and_closes_even_on_failure(self):
         import sys
         if sys.platform != "win32":
             self.skipTest("Windows system close command")
@@ -905,15 +946,12 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         view.size_percent.set(view.size_percent.get() + 1)
         self.on_save.side_effect = OSError("test save failure")
         chrome = view._window_chrome
-        chrome.user.SendMessageW(chrome.hwnd, 0x112, 0xF060, 0)
-        view.window.update()
-        self.assertTrue(view.window.winfo_exists())
-        self.assertTrue(view._save_failed)
-        self.on_save.side_effect = None
-        chrome.user.SendMessageW(chrome.hwnd, 0x112, 0xF060, 0)
-        self.root.update()
+        with patch("sys.stderr") as err:
+            chrome.user.SendMessageW(chrome.hwnd, 0x112, 0xF060, 0)
+            self.root.update()
+        self.assertTrue(err.write.called)
+        self.assertGreaterEqual(self.on_save.call_count, 1)
         self.assertFalse(view.window.winfo_exists())
-        self.assertGreaterEqual(self.on_save.call_count, 2)
 
     def test_settings_uses_companion_and_behavior_shelves(self) -> None:
         texts = self._widget_texts(self.settings_window.columns)
@@ -1663,6 +1701,8 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         )
 
         self.settings_window.footer_update_link.invoke()
+        self.settings_window.set_update_status("Cat Type 9.9.9 is available.")
+        self.assertTrue(self.settings_window.footer_release_link.winfo_manager())
         self.settings_window.footer_release_link.invoke()
 
         self.on_check_for_updates.assert_called_once_with()
@@ -2727,18 +2767,20 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             self.assertEqual(store.load().size_percent, 140)
             self.assertFalse(self.settings_window.window.winfo_exists())
 
-    def test_failed_autosave_is_reported_and_retried_before_close(self) -> None:
+    def test_failed_autosave_is_retried_once_then_closes_anyway(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             store = SettingsStore(Path(directory) / "settings.json")
             self.settings_window._on_save = lambda settings: store.save(settings)
-            with patch.object(store, "save", side_effect=OSError("disk full")):
+            with patch.object(store, "save", side_effect=OSError("disk full")) as save, \
+                    patch("sys.stderr") as err:
                 self.settings_window.enabled.set(False)
                 self.assertIn("Couldn't save", self.settings_window.save_status.get())
-                self.assertFalse(store.path.exists())
+                attempts = save.call_count
+                err.write.reset_mock()
                 self.settings_window.close()
-                self.assertTrue(self.settings_window.window.winfo_exists())
-            self.settings_window.close()
-            self.assertFalse(store.load().enabled)
+                self.assertEqual(save.call_count, attempts + 1)
+                self.assertTrue(err.write.called)
+            self.assertFalse(store.path.exists())
             self.assertFalse(self.settings_window.window.winfo_exists())
 
     def test_failed_autosave_recovers_on_the_next_save(self) -> None:

@@ -479,6 +479,10 @@ class SettingsWindow:
         self._metrics_partial_index: int | None = None
         self._metrics_plot_bounds = (0, 0, 0, 0)
         self._update_checking = False
+        # A status that offers nothing to act on reads for a moment, then the
+        # footer link returns to "Check for updates".
+        self._update_status_expired = False
+        self._update_revert_after_id: str | None = None
         self.update_status_text = tk.StringVar(value=update_status)
         self.input_monitoring_status_text = tk.StringVar(value="")
         self.save_status = tk.StringVar(value="")
@@ -554,12 +558,6 @@ class SettingsWindow:
         display, display_weight = weighted(display)
         strong, strong_weight = weighted(strong)
         self.fonts = {
-            "display_compact": tkfont.Font(
-                self.window,
-                family=display,
-                size=26,
-                weight=display_weight,
-            ),
             # Headline numbers on the Metrics stat cards.
             "stat": tkfont.Font(
                 self.window,
@@ -3002,6 +3000,7 @@ class SettingsWindow:
     # a release; the footer then links to the release page.
     _RELEASE_STATUS_MARKERS = ("is available", "Download it from")
     FOOTER_STATUS_MAX_CHARS = 48
+    FOOTER_STATUS_REVERT_MS = 5000
 
     @classmethod
     def _footer_update_text(cls, status: str) -> str:
@@ -3015,19 +3014,33 @@ class SettingsWindow:
             sentence = sentence[: cls.FOOTER_STATUS_MAX_CHARS - 1].rstrip() + "…"
         return sentence
 
+    def _expire_update_status(self) -> None:
+        self._update_revert_after_id = None
+        self._update_status_expired = True
+        self._refresh_update_footer()
+
     def _refresh_update_footer(self) -> None:
         if not hasattr(self, "footer_update_link"):
             return
         status = self.update_status_text.get()
         checking = self._update_checking
-        self.footer_update_link.configure(
-            text=self._footer_update_text(status),
-            state="disabled" if checking or self._on_check_for_updates is None else "normal",
-        )
         offers_release = (
             not checking
             and self._on_open_release_page is not None
             and any(marker in status for marker in self._RELEASE_STATUS_MARKERS)
+        )
+        if self._update_revert_after_id is not None:
+            self.window.after_cancel(self._update_revert_after_id)
+            self._update_revert_after_id = None
+        text = "Check for updates" if self._update_status_expired else self._footer_update_text(status)
+        if not checking and not offers_release and text != "Check for updates":
+            self._update_revert_after_id = self.window.after(
+                self.FOOTER_STATUS_REVERT_MS, self._expire_update_status)
+        disabled = checking or self._on_check_for_updates is None
+        self.footer_update_link.configure(
+            text=text,
+            state="disabled" if disabled else "normal",
+            cursor="arrow" if disabled else BUTTON_CURSOR,
         )
         if offers_release and not self.footer_release_link.winfo_manager():
             self.footer_release_link.pack(side="right", padx=(4, 0),
@@ -3750,13 +3763,17 @@ class SettingsWindow:
         self._invalidate_scrollbar_reflow()
         self.update_status_text.set(text)
         self._update_checking = checking
+        self._update_status_expired = False
         self._refresh_update_footer()
 
     def close(self) -> None:
-        if (self._save_after_id is not None or self._save_failed) and not self._save():
-            return
+        if self._save_after_id is not None or self._save_failed:
+            # One last attempt; a failure is logged by _save and never keeps
+            # the window open, since nothing on screen could explain why.
+            self._save()
         try:
-            for name in ("_preview_hydration_after_id", "_shelves_after_id", "_save_feedback_after_id", "_scroll_sync_after_id"):
+            for name in ("_preview_hydration_after_id", "_shelves_after_id", "_save_feedback_after_id",
+                         "_scroll_sync_after_id", "_update_revert_after_id"):
                 callback = getattr(self, name, None)
                 if callback is not None:
                     self.window.after_cancel(callback)
