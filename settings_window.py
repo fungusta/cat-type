@@ -555,7 +555,9 @@ class SettingsWindow:
     RAIL_STAGE_INSET = 6
     CONTENT_LAYOUT_SETTLE_PASSES = 2
     CONTENT_FIT_SETTLE_PASSES = 8
-    FOOTER_VERTICAL_PADDING: tuple[int, int] = (12, 14)
+    # With the 1px rule above it, the footer is the wireframe's 34px strip.
+    FOOTER_VERTICAL_PADDING: tuple[int, int] = (4, 6)
+    FOOTER_RULE_HEIGHT = 1
 
     def __init__(
         self,
@@ -1182,7 +1184,9 @@ class SettingsWindow:
         if maximum_height > 0:
             available = min(available, maximum_height)
         chrome_height = self.title_bar.winfo_reqheight() if self.title_bar.winfo_manager() else 0
-        desired = min(available, max(self.window.winfo_height(), bounds[3] - bounds[1] + self.footer.winfo_reqheight() + chrome_height + 26))
+        required = (bounds[3] - bounds[1] + self.footer.winfo_reqheight()
+                    + sum(self.FOOTER_VERTICAL_PADDING) + self.FOOTER_RULE_HEIGHT + chrome_height)
+        desired = min(available, max(self.window.winfo_height(), required))
         width = self.window.winfo_width()
         x = max(4, (self.window.winfo_screenwidth() - width) // 2)
         y = max(4, (self.window.winfo_screenheight() - desired - 32) // 2)
@@ -1291,7 +1295,7 @@ class SettingsWindow:
         chrome = max(0, probe.winfo_reqwidth() - 10)
         probe.destroy()
         self.page_host = tk.Frame(page_parent, background=self.BACKGROUND)
-        self.page_host.grid(row=0, column=0, sticky="nsew", padx=20, pady=(12, 14))
+        self.page_host.grid(row=0, column=0, sticky="nsew", padx=20, pady=10)
         self.page_buttons: dict[str, tk.Radiobutton] = {}
         for index, label in enumerate(self.PAGE_LABELS):
             # Sized in the selected (semibold) face, the widest a label gets.
@@ -1905,6 +1909,10 @@ class SettingsWindow:
             self.metrics_range_control.pack(side="top", anchor="w", padx=padx, pady=(8, 0))
             self.metrics_view_control.pack(side="top", anchor="w", padx=padx, pady=(6, 0))
             self.metrics_period.pack(side="top", anchor="e", padx=padx, pady=6)
+        # A row count change is a real content change, like the chart's own
+        # refit: a stack seen while the page was still narrow must not leave
+        # the scrollbar latched on once the toolbar is back on one row.
+        self._invalidate_scrollbar_reflow()
         self._schedule_metrics_chart_fit()
 
     def _change_metrics_range(self) -> None:
@@ -2639,7 +2647,7 @@ class SettingsWindow:
             parent, text="\u200a".join(heading), background=self.BACKGROUND,
             foreground=self.MUTED, font=self.fonts["tiny"], anchor="w",
             borderwidth=0, padx=0, pady=0,
-        ).pack(fill="x", padx=4, pady=(2 if first else 12, 6))
+        ).pack(fill="x", padx=4, pady=(0 if first else 10, 4))
         panel = RoundedPanel(
             parent, background=self.BACKGROUND, fill=self.CARD, border=self.BORDER,
             radius=self.PANEL_RADIUS, padding=self.PANEL_PADDING,
@@ -2878,9 +2886,13 @@ class SettingsWindow:
         footer.pack(
             side="bottom",
             fill="x",
-            padx=28,
+            padx=20,
             pady=self.FOOTER_VERTICAL_PADDING,
         )
+        # A hairline across the window that the rail's divider runs into.
+        self.footer_rule = tk.Frame(body, background=self.BORDER,
+                                    height=self.FOOTER_RULE_HEIGHT)
+        self.footer_rule.pack(side="bottom", fill="x")
         # Packed right to left: the release link (when offered) sits at the
         # far right, then the version, then the update check.
         self.footer_release_link = RoundedAction(
@@ -3377,7 +3389,8 @@ class SettingsWindow:
             1,
             window_height
             - footer_height
-            - sum(cls.FOOTER_VERTICAL_PADDING),
+            - sum(cls.FOOTER_VERTICAL_PADDING)
+            - cls.FOOTER_RULE_HEIGHT,
         )
 
     @classmethod

@@ -96,9 +96,9 @@ class SettingsWindowSizingTests(unittest.TestCase):
             lambda *_args: None,
         )
 
-        self.assertEqual(viewport_height(300, 35), 239)
-        self.assertEqual(viewport_height(514, 35), 453)
-        self.assertEqual(viewport_height(363, 35), 302)
+        self.assertEqual(viewport_height(300, 35), 254)
+        self.assertEqual(viewport_height(514, 35), 468)
+        self.assertEqual(viewport_height(363, 35), 317)
         self.assertEqual(viewport_height(20, 35), 1)
 
     def test_center_reduces_minimum_when_screen_is_too_small(self) -> None:
@@ -121,7 +121,7 @@ class SettingsWindowSizingTests(unittest.TestCase):
         settings_window._center()
 
         window.minsize.assert_called_once_with(600, 400)
-        settings_window._settle_content_layout.assert_called_once_with(600, 339)
+        settings_window._settle_content_layout.assert_called_once_with(600, 354)
         self.assertEqual(
             window.geometry.call_args_list,
             [call("600x400"), call("600x400+20+24")],
@@ -774,6 +774,38 @@ class CompactShellTests(unittest.TestCase):
         self.root.update()
         self.assertTrue(view.input_monitoring_button.winfo_ismapped())
         self.assertFalse(view.input_monitoring_badge.winfo_ismapped())
+
+    def test_every_page_fits_without_scrolling_at_default_size(self):
+        def assert_fits(view):
+            self.assertEqual((view.window.winfo_width(), view.window.winfo_height()), (720, 600))
+            bbox = view.scroll_canvas.bbox("all")
+            self.assertLessEqual(bbox[3] - bbox[1], view.scroll_canvas.winfo_height() + 1)
+            self.assertFalse(view.scrollbar.winfo_ismapped())
+
+        view = self._view(Mock())
+        for page in SettingsWindow.PAGE_LABELS:
+            with self.subTest(page=page):
+                view.show_page(page); settle_settings_window(view)
+                assert_fits(view)
+        # The Input Monitoring row is only built on macOS; force it on so the
+        # Settings page is held to fit with it in both of its states.
+        for granted in (False, True):
+            with self.subTest(page="Settings", input_monitoring_granted=granted):
+                im_view = self._view_requiring_input_monitoring()
+                im_view.set_input_monitoring_status(granted)
+                im_view.show_page("Settings"); settle_settings_window(im_view)
+                assert_fits(im_view)
+
+    def test_footer_is_a_ruled_34px_strip_that_the_rail_divider_meets(self):
+        view = self._view(Mock())
+        rule = view.footer_rule
+        self.assertEqual((rule.winfo_height(), rule.cget("background")), (1, view.BORDER))
+        self.assertEqual(rule.winfo_width(), view.body.winfo_width())
+        # The rail and its divider run down to the rule, with no gap.
+        self.assertEqual(view.page_switcher.winfo_rooty() + view.page_switcher.winfo_height(),
+                         rule.winfo_rooty())
+        strip = view.body.winfo_rooty() + view.body.winfo_height() - rule.winfo_rooty()
+        self.assertEqual(strip, 34)
 
     def test_input_monitoring_button_requests_permission(self):
         request = Mock()
