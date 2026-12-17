@@ -61,7 +61,6 @@ from macos_input_monitoring import (
     request_input_monitoring,
 )
 from macos_notifications import post_notice
-from macos_pointer import MacOSPointerMonitor, RecentPointerClick
 from macos_secure_input import (
     SECURE_INPUT_OFF,
     SecureInputWatch,
@@ -230,9 +229,6 @@ _NSAPPLICATION_ACTIVATION_POLICY_PROHIBITED = 2
 # window back to the normal level whenever it is mapped, so the overlay sets it
 # again each time it appears.
 _MACOS_OVERLAY_WINDOW_LEVEL = 19
-TEXT_PATTERN_RANGE_ENDPOINT_START = 0
-TEXT_PATTERN_RANGE_ENDPOINT_END = 1
-TEXT_UNIT_CHARACTER = 0
 
 LRESULT = ctypes.c_ssize_t
 ULONG_PTR = wintypes.WPARAM
@@ -251,20 +247,6 @@ class KBDLLHOOKSTRUCT(ctypes.Structure):
         ("flags", wintypes.DWORD),
         ("time", wintypes.DWORD),
         ("dwExtraInfo", ULONG_PTR),
-    ]
-
-
-class GUITHREADINFO(ctypes.Structure):
-    _fields_ = [
-        ("cbSize", wintypes.DWORD),
-        ("flags", wintypes.DWORD),
-        ("hwndActive", wintypes.HWND),
-        ("hwndFocus", wintypes.HWND),
-        ("hwndCapture", wintypes.HWND),
-        ("hwndMenuOwner", wintypes.HWND),
-        ("hwndMoveSize", wintypes.HWND),
-        ("hwndCaret", wintypes.HWND),
-        ("rcCaret", wintypes.RECT),
     ]
 
 
@@ -300,16 +282,6 @@ if IS_WINDOWS:
     user32.CallNextHookEx.restype = LRESULT
     user32.UnhookWindowsHookEx.argtypes = [wintypes.HHOOK]
     user32.UnhookWindowsHookEx.restype = wintypes.BOOL
-    user32.GetGUIThreadInfo.argtypes = [
-        wintypes.DWORD,
-        ctypes.POINTER(GUITHREADINFO),
-    ]
-    user32.GetGUIThreadInfo.restype = wintypes.BOOL
-    user32.ClientToScreen.argtypes = [
-        wintypes.HWND,
-        ctypes.POINTER(wintypes.POINT),
-    ]
-    user32.ClientToScreen.restype = wintypes.BOOL
     user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
     user32.MonitorFromPoint.restype = wintypes.HMONITOR
     user32.GetMonitorInfoW.argtypes = [
@@ -389,7 +361,7 @@ class CaretSnapshot:
 
 
 def set_per_monitor_dpi_awareness() -> None:
-    """Keep caret and overlay coordinates in the same physical pixel space."""
+    """Keep pointer and overlay coordinates in the same physical pixel space."""
     if not IS_WINDOWS:
         return
     assert user32 is not None
@@ -1318,16 +1290,16 @@ class KeyboardMonitor:
             self.event_queue.put(AppEvent("hook-error", time.monotonic()))
 
 
-class CaretLocator:
-    def __init__(
-        self,
-        debug: bool = False,
-        recent_pointer_click: RecentPointerClick | None = None,
-    ) -> None:
+class PointerLocator:
+    """Anchor the cat at the mouse pointer on every platform.
+
+    On Windows, UI Automation is used for one thing only: noticing that the
+    focused control is a password field, so the cat stays hidden there.
+    """
+
+    def __init__(self, debug: bool = False) -> None:
         self.debug = debug
-        self.recent_pointer_click = recent_pointer_click
         self._automation = None
-        self._uia = None
 
     def initialize_uia(self) -> None:
         try:
@@ -1336,7 +1308,6 @@ class CaretLocator:
             comtypes.client.GetModule("UIAutomationCore.dll")
             from comtypes.gen import UIAutomationClient
 
-            self._uia = UIAutomationClient
             self._automation = comtypes.client.CreateObject(
                 UIAutomationClient.CUIAutomation8,
                 interface=UIAutomationClient.IUIAutomation,
@@ -1344,54 +1315,16 @@ class CaretLocator:
         except Exception as exc:
             if self.debug:
                 print(f"UI Automation unavailable: {exc}", file=sys.stderr)
-            self._uia = None
             self._automation = None
 
     def locate(self) -> CaretSnapshot:
         now = time.monotonic()
-        if IS_MACOS and self.recent_pointer_click is not None:
-            click = self.recent_pointer_click.latest(now)
-            if click is not None:
-                return CaretSnapshot(
-                    now,
-                    self._pointer_rect(click.x, click.y),
-                    False,
-                    "recent-click",
-                )
-
-        if not IS_WINDOWS:
-            # Accessibility APIs differ considerably between desktop
-            # environments. Until a provider returns a usable caret rectangle,
-            # anchor the companion at the pointer so typing feedback remains
-            # available everywhere.
-            pointer_rect = self._locate_pointer()
-            if pointer_rect:
-                return CaretSnapshot(
-                    now,
-                    pointer_rect,
-                    False,
-                    "pointer-fallback",
-                )
-            return CaretSnapshot(now, None)
-
-        uia_rect, is_password = self._locate_with_uia()
-        if is_password:
+        if IS_WINDOWS and self._focused_field_is_password():
             return CaretSnapshot(now, None, True, "uia-password")
-        if uia_rect:
-            return CaretSnapshot(now, uia_rect, False, "uia")
-
-        win32_rect = self._locate_with_win32()
-        if win32_rect:
-            return CaretSnapshot(now, win32_rect, False, "win32")
 
         pointer_rect = self._locate_pointer()
         if pointer_rect:
-            return CaretSnapshot(
-                now,
-                pointer_rect,
-                False,
-                "pointer-fallback",
-            )
+            return CaretSnapshot(now, pointer_rect, False, "pointer")
         return CaretSnapshot(now, None)
 
     @staticmethod
@@ -1416,132 +1349,21 @@ class CaretLocator:
                 print(f"Pointer lookup failed: {exc}", file=sys.stderr)
             return None
 
-    def _locate_with_win32(self) -> ScreenRect | None:
-        assert user32 is not None
-        info = GUITHREADINFO(cbSize=ctypes.sizeof(GUITHREADINFO))
-        if not user32.GetGUIThreadInfo(0, ctypes.byref(info)) or not info.hwndCaret:
-            return None
-
-        top_left = wintypes.POINT(info.rcCaret.left, info.rcCaret.top)
-        bottom_right = wintypes.POINT(info.rcCaret.right, info.rcCaret.bottom)
-        if not user32.ClientToScreen(info.hwndCaret, ctypes.byref(top_left)):
-            return None
-        if not user32.ClientToScreen(info.hwndCaret, ctypes.byref(bottom_right)):
-            return None
-
-        bottom = bottom_right.y
-        right = bottom_right.x
-        if bottom <= top_left.y:
-            bottom = top_left.y + 18
-        if right <= top_left.x:
-            right = top_left.x + 2
-        return ScreenRect(top_left.x, top_left.y, right, bottom)
-
-    def _locate_with_uia(self) -> tuple[ScreenRect | None, bool]:
-        if self._automation is None or self._uia is None:
-            return None, False
-
+    def _focused_field_is_password(self) -> bool:
+        if self._automation is None:
+            return False
         try:
             element = self._automation.GetFocusedElement()
-            if not element:
-                return None, False
-            if bool(element.CurrentIsPassword):
-                return None, True
-
-            unknown = element.GetCurrentPattern(self._uia.UIA_TextPattern2Id)
-            if unknown:
-                pattern = unknown.QueryInterface(
-                    self._uia.IUIAutomationTextPattern2
-                )
-                is_active, text_range = pattern.GetCaretRange()
-                if is_active and text_range:
-                    rect = self._rect_from_uia_range(text_range)
-                    if rect:
-                        return rect, False
-
-            # Older providers often expose TextPattern but not TextPattern2.
-            unknown = element.GetCurrentPattern(self._uia.UIA_TextPatternId)
-            if unknown:
-                pattern = unknown.QueryInterface(
-                    self._uia.IUIAutomationTextPattern
-                )
-                ranges = pattern.GetSelection()
-                if ranges and ranges.Length:
-                    rect = self._rect_from_uia_range(ranges.GetElement(0))
-                    if rect:
-                        return rect, False
+            return bool(element) and bool(element.CurrentIsPassword)
         except Exception as exc:
             if self.debug:
                 print(f"UI Automation lookup failed: {exc}", file=sys.stderr)
-            return None, False
-        return None, False
-
-    @staticmethod
-    def _rect_from_uia_range(text_range: object) -> ScreenRect | None:
-        values = text_range.GetBoundingRectangles()
-        coords = tuple(values) if values is not None else ()
-        used_character_probe = False
-        use_trailing_edge = False
-
-        def has_usable_rectangle(rectangles: tuple) -> bool:
-            if len(rectangles) < 4:
-                return False
-            _, _, width, height = rectangles[-4:]
-            return width >= 0 and height > 0
-
-        # UI Automation permits a provider to return no rectangles for a
-        # degenerate (zero-length) caret range. Terminals commonly do this.
-        # Temporarily include the next character to obtain the caret cell's
-        # geometry. If the next character is absent or invisible, include the
-        # previous character and use its trailing edge instead.
-        if not has_usable_rectangle(coords):
-            probe = text_range.Clone()
-            moved = probe.MoveEndpointByUnit(
-                TEXT_PATTERN_RANGE_ENDPOINT_END,
-                TEXT_UNIT_CHARACTER,
-                1,
-            )
-            if moved:
-                values = probe.GetBoundingRectangles()
-                coords = tuple(values) if values is not None else ()
-                used_character_probe = True
-
-            if not has_usable_rectangle(coords):
-                probe = text_range.Clone()
-                moved = probe.MoveEndpointByUnit(
-                    TEXT_PATTERN_RANGE_ENDPOINT_START,
-                    TEXT_UNIT_CHARACTER,
-                    -1,
-                )
-                if moved:
-                    values = probe.GetBoundingRectangles()
-                    coords = tuple(values) if values is not None else ()
-                    used_character_probe = True
-                    use_trailing_edge = has_usable_rectangle(coords)
-
-        if not has_usable_rectangle(coords):
-            return None
-
-        # Use the final rectangle for a collapsed selection/caret at line end.
-        left, top, width, height = coords[-4:]
-        if use_trailing_edge:
-            left += width
-        right = left + (2.0 if used_character_probe else max(width, 2.0))
-        return ScreenRect(
-            round(left), round(top), round(right), round(top + height)
-        )
+            return False
 
 
-class CaretTracker:
-    def __init__(
-        self,
-        debug: bool = False,
-        recent_pointer_click: RecentPointerClick | None = None,
-    ) -> None:
-        self._locator = CaretLocator(
-            debug=debug,
-            recent_pointer_click=recent_pointer_click,
-        )
+class PointerTracker:
+    def __init__(self, debug: bool = False) -> None:
+        self._locator = PointerLocator(debug=debug)
         self._snapshot = CaretSnapshot(0.0, None)
         self._snapshot_lock = threading.Lock()
         self._wake = threading.Event()
@@ -1549,7 +1371,7 @@ class CaretTracker:
         self._active_until = 0.0
         self._activity_lock = threading.Lock()
         self._thread = threading.Thread(
-            target=self._run, name="caret-tracker", daemon=True
+            target=self._run, name="pointer-tracker", daemon=True
         )
 
     def start(self) -> None:
@@ -1908,20 +1730,7 @@ class CatTypeApp:
             pop_out_seconds=self._pop_out_seconds(),
         )
         self.keyboard = KeyboardMonitor(self.events)
-        self.recent_pointer_click = RecentPointerClick()
-        self.pointer_clicks = (
-            MacOSPointerMonitor(self.recent_pointer_click, debug=debug)
-            if platform_name == "darwin"
-            else None
-        )
-        self.tracker = CaretTracker(
-            debug=debug,
-            recent_pointer_click=(
-                self.recent_pointer_click
-                if platform_name == "darwin"
-                else None
-            ),
-        )
+        self.tracker = PointerTracker(debug=debug)
         self._last_rendered_frame: tuple[str, FrameState] | None = None
         self._last_key_at = 0.0
         self._hook_failed = False
@@ -2639,9 +2448,6 @@ class CatTypeApp:
     def _start_activity_monitoring(self) -> None:
         if getattr(self, "_activity_monitoring_started", False):
             return
-        pointer_clicks = getattr(self, "pointer_clicks", None)
-        if pointer_clicks is not None:
-            pointer_clicks.start()
         self.keyboard.start()
         self.tracker.start()
         self._activity_monitoring_started = True
@@ -2960,9 +2766,6 @@ class CatTypeApp:
                 setattr(self, attribute, None)
         if self._tray_icon is not None:
             self._tray_icon.stop()
-        pointer_clicks = getattr(self, "pointer_clicks", None)
-        if pointer_clicks is not None:
-            pointer_clicks.stop()
         self.keyboard.stop()
         self.tracker.stop()
         try:
@@ -3241,7 +3044,7 @@ class CatTypeApp:
             or now - self._last_debug_at > 0.5
         ):
             print(
-                f"caret={snapshot.source} "
+                f"anchor={snapshot.source} "
                 f"({snapshot.rect.left},{snapshot.rect.top}) "
                 f"cat=({x},{y}) frame={frame_name}",
                 flush=True,
@@ -3724,12 +3527,12 @@ class CatTypeApp:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Show a tiny animated cat beside the active text caret."
+        description="Show a tiny animated cat beside the mouse pointer as you type."
     )
     parser.add_argument(
         "--debug",
         action="store_true",
-        help="Print caret-provider errors to the terminal.",
+        help="Print pointer and UI Automation errors to the terminal.",
     )
     parser.add_argument(
         "--preview-cats",

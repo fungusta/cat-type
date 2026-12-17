@@ -1594,10 +1594,9 @@ class SettingsWindow:
             self.privacy_explanation = tk.Label(
                 privacy,
                 text=(
-                    "Privacy: Cat Type observes key-press events and primary "
-                    "mouse clicks only to animate and position the cat and count "
-                    "aggregate activity. It keeps only the latest click position "
-                    "for up to eight seconds. It never stores key names, typed "
+                    "Privacy: Cat Type observes key-press events and reads the "
+                    "pointer position only to animate and position the cat and "
+                    "count aggregate activity. It never stores key names, typed "
                     "text, app names, or window titles, and it never sends usage "
                     "data."
                 ),
@@ -2935,10 +2934,9 @@ class SettingsWindow:
             self.privacy_explanation = tk.Label(
                 privacy,
                 text=(
-                    "Privacy: Cat Type observes key-press events and primary "
-                    "mouse clicks only to animate and position the cat and count "
-                    "aggregate activity. It keeps only the latest click position "
-                    "for up to eight seconds. It never stores key names, typed "
+                    "Privacy: Cat Type observes key-press events and reads the "
+                    "pointer position only to animate and position the cat and "
+                    "count aggregate activity. It never stores key names, typed "
                     "text, app names, or window titles, and it never sends usage "
                     "data."
                 ),

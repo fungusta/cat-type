@@ -11,8 +11,8 @@ Cat Type was inspired by [Bongo Cat on Steam](https://store.steampowered.com/app
 I loved the idea of a tiny companion that reacts as you type and wanted to
 create my own take on it.
 
-On Windows, Cat Type puts the companion beside the place where text is being
-inserted. On macOS and Linux, it uses pointer placement instead. Its four-frame
+Cat Type puts the companion beside your mouse pointer while you type, on
+Windows, macOS, and Linux alike. Its four-frame
 cat illustrations are original artwork created for this project; it does not
 extract or redistribute Bongo Cat's game assets.
 
@@ -47,11 +47,8 @@ Download **Cat-Type-Linux-x64.tar.gz** for most PCs or
 `Cat Type`. The overlay and global keyboard listener require X11 or XWayland.
 A system tray implementation such as AppIndicator is also recommended.
 
-On Windows, Cat Type uses native accessibility APIs to place the cat beside the
-text caret when that geometry is available, falling back to the current mouse
-pointer when needed. On macOS, it prefers the latest primary-click position for
-eight seconds and otherwise uses the current pointer. Linux uses the current
-pointer directly.
+On every platform, Cat Type places the cat beside the current mouse pointer
+when you start typing.
 
 ## Settings
 
@@ -64,7 +61,7 @@ Close the settings window whenever you're done:
   Leo (brown tabby), Maru (white), or Allie (tuxedo), or cycle through all
   of them.
 - Change the cat size from 60% to 175%.
-- Choose which corner of the caret or pointer the cat prefers.
+- Choose which corner of the pointer the cat prefers.
 - Adjust how long the cat remains and how quickly it fades.
 - Start Cat Type automatically when you sign in.
 - View all-time activity and navigate through current or previous 1-day, 7-day,
@@ -302,29 +299,22 @@ signing, notarization, and DMG release workflow.
   day and hour in `usage.json`. It never stores key names, typed text, app
   names, or window titles, and it does not send usage metrics over the network.
 - On Windows, accessible password fields are detected before showing the cat.
-- macOS pointer placement cannot identify password fields, apps, controls, or
-  window titles.
+- Pointer placement reads only the pointer's screen position. It cannot
+  identify apps, controls, or window titles, and on macOS and Linux it cannot
+  detect password fields.
 - The overlay is click-through and cannot take focus from the text field.
 
-## How caret tracking works
+## How placement works
 
-On Windows, Cat Type combines two mechanisms:
+When typing starts, Cat Type reads the mouse pointer's current screen position
+and anchors the cat beside it, at the corner chosen in Settings. The anchor
+stays fixed until that visible typing burst ends; the next burst picks up the
+pointer's new position. The same rule applies on Windows, macOS, and Linux, so
+the cat appears in the same place whatever app or control has focus.
 
-1. UI Automation `TextPattern2.GetCaretRange` for modern accessible text
-   controls.
-2. `GetGUIThreadInfo` and `rcCaret` as a fallback for traditional Win32
-   controls.
-
-On macOS, Cat Type remembers only the coordinate and time of the latest primary
-click. If typing starts within eight seconds, the cat anchors beside that click;
-otherwise it anchors beside the pointer's current position. The anchor remains
-fixed until that visible typing burst ends. Cat Type never asks which app or
-control was clicked.
-
-Some canvas-based editors, terminals, games, elevated applications, or other
-controls do not publish a usable caret. On Windows, Cat Type falls back to the
-current mouse pointer. Windows password fields detected through UI Automation
-stay hidden and never use the pointer fallback.
+On Windows, Cat Type also asks UI Automation whether the focused control is a
+password field. If it is, the cat stays hidden. It does not read the text
+caret's position.
 
 ## Tests
 
