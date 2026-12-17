@@ -510,10 +510,8 @@ def mac_update(package: str = "Cat-Type-macOS-arm64.dmg") -> AvailableUpdate:
         version="1.1.0",
         tag_name="v1.1.0",
         html_url="https://example.test/releases/v1.1.0",
-        package=ReleaseAsset(package, f"https://example.test/{package}", 100),
-        checksums=ReleaseAsset(
-            "SHA256SUMS.txt", "https://example.test/SHA256SUMS.txt", 80
-        ),
+        package=ReleaseAsset(package, f"https://example.test/{package}"),
+        sha256="0" * 64,
     )
 
 
