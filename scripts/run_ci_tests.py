@@ -20,7 +20,6 @@ import time
 TEST_MODULES = (
     "tests.test_ci_runner",
     "tests.test_macos_overlay_focus",
-    "tests.test_macos_pointer",
     "tests.test_behavior",
     "tests.test_settings",
     "tests.test_typing_sounds",

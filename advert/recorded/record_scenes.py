@@ -35,7 +35,7 @@ plan = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 out_dir = HERE.parent / plan["out_dir"]
 out_dir.mkdir(parents=True, exist_ok=True)
 keyboard, mouse = Controller(), Mouse()
-locator = cat_type.CaretLocator()
+locator = cat_type.PointerLocator()
 locator.initialize_uia()
 
 

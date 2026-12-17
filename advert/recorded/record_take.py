@@ -111,7 +111,7 @@ ffmpeg = subprocess.Popen(
     stdin=subprocess.PIPE,
 )
 started = time.perf_counter()
-locator = cat_type.CaretLocator()
+locator = cat_type.PointerLocator()
 locator.initialize_uia()
 log, streaks = [], []
 last_key = [None]
