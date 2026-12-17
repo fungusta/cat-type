@@ -12,11 +12,11 @@ from cat_settings import AppSettings
 from cat_type import (
     AppEvent,
     AnimationState,
-    CaretLocator,
     CaretSnapshot,
     CatTypeApp,
     KeyboardMonitor,
     MonitorArea,
+    PointerLocator,
     ScreenRect,
     classify_portable_key,
     classify_windows_key,
@@ -28,7 +28,6 @@ from cat_animation import AnimationDirector, FrameState
 from overlay_frames import FrameCache
 from cat_artwork import overlay_geometry
 from cat_settings import VALID_PLACEMENTS
-from macos_pointer import RecentPointerClick
 from usage_metrics import UsageMetrics
 
 
@@ -1037,187 +1036,44 @@ class CatTypeTickRenderingTests(unittest.TestCase):
         app._hide.assert_called_once_with(reset_anchor=True)
 
 
-class FakeDegenerateTextRange:
-    def __init__(
-        self,
-        can_move_forward: bool,
-        forward_has_geometry: bool = True,
-    ) -> None:
-        self.can_move_forward = can_move_forward
-        self.forward_has_geometry = forward_has_geometry
-
-    def GetBoundingRectangles(self) -> tuple:
-        return ()
-
-    def Clone(self) -> "FakeTextRangeProbe":
-        return FakeTextRangeProbe(
-            self.can_move_forward,
-            self.forward_has_geometry,
+class PointerLocatorTests(unittest.TestCase):
+    def test_every_platform_anchors_at_the_live_pointer(self) -> None:
+        platforms = (
+            ("windows", True, False),
+            ("macos", False, True),
+            ("linux", False, False),
         )
-
-
-class FakeTextRangeProbe:
-    def __init__(
-        self,
-        can_move_forward: bool,
-        forward_has_geometry: bool,
-    ) -> None:
-        self.can_move_forward = can_move_forward
-        self.forward_has_geometry = forward_has_geometry
-        self.rectangles: tuple = ()
-
-    def MoveEndpointByUnit(
-        self,
-        endpoint: int,
-        unit: int,
-        count: int,
-    ) -> int:
-        del endpoint, unit
-        if count == 1 and self.can_move_forward:
-            if self.forward_has_geometry:
-                self.rectangles = (100.0, 200.0, 8.0, 18.0)
-            return 1
-        if count == -1:
-            self.rectangles = (100.0, 200.0, 8.0, 18.0)
-            return -1
-        return 0
-
-    def GetBoundingRectangles(self) -> tuple:
-        return self.rectangles
-
-
-class CaretRangeTests(unittest.TestCase):
-    def test_uses_next_character_geometry_for_degenerate_uia_caret(self) -> None:
-        caret = CaretLocator._rect_from_uia_range(
-            FakeDegenerateTextRange(can_move_forward=True)
-        )
-
-        self.assertEqual(caret, ScreenRect(100, 200, 102, 218))
-
-    def test_uses_previous_character_right_edge_at_document_end(self) -> None:
-        caret = CaretLocator._rect_from_uia_range(
-            FakeDegenerateTextRange(can_move_forward=False)
-        )
-
-        self.assertEqual(caret, ScreenRect(108, 200, 110, 218))
-
-    def test_uses_previous_character_when_next_character_is_invisible(self) -> None:
-        caret = CaretLocator._rect_from_uia_range(
-            FakeDegenerateTextRange(
-                can_move_forward=True,
-                forward_has_geometry=False,
-            )
-        )
-
-        self.assertEqual(caret, ScreenRect(108, 200, 110, 218))
-
-
-class CaretFallbackTests(unittest.TestCase):
-    def test_macos_prefers_a_recent_click_over_the_live_pointer(self) -> None:
-        clicks = RecentPointerClick()
-        clicks.record(100.4, 200.6, happened_at=10.0)
-        locator = CaretLocator(recent_pointer_click=clicks)
-
-        with (
-            patch("cat_type.IS_WINDOWS", False),
-            patch("cat_type.IS_MACOS", True),
-            patch("cat_type.time.monotonic", return_value=17.5),
-            patch.object(locator, "_locate_pointer") as locate_pointer,
-        ):
-            snapshot = locator.locate()
-
-        self.assertEqual(snapshot.rect, ScreenRect(100, 201, 102, 221))
-        self.assertEqual(snapshot.source, "recent-click")
-        locate_pointer.assert_not_called()
-
-    def test_macos_uses_live_pointer_after_the_click_expires(self) -> None:
-        clicks = RecentPointerClick()
-        clicks.record(100, 200, happened_at=10.0)
-        locator = CaretLocator(recent_pointer_click=clicks)
         pointer = ScreenRect(320, 240, 322, 260)
+        for name, is_windows, is_macos in platforms:
+            locator = PointerLocator()
+            with (
+                self.subTest(platform=name),
+                patch("cat_type.IS_WINDOWS", is_windows),
+                patch("cat_type.IS_MACOS", is_macos),
+                patch.object(
+                    locator, "_focused_field_is_password", return_value=False
+                ),
+                patch.object(locator, "_locate_pointer", return_value=pointer),
+            ):
+                snapshot = locator.locate()
 
-        with (
-            patch("cat_type.IS_WINDOWS", False),
-            patch("cat_type.IS_MACOS", True),
-            patch("cat_type.time.monotonic", return_value=18.001),
-            patch.object(locator, "_locate_pointer", return_value=pointer),
-        ):
-            snapshot = locator.locate()
+                self.assertEqual(snapshot.rect, pointer)
+                self.assertEqual(snapshot.source, "pointer")
+                self.assertFalse(snapshot.is_password)
 
-        self.assertEqual(snapshot.rect, pointer)
-        self.assertEqual(snapshot.source, "pointer-fallback")
+    def test_windows_no_longer_reads_the_text_caret(self) -> None:
+        self.assertFalse(hasattr(PointerLocator, "_locate_with_uia"))
+        self.assertFalse(hasattr(PointerLocator, "_locate_with_win32"))
+        self.assertFalse(hasattr(PointerLocator, "_rect_from_uia_range"))
+        self.assertFalse(hasattr(cat_type, "GUITHREADINFO"))
 
-    def test_windows_uses_pointer_when_caret_providers_fail(self) -> None:
-        locator = CaretLocator()
-        pointer = ScreenRect(640, 480, 642, 500)
-
-        with (
-            patch("cat_type.IS_WINDOWS", True),
-            patch.object(
-                locator,
-                "_locate_with_uia",
-                return_value=(None, False),
-            ),
-            patch.object(locator, "_locate_with_win32", return_value=None),
-            patch.object(locator, "_locate_pointer", return_value=pointer),
-        ):
-            snapshot = locator.locate()
-
-        self.assertEqual(snapshot.rect, pointer)
-        self.assertEqual(snapshot.source, "pointer-fallback")
-
-    def test_windows_prefers_detected_caret_over_pointer(self) -> None:
-        locator = CaretLocator()
-        caret = ScreenRect(100, 200, 102, 220)
+    def test_windows_password_field_hides_the_cat(self) -> None:
+        locator = PointerLocator()
 
         with (
             patch("cat_type.IS_WINDOWS", True),
             patch.object(
-                locator,
-                "_locate_with_uia",
-                return_value=(caret, False),
-            ),
-            patch.object(locator, "_locate_pointer") as locate_pointer,
-        ):
-            snapshot = locator.locate()
-
-        self.assertEqual(snapshot.rect, caret)
-        self.assertEqual(snapshot.source, "uia")
-        locate_pointer.assert_not_called()
-
-    def test_windows_prefers_win32_caret_over_pointer(self) -> None:
-        locator = CaretLocator()
-        caret = ScreenRect(200, 300, 202, 320)
-
-        with (
-            patch("cat_type.IS_WINDOWS", True),
-            patch.object(
-                locator,
-                "_locate_with_uia",
-                return_value=(None, False),
-            ),
-            patch.object(
-                locator,
-                "_locate_with_win32",
-                return_value=caret,
-            ),
-            patch.object(locator, "_locate_pointer") as locate_pointer,
-        ):
-            snapshot = locator.locate()
-
-        self.assertEqual(snapshot.rect, caret)
-        self.assertEqual(snapshot.source, "win32")
-        locate_pointer.assert_not_called()
-
-    def test_password_field_never_uses_pointer(self) -> None:
-        locator = CaretLocator()
-
-        with (
-            patch("cat_type.IS_WINDOWS", True),
-            patch.object(
-                locator,
-                "_locate_with_uia",
-                return_value=(None, True),
+                locator, "_focused_field_is_password", return_value=True
             ),
             patch.object(locator, "_locate_pointer") as locate_pointer,
         ):
@@ -1225,24 +1081,59 @@ class CaretFallbackTests(unittest.TestCase):
 
         self.assertTrue(snapshot.is_password)
         self.assertIsNone(snapshot.rect)
+        self.assertEqual(snapshot.source, "uia-password")
         locate_pointer.assert_not_called()
 
-    def test_linux_uses_shared_pointer_provider(self) -> None:
-        locator = CaretLocator()
-        pointer = ScreenRect(320, 240, 322, 260)
+    def test_password_check_only_runs_on_windows(self) -> None:
+        locator = PointerLocator()
 
         with (
             patch("cat_type.IS_WINDOWS", False),
-            patch("cat_type.IS_MACOS", False),
-            patch.object(locator, "_locate_pointer", return_value=pointer),
+            patch.object(locator, "_focused_field_is_password") as is_password,
+            patch.object(
+                locator,
+                "_locate_pointer",
+                return_value=ScreenRect(1, 2, 3, 22),
+            ),
+        ):
+            locator.locate()
+
+        is_password.assert_not_called()
+
+    def test_password_check_reads_the_focused_element_flag(self) -> None:
+        locator = PointerLocator()
+        element = SimpleNamespace(CurrentIsPassword=1)
+        locator._automation = Mock()
+        locator._automation.GetFocusedElement.return_value = element
+
+        self.assertTrue(locator._focused_field_is_password())
+        element.CurrentIsPassword = 0
+        self.assertFalse(locator._focused_field_is_password())
+
+    def test_password_check_is_false_without_ui_automation(self) -> None:
+        self.assertFalse(PointerLocator()._focused_field_is_password())
+
+    def test_password_check_failure_is_treated_as_not_a_password(self) -> None:
+        locator = PointerLocator()
+        locator._automation = Mock()
+        locator._automation.GetFocusedElement.side_effect = OSError("gone")
+
+        self.assertFalse(locator._focused_field_is_password())
+
+    def test_no_pointer_means_no_anchor(self) -> None:
+        locator = PointerLocator()
+
+        with (
+            patch("cat_type.IS_WINDOWS", False),
+            patch.object(locator, "_locate_pointer", return_value=None),
         ):
             snapshot = locator.locate()
 
-        self.assertEqual(snapshot.rect, pointer)
-        self.assertEqual(snapshot.source, "pointer-fallback")
+        self.assertIsNone(snapshot.rect)
+        self.assertEqual(snapshot.source, "none")
 
-    def test_pointer_coordinates_are_rounded_to_a_caret_sized_rect(self) -> None:
-        locator = CaretLocator()
+    def test_pointer_coordinates_are_rounded_to_a_small_anchor_rect(self) -> None:
+        locator = PointerLocator()
         controller = Mock()
         controller.position = (123.6, 456.2)
 
@@ -1252,7 +1143,7 @@ class CaretFallbackTests(unittest.TestCase):
         self.assertEqual(rect, ScreenRect(124, 456, 126, 476))
 
     def test_pointer_failure_returns_no_position(self) -> None:
-        locator = CaretLocator()
+        locator = PointerLocator()
 
         with patch(
             "pynput.mouse.Controller",
@@ -1264,7 +1155,7 @@ class CaretFallbackTests(unittest.TestCase):
 
     def test_pointer_failure_logs_only_in_debug_mode(self) -> None:
         for debug, expected in ((False, ""), (True, "Pointer lookup failed")):
-            locator = CaretLocator(debug=debug)
+            locator = PointerLocator(debug=debug)
             error_output = io.StringIO()
 
             with (

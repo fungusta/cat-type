@@ -7,10 +7,9 @@ This distribution model allows the user to grant Input Monitoring, which Cat
 Type needs to react to typing in other applications.
 
 Cat Type does not inspect other applications through the macOS Accessibility
-API. It places the cat beside the most recent primary click when that click is
-at most eight seconds old, otherwise beside the current pointer. Only the
-latest click coordinate and timestamp are held in memory; the clicked app or
-control is never identified.
+API and does not watch mouse clicks. It places the cat beside the current
+pointer position when typing starts; the app or control under the pointer is
+never identified.
 
 ## Account resources
 
