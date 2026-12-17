@@ -182,8 +182,8 @@ class RewardMarkTests(unittest.TestCase):
 
     def test_navigation_icons_are_distinct_and_transparent(self):
         icons = {kind: ui_surfaces.nav_icon_image(kind, 20)
-                 for kind in ("settings", "metrics", "wardrobe", "achievements")}
-        self.assertEqual(len({image.tobytes() for image in icons.values()}), 4)
+                 for kind in ("settings", "metrics", "wardrobe")}
+        self.assertEqual(len({image.tobytes() for image in icons.values()}), 3)
         for image in icons.values():
             self.assertEqual(image.size, (20, 20))
             self.assertEqual(image.getpixel((0, 19))[3], 0)
@@ -228,36 +228,6 @@ class RewardMarkTests(unittest.TestCase):
         choice.event_generate("<ButtonRelease-1>", x=5, y=5)
         self.assertEqual(variable.get(), "Metrics")
         self.assertEqual(chosen, [1])
-
-    def test_badge_sits_after_the_label_and_becomes_a_dot_when_compact(self):
-        root = tk.Tk()
-        self.addCleanup(root.destroy)
-        rail = tk.Frame(root, background="#FFFFFF")
-        rail.pack()
-        selected = tk.StringVar(master=root, value="Settings")
-        choice = ui_surfaces.RoundedChoice(rail, text="Achievements", variable=selected,
-                                           value="Achievements", icon="achievements")
-        choice.pack()
-        root.update()
-        plain_width = choice._size[0]
-        choice.set_badge("NEW")
-        self.assertEqual(choice.cget("text"), "Achievements")
-        self.assertEqual(choice.cget("accessible_name"), "Achievements, new")
-        badge = ui_surfaces.badge_image("NEW", choice._icon_size)
-        self.assertGreaterEqual(choice._size[0], plain_width + badge.width)
-        # The badge's orange shows on the face, right of the label's middle.
-        face = choice._with_icon(Image.new("RGB", choice._size, "#FFFFFF"))
-        orange = ImageColor.getrgb(ui_surfaces.UNREAD_DOT)
-        row = face.height // 2
-        columns = [x for x in range(face.width)
-                   if max(abs(a - b) for a, b in zip(face.getpixel((x, row)), orange)) < 24]
-        self.assertTrue(columns)
-        self.assertGreater(min(columns), face.width // 2)
-        choice.set_compact(True)
-        self.assertEqual(choice.cget("text"), "Achievements")
-        choice.set_compact(False)
-        choice.set_badge("")
-        self.assertEqual(choice._size[0], plain_width)
 
     def test_left_aligned_choice_starts_its_icon_and_label_at_the_padding(self):
         root = tk.Tk()
@@ -305,27 +275,6 @@ class RewardMarkTests(unittest.TestCase):
         for pixel in set(selected_face.getdata()):
             self.assertTrue(all(lo <= value <= hi for lo, value, hi in zip(low, pixel, high)), pixel)
         self.assertIn(ImageColor.getrgb(accent), set(selected_face.getdata()))
-
-    def test_choices_wrap_into_rows_without_sharing_column_widths(self):
-        root = tk.Tk()
-        self.addCleanup(root.destroy)
-        bar = tk.Frame(root, background="#FFFFFF")
-        bar.pack(fill="x")
-        variable = tk.StringVar(master=root)
-        labels = ("All", "A much longer choice", "Mid", "Short")
-        buttons = [ui_surfaces.RoundedChoice(bar, text=label, variable=variable, value=label,
-                                             indicatoron=False) for label in labels]
-        width = buttons[0]._size[0] + buttons[1]._size[0] + 6
-        ui_surfaces.flow_choices(bar, buttons, width)
-        root.update()
-        rows = {}
-        for button in buttons:
-            rows.setdefault(button.winfo_y(), []).append(button)
-            self.assertLessEqual(button.winfo_x() + button.winfo_reqwidth(), width + 1)
-        self.assertGreater(len(rows), 1)
-        # Each wrapped row starts flush left, whatever the row above holds.
-        self.assertTrue(all(min(button.winfo_x() for button in row) == 0 for row in rows.values()))
-        self.assertGreaterEqual(bar.winfo_reqheight(), max(rows) + buttons[0].winfo_reqheight())
 
 
 if __name__ == "__main__":

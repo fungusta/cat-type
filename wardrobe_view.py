@@ -32,13 +32,17 @@ TRY_ON_RESTORE_MS = 90
 
 
 def tile_tooltip(item: Accessory, state: str, progress_value: tuple[int, int] | None) -> str:
-    """What a click does, or for a locked item what unlocks it and how close it is."""
+    """The item's full name (tiles may cut it short), then what a click does,
+    or for a locked item what unlocks it and how close it is."""
+    return f"{item.name}\n{_tile_action(item, state, progress_value)}"
+
+
+def _tile_action(item: Accessory, state: str, progress_value: tuple[int, int] | None) -> str:
     if state == "equipped":
         return "Click to take off"
     if state == "unlocked":
         return "Click to wear"
-    if item.hidden:
-        return "Secret"
+    # Secret items are listed only once unlocked, so a locked tile is never one.
     need = f"{item.target:,} keystrokes" if item.metric == "keystrokes" else requirement(item)
     if progress_value is None:
         return need
@@ -460,7 +464,6 @@ class WardrobeView(tk.Frame):
         self.section_headings: dict[str, tk.Label] = {}
         self._try_on_tile: AccessoryTile | None = None
         self._restore_after_id: str | None = None
-        self._preview_frame: ImageTk.PhotoImage | None = None
         self.bind("<Destroy>", self._cancel_restore, add="+")
         for slot in ACCESSORY_SLOTS:
             self._build_section(slot)
@@ -606,10 +609,6 @@ class WardrobeView(tk.Frame):
         tile = self.carousels[ACCESSORY_BY_ID[item_id].slot].show_item(item_id)
         tile.focus_set()
         return tile
-
-    def set_preview(self, frame: ImageTk.PhotoImage) -> None:
-        # The cat stage shows the outfit; the latest frame is kept for callers.
-        self._preview_frame = frame
 
     def update_unlocks(self, unlocked: set[str], newly_unlocked: tuple[Accessory, ...] = ()) -> None:
         self.unlocked = set(unlocked)

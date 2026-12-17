@@ -135,14 +135,13 @@ class StartupReviewRegressionTests(unittest.TestCase):
         self.root.update()
         self.assertFalse(hasattr(self.view, 'cat_style_menu'))
         self.assertTrue(self.view.rail_preview.itemcget(self.view._rail_preview_image, 'image'))
-        self.assertIsNotNone(self.view.wardrobe._preview_frame)
 
     def test_new_wardrobe_receives_already_hydrated_preview(self):
         self.view.active_page.set('Metrics')
         self.view._switch_page()
         self.root.update()
-        wardrobe = self.view._ensure_page('Wardrobe')
-        self.assertIsNotNone(wardrobe._preview_frame)
+        self.view._ensure_page('Wardrobe')
+        self.assertTrue(self.view.rail_preview.itemcget(self.view._rail_preview_image, 'image'))
 
     def test_update_checking_state_survives_deferred_controls(self):
         self.view.set_update_status('Checking...', checking=True)
@@ -193,8 +192,10 @@ class StartupReviewRegressionTests(unittest.TestCase):
         self.view._rail_preview_frames = {'gray': self.view._rail_preview_frames['gray']}
         self.view._preview_variant = 'gray'
         self.view._preview_step = 0
-        wardrobe = self.view._ensure_page('Wardrobe')
-        self.assertIsNotNone(wardrobe._preview_frame)
+        self.view._ensure_page('Wardrobe')
+        self.view._display_preview()
+        shown = self.view.rail_preview.itemcget(self.view._rail_preview_image, 'image')
+        self.assertIn(shown, {str(frame) for frame in self.view._rail_preview_frames['gray'].values()})
 
 class PreviewRecoveryTests(unittest.TestCase):
     def setUp(self):

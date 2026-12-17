@@ -612,6 +612,17 @@ class CompactShellTests(unittest.TestCase):
         view.set_update_status("Cat Type is up to date.")
         self.assertEqual(str(view.footer_update_link.cget("state")), "normal")
 
+    def test_one_space_separates_the_update_link_from_the_version(self):
+        view = self._view(Mock(), on_check_for_updates=Mock())
+        settle_settings_window(view)
+        link, version = view.footer_update_link, view.footer_version_label
+        font = view.fonts["small"]
+        link_text_right = link.winfo_rootx() + (link.winfo_width() + font.measure(link.cget("text"))) // 2
+        version_text_left = (version.winfo_rootx() + int(str(version.cget("borderwidth")))
+                             + int(str(version.cget("padx"))))
+        self.assertTrue(str(version.cget("text")).startswith("· v"))
+        self.assertAlmostEqual(version_text_left - link_text_right, font.measure(" "), delta=1)
+
     def test_footer_items_are_right_aligned_in_order(self):
         view = self._view(Mock(), on_check_for_updates=Mock(), on_open_release_page=Mock())
         view.set_update_status("Cat Type 9.9.9 is available.")
@@ -701,7 +712,21 @@ class CompactShellTests(unittest.TestCase):
             self.root.update()
             self.assertFalse(view._save())
         self.assertTrue(err.write.called)
-        self.assertTrue(view.save_status.get())
+        self.assertTrue(view._save_failed)
+        self.assertFalse(hasattr(view, "save_status"))
+
+    def test_close_still_closes_when_the_last_save_raises_something_unexpected(self):
+        on_close = Mock()
+        view = self._view(Mock(), on_close=on_close)
+        view._on_save = Mock(side_effect=ValueError("bad settings"))
+        view.size_percent.set(140)  # a pending (debounced) save
+        with patch("sys.stderr") as err:
+            view.close()
+        view._on_save.assert_called_once()
+        self.assertTrue(err.write.called)
+        self.assertIn("bad settings", "".join(c.args[0] for c in err.write.call_args_list))
+        self.assertFalse(view.window.winfo_exists())
+        on_close.assert_called_once_with()
 
     def _view_requiring_input_monitoring(self, **kwargs) -> SettingsWindow:
         # Input Monitoring is a macOS permission; asking for the row directly
@@ -725,6 +750,23 @@ class CompactShellTests(unittest.TestCase):
         self.root.update()
         self.assertEqual(view.cat_style.get(), "Donut")
         self.assertEqual(view._settings_from_controls().cat_style, "ginger")
+
+    def test_section_panel_content_clears_the_rounded_corners(self):
+        from ui_surfaces import RoundedPanel
+        view = self._view_requiring_input_monitoring()
+        view.show_page("Metrics"); settle_settings_window(view)
+        panels = {row.master.master for row in view.settings_rows}
+        panels |= {w for w in self._descendants(view.metrics_page)
+                   if isinstance(w, RoundedPanel) and w.master is view.metrics_page}
+        self.assertEqual(len(panels), 5)
+        left, top, right, bottom = RoundedPanel.face_insets(view.PANEL_RADIUS)
+        for panel in panels:
+            content = panel.content
+            with self.subTest(panel=str(panel)):
+                self.assertEqual((content.winfo_x(), content.winfo_y()), (left, top))
+                self.assertGreaterEqual(panel.winfo_width() - content.winfo_x() - content.winfo_width(), right)
+                self.assertGreaterEqual(panel.winfo_height() - content.winfo_y() - content.winfo_height(),
+                                        bottom)
 
     def test_settings_rows_are_44px_with_dividers_between_them(self):
         view = self._view(Mock())
@@ -950,6 +992,18 @@ class CompactShellTests(unittest.TestCase):
         self.assertEqual(view.cat_style.get(), "Allie")
         self.assertEqual(view.cat_style_menu.cget("text"), "Allie")
         self.assertEqual(on_save.call_args.args[0].cat_style, "black-white")
+
+    def test_select_box_reuses_one_menu_across_opens(self):
+        view = self._view(Mock())
+        menus = []
+        with patch.object(tk.Menu, "tk_popup", autospec=True,
+                          side_effect=lambda menu, *_args: menus.append(menu)):
+            for _ in range(3):
+                view.cat_style_menu.open_menu()
+        self.assertEqual(len(menus), 3)
+        self.assertEqual(len({str(menu) for menu in menus}), 1)
+        children = [w for w in view.cat_style_menu.winfo_children() if isinstance(w, tk.Menu)]
+        self.assertEqual(len(children), 1)
 
     def test_settings_has_no_keystroke_counter(self):
         view = self._view(Mock())
@@ -1813,7 +1867,6 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             "ⓘ",
             "Above · right",
             "All time",
-            "All-time keystrokes",
             "Check for updates",
             "Columns",
             "Favorite spot",
@@ -2226,11 +2279,8 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             "normal",
         )
 
-    def test_persistent_keystroke_counter_is_visible_and_updates_live(self) -> None:
-        self.assertEqual(
-            self.settings_window.keystroke_count_title.cget("text"),
-            "All-time keystrokes",
-        )
+    def test_persistent_keystroke_counter_updates_live(self) -> None:
+        self.assertFalse(hasattr(self.settings_window, "keystroke_count_title"))
         self.assertEqual(
             self.settings_window.keystroke_count_text.get(),
             "1,234",
@@ -2870,7 +2920,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
                     with self.subTest(width=width, shelf=shelf):
                         self.assertLessEqual(
                             shelf.content.winfo_x() + shelf.content.winfo_width(),
-                            shelf.winfo_width() - shelf._padding,
+                            shelf.winfo_width() - shelf._insets[2],
                         )
 
     def test_rounded_shelf_reuses_image_when_geometry_is_unchanged(self) -> None:
@@ -3081,7 +3131,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             self.settings_window._on_save = lambda settings: store.save(settings)
             with patch.object(store, "save", side_effect=OSError("disk full")):
                 self.settings_window.metrics_view_buttons["columns"].invoke()
-                self.assertIn("Couldn't save", self.settings_window.save_status.get())
+                self.assertTrue(self.settings_window._save_failed)
             self.settings_window.close()
             self.assertEqual(store.load().metrics_view, "columns")
 
@@ -3113,7 +3163,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             with patch.object(store, "save", side_effect=OSError("disk full")) as save, \
                     patch("sys.stderr") as err:
                 self.settings_window.enabled.set(False)
-                self.assertIn("Couldn't save", self.settings_window.save_status.get())
+                self.assertTrue(self.settings_window._save_failed)
                 attempts = save.call_count
                 err.write.reset_mock()
                 self.settings_window.close()
@@ -3128,23 +3178,18 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             self.settings_window._on_save = lambda settings: store.save(settings)
             with patch.object(store, "save", side_effect=OSError("disk full")):
                 self.settings_window.enabled.set(False)
-                self.assertEqual(
-                    self.settings_window.save_status.get(),
-                    "Couldn't save this change. Try again.",
-                )
+                self.assertTrue(self.settings_window._save_failed)
             self.settings_window._on_save = lambda settings: store.save(settings)
             self.assertTrue(self.settings_window._save())
-            self.assertEqual(
-                self.settings_window.save_status.get(),
-                "Saved!",
-            )
             self.assertFalse(self.settings_window._save_failed)
+            self.assertFalse(store.load().enabled)
 
-    def test_save_feedback_is_empty_until_a_change_saves(self) -> None:
-        self.assertEqual(self.settings_window.save_status.get(), "")
+    def test_a_change_saves_silently(self) -> None:
+        self.on_save.assert_not_called()
         self.settings_window.enabled.set(not self.settings_window.enabled.get())
         self.settings_window.window.update()
-        self.assertEqual(self.settings_window.save_status.get(), "Saved!")
+        self.on_save.assert_called_once()
+        self.assertFalse(hasattr(self.settings_window, "save_status"))
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS native title bar")
     def test_macos_title_bar_stays_light_in_dark_mode(self) -> None:
@@ -3183,13 +3228,6 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             drag.assert_not_called()
             view._begin_window_drag(SimpleNamespace(x_root=right - 200, y_root=top.y_root + 15))
             drag.assert_called_once()
-
-    def test_successful_save_schedules_status_clear(self) -> None:
-        with patch.object(self.settings_window.window, "after", wraps=self.settings_window.window.after) as after:
-            self.settings_window.enabled.set(not self.settings_window.enabled.get())
-            self.settings_window._save()
-        self.assertIn(call(1600, self.settings_window._clear_save_feedback), after.call_args_list)
-        self.settings_window._clear_save_feedback()
 
     def test_nav_rows_share_one_width_with_the_stage_at_high_scaling(self) -> None:
         root_scaling = float(self.root.tk.call("tk", "scaling"))
@@ -3240,25 +3278,16 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         button.configure(state="disabled")
         self.assertEqual(button.cget("accessible_state"), "disabled")
 
-    def test_save_feedback_clears_after_success_timeout(self) -> None:
-        self.settings_window.save_status.set("Saved!")
-        self.settings_window._clear_save_feedback()
-        self.assertEqual(self.settings_window.save_status.get(), "")
-
     def test_save_failure_is_remembered_for_the_next_save(self) -> None:
         self.on_save.side_effect = OSError("disk full")
-        self.settings_window._save_feedback_after_id = "stale-success"
-        with patch.object(self.settings_window.window, "after_cancel") as cancel:
-            self.settings_window.enabled.set(not self.settings_window.enabled.get())
-            self.assertFalse(self.settings_window._save())
-        # Updating the status also cancels pending scrollbar synchronization.
-        cancel.assert_any_call("stale-success")
-        self.assertIsNone(self.settings_window._save_feedback_after_id)
+        self.settings_window.enabled.set(not self.settings_window.enabled.get())
+        self.assertFalse(self.settings_window._save())
         self.assertTrue(self.settings_window._save_failed)
-        self.assertEqual(
-            self.settings_window.save_status.get(),
-            "Couldn't save this change. Try again.",
-        )
+        # The failed change is retried even though nothing changed since.
+        self.on_save.side_effect = None
+        self.on_save.reset_mock()
+        self.assertTrue(self.settings_window._save())
+        self.on_save.assert_called_once()
 
     def test_window_close_saves_pending_changes(self) -> None:
         self.settings_window.window.update()

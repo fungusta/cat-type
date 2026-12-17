@@ -451,6 +451,7 @@ class SelectBox(tk.Canvas):
         self._font = font
         self._focused = False
         self._size = (width, height)
+        self._menu: tk.Menu | None = None
         self.bind("<ButtonRelease-1>", lambda _event: self.open_menu())
         for sequence in ("<Return>", "<space>", "<Down>"):
             self.bind(sequence, lambda _event: (self.open_menu(), "break")[1])
@@ -490,13 +491,17 @@ class SelectBox(tk.Canvas):
         return super().cget(key)
 
     def open_menu(self) -> None:
-        palette = self._palette
-        menu = tk.Menu(
-            self, tearoff=False, background=palette["card"], foreground=palette["ink"],
-            activebackground=palette["peach"], activeforeground=palette["ink"], font=self._font,
-        )
-        for value in self.values:
-            menu.add_radiobutton(label=value, variable=self.variable, value=value)
+        # Built once and reused; a new tk.Menu per open would never be freed.
+        menu = self._menu
+        if menu is None:
+            palette = self._palette
+            menu = self._menu = tk.Menu(
+                self, tearoff=False, background=palette["card"], foreground=palette["ink"],
+                activebackground=palette["peach"], activeforeground=palette["ink"],
+                font=self._font,
+            )
+            for value in self.values:
+                menu.add_radiobutton(label=value, variable=self.variable, value=value)
         try:
             menu.tk_popup(self.winfo_rootx(), self.winfo_rooty() + self.winfo_height())
         finally:
@@ -593,7 +598,6 @@ class SettingsWindow:
         self._saving = False
         self._save_failed = False
         self._save_after_id: str | None = None
-        self._save_feedback_after_id: str | None = None
         self._after_id: str | None = None
         self._preview_hydration_after_id: str | None = None
         self._preview_attempts: dict[tuple[str, str], int] = {}
@@ -680,7 +684,6 @@ class SettingsWindow:
         self._update_revert_after_id: str | None = None
         self.update_status_text = tk.StringVar(value=update_status)
         self.input_monitoring_status_text = tk.StringVar(value="")
-        self.save_status = tk.StringVar(value="")
 
         self._configure_styles()
         self._build()
@@ -1569,15 +1572,6 @@ class SettingsWindow:
         self.metrics_page = page = tk.Frame(parent, background=self.BACKGROUND)
         self._metrics_chart_full_height = max(
             self.METRICS_CHART_HEIGHT, self.fonts["small"].metrics("linespace") * 12,
-        )
-        # Keep the aggregate label available to integrations that update the
-        # legacy counter live; the visible summary uses the All time stat.
-        self.keystroke_count_title = tk.Label(
-            page,
-            text="All-time keystrokes",
-            background=self.BACKGROUND,
-            foreground=self.MUTED,
-            font=self.fonts["small"],
         )
         self.metrics_section_titles: list[str] = []
 
@@ -2616,14 +2610,15 @@ class SettingsWindow:
     ROW_PADX = 14
     PANEL_RADIUS = 12
     # RoundedPanel draws its face 2px in from the canvas sides, 1px from the
-    # top and 4px from the bottom (room for its shadow). Content inset 6px
-    # keeps the rows' square corners inside the 12px rounded border; the
-    # first and last rows give back the white gap this leaves inside the
-    # border, so every row still reads as a 44px cell.
-    PANEL_PADDING = 6
-    PANEL_TOP_GAP = PANEL_PADDING - 2
-    PANEL_BOTTOM_GAP = PANEL_PADDING - 4
-    PANEL_SIDE_GAP = PANEL_PADDING - 3
+    # top and 4px from the bottom (room for its shadow). face_insets keeps
+    # the rows' square corners off the 12px rounded border and its arcs;
+    # the first and last rows give back the white gap this leaves inside
+    # the border, so every row still reads as a 44px cell and the panels
+    # are no taller.
+    PANEL_INSETS = RoundedPanel.face_insets(PANEL_RADIUS)
+    PANEL_TOP_GAP = PANEL_INSETS[1] - 2
+    PANEL_BOTTOM_GAP = PANEL_INSETS[3] - 4
+    PANEL_SIDE_GAP = PANEL_INSETS[0] - 3
     SELECT_SIZE = (190, 30)
     SELECT_MIN_WIDTH = 110
     SLIDER_WIDTH = 150
@@ -2663,7 +2658,7 @@ class SettingsWindow:
         ).pack(fill="x", padx=4, pady=(0 if first else 10, 4))
         panel = RoundedPanel(
             parent, background=self.BACKGROUND, fill=self.CARD, border=self.BORDER,
-            radius=self.PANEL_RADIUS, padding=self.PANEL_PADDING,
+            radius=self.PANEL_RADIUS, insets=self.PANEL_INSETS,
         )
         panel.pack(fill="x")
         return panel.content
@@ -2760,7 +2755,11 @@ class SettingsWindow:
                 copy.pack(side="left", padx=(padx, 0), pady=(bottom, top))
         if not stacked:
             needed = max(copy.winfo_reqheight(), controls.winfo_reqheight())
-            height = max(self._scaled(self.ROW_HEIGHT) - top - bottom, needed + top + bottom + 2)
+            # A 2px breathing margin, unless the panel's own inner gap above
+            # or below the row already gives the controls that room.
+            margin = 0 if top or bottom else 2
+            height = max(self._scaled(self.ROW_HEIGHT) - top - bottom,
+                         needed + top + bottom + margin)
             if int(row.cget("height")) != height:
                 row.configure(height=height)
 
@@ -2918,6 +2917,8 @@ class SettingsWindow:
             background=self.BACKGROUND,
             foreground=self.MUTED,
             font=self.fonts["small"],
+            borderwidth=0,
+            padx=0,
         )
         self.footer_version_label.pack(side="right")
         self.footer_update_link = RoundedAction(
@@ -2930,7 +2931,11 @@ class SettingsWindow:
             cursor=BUTTON_CURSOR,
             takefocus=True,
         )
-        self.footer_update_link.pack(side="right", padx=(0, 4))
+        # One space between the link and "· v…": the link already pads its
+        # text by FOOTER_LINK_TEXT_INSET on each side.
+        self._footer_link_gap = max(
+            0, self.fonts["small"].measure(" ") - self.FOOTER_LINK_TEXT_INSET)
+        self.footer_update_link.pack(side="right", padx=(0, self._footer_link_gap))
         footer.bind("<Configure>", self._fit_footer_links, add="+")
         self._refresh_update_footer()
         return footer
@@ -2940,7 +2945,7 @@ class SettingsWindow:
         width = footer.winfo_width()
         if width <= 1:
             return
-        used = self.footer_version_label.winfo_reqwidth() + 4
+        used = self.footer_version_label.winfo_reqwidth() + self._footer_link_gap
         if self.footer_release_link.winfo_manager():
             self.footer_release_link.fit_width(width // 2)
             used += self.footer_release_link.winfo_reqwidth() + 4
@@ -2949,6 +2954,8 @@ class SettingsWindow:
     # A status that names a newer version (or where to download it) offers
     # a release; the footer then links to the release page.
     _RELEASE_STATUS_MARKERS = ("is available", "Download it from")
+    # A link's face is its text plus 2px either side (RoundedAction).
+    FOOTER_LINK_TEXT_INSET = 2
     FOOTER_STATUS_MAX_CHARS = 48
     FOOTER_STATUS_REVERT_MS = 5000
 
@@ -3267,11 +3274,6 @@ class SettingsWindow:
         frames = self._preview_frames.get(self._preview_variant, {})
         if not frames and selected not in CAT_VARIANTS:
             self._preview_variant = next(iter(self._preview_frames))
-            frames = self._preview_frames[self._preview_variant]
-        frame = frames.get(pose, frames.get("idle"))
-        if frame is not None:
-            if hasattr(self, "wardrobe"):
-                self.wardrobe.set_preview(frame)
         rail_frames = self._rail_preview_frames.get(self._preview_variant, {})
         rail_frame = rail_frames.get(pose, rail_frames.get("idle"))
         if self._try_on_frame is not None:
@@ -3320,9 +3322,7 @@ class SettingsWindow:
             self._settings_from_controls() == self._last_saved_settings
             and not self._save_failed
         ):
-            self._clear_save_feedback()
             return
-        self.save_status.set("Saving changes…")
         self._save_after_id = self.window.after(200, self._save)
 
     def _save(self, *_args: object) -> bool:
@@ -3341,32 +3341,16 @@ class SettingsWindow:
             # Saving is silent; a failure is only logged, and the next change
             # or closing the window tries again.
             print(f"Cat Type: couldn't save settings: {error}", file=sys.stderr)
-            if self._save_feedback_after_id is not None:
-                self.window.after_cancel(self._save_feedback_after_id)
-                self._save_feedback_after_id = None
             self._save_failed = True
-            self.save_status.set("Couldn't save this change. Try again.")
             return False
         else:
             # Applying settings can update controls, e.g. when macOS denies
             # Input Monitoring. Remember that result without saving it again.
             self._last_saved_settings = self._settings_from_controls()
             self._save_failed = False
-            if self._save_feedback_after_id is not None:
-                self.window.after_cancel(self._save_feedback_after_id)
-            self.save_status.set("Saved!")
-            self._save_feedback_after_id = self.window.after(
-                1600, self._clear_save_feedback
-            )
             return True
         finally:
             self._saving = False
-
-    def _clear_save_feedback(self) -> None:
-        if self._save_feedback_after_id is not None:
-            self.window.after_cancel(self._save_feedback_after_id)
-            self._save_feedback_after_id = None
-        self.save_status.set("")
 
     def _save_from_shortcut(self, _event: tk.Event[tk.Misc]) -> str:
         self._save()
@@ -3548,12 +3532,15 @@ class SettingsWindow:
         self._refresh_update_footer()
 
     def close(self) -> None:
-        if self._save_after_id is not None or self._save_failed:
-            # One last attempt; a failure is logged by _save and never keeps
-            # the window open, since nothing on screen could explain why.
-            self._save()
         try:
-            for name in ("_preview_hydration_after_id", "_shelves_after_id", "_save_feedback_after_id",
+            if self._save_after_id is not None or self._save_failed:
+                # One last attempt. A failure is only logged and never keeps
+                # the window open, since nothing on screen could explain why.
+                try:
+                    self._save()
+                except Exception as error:  # closing must never fail
+                    print(f"Cat Type: couldn't save settings: {error!r}", file=sys.stderr)
+            for name in ("_preview_hydration_after_id", "_shelves_after_id",
                          "_scroll_sync_after_id", "_update_revert_after_id"):
                 callback = getattr(self, name, None)
                 if callback is not None:

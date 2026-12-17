@@ -10,7 +10,7 @@ import tkinter as tk
 from collections.abc import Callable
 
 from tkinter import font as tkfont
-from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageTk
+from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageTk
 
 
 BUTTON_SHADOW = "#4A3428"
@@ -20,7 +20,6 @@ BUTTON_ACCENT = "#F2D66B"
 BUTTON_INK = "#302A33"
 BUTTON_MUTED = "#575059"
 BUTTON_DISABLED = "#F3EFEA"
-UNREAD_DOT = "#D9822B"
 BUTTON_DISABLED_EDGE = "#E8E1DA"
 SOFT_PILL_MAX_RADIUS = 14
 # The system pointing hand. Tk's "hand2" is the native hand on Windows and X11,
@@ -370,62 +369,11 @@ def nav_icon_image(kind: str, size: int, color: str = BUTTON_INK) -> Image.Image
             pen.arc((side * .4, side * .1, side * .6, side * .3), 180, 90, fill=color, width=stroke)
             pen.line(at(.5, .3, .5, .38, .08, .72, .92, .72, .5, .38), fill=color,
                      width=stroke, joint="curve")
-        else:  # trophy
-            pen.chord((side * .26, side * -.08, side * .74, side * .6), 0, 180, fill=color)
-            pen.rectangle((side * .26, side * .1, side * .74, side * .26), fill=color)
-            for box, start, end in (((.1, .14, .36, .42), 90, 270), ((.64, .14, .9, .42), 270, 90)):
-                pen.arc(tuple(side * value for value in box), start, end, fill=color, width=stroke)
-            pen.line(at(.5, .5, .5, .74), fill=color, width=stroke)
-            pen.rounded_rectangle((side * .3, side * .74, side * .7, side * .9),
-                                  radius=side * .04, fill=color)
+        else:
+            raise ValueError(f"no navigation icon named {kind!r}")
         return image.resize((size, size), Image.Resampling.LANCZOS)
 
     return _cached_mark(("nav", kind, size, color), draw)
-
-
-# Bold system faces for text drawn into images; Pillow's own font is the fallback.
-_BADGE_FONT_FILES = (
-    ("/System/Library/Fonts/Avenir Next.ttc", 0),  # Bold
-    ("/System/Library/Fonts/SFNS.ttf", 0),
-    ("C:/Windows/Fonts/seguisb.ttf", 0),  # Segoe UI Semibold
-    ("C:/Windows/Fonts/segoeuib.ttf", 0),
-    ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 0),
-)
-
-
-@functools.lru_cache(maxsize=16)
-def _badge_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    for path, index in _BADGE_FONT_FILES:
-        try:
-            return ImageFont.truetype(path, size, index=index)
-        except OSError:
-            continue
-    return ImageFont.load_default(size)
-
-
-def badge_image(text: str, height: int) -> Image.Image:
-    """A small Butter-orange capsule with white caps, e.g. an unread "NEW" mark."""
-    height = max(8, int(height))
-
-    def draw() -> Image.Image:
-        scale = _SUPERSAMPLE
-        font = _badge_font(max(4, round(height * .56)) * scale)
-        tracking = height * .06 * scale
-        glyphs = [font.getlength(char) for char in text]
-        text_width = sum(glyphs) + tracking * max(0, len(text) - 1)
-        width = round(text_width / scale + height * .9)
-        image = Image.new("RGBA", (width * scale, height * scale), (0, 0, 0, 0))
-        pen = ImageDraw.Draw(image)
-        pen.rounded_rectangle((0, 0, width * scale - 1, height * scale - 1),
-                              radius=height * scale / 2, fill=UNREAD_DOT)
-        x = (width * scale - text_width) / 2
-        for char, advance in zip(text, glyphs):
-            # Anchor on the cap-height middle so caps sit optically centred.
-            pen.text((x, height * scale / 2), char, font=font, fill="#FFFFFF", anchor="lm")
-            x += advance + tracking
-        return image.resize((width, height), Image.Resampling.LANCZOS)
-
-    return _cached_mark(("badge", text, height), draw)
 
 
 class RoundedChoice(tk.Radiobutton):
@@ -434,8 +382,7 @@ class RoundedChoice(tk.Radiobutton):
     ``variant="ghost"`` keeps unselected items flush with their surface until
     hovered, and draws the selected one as a flat fill with no outline or
     shadow, which suits navigation lists. ``icon`` names a ``nav_icon_image``
-    drawn just before the centred label; ``set_badge`` adds a small capsule,
-    such as an unread "NEW", just after it. ``align="left"`` starts the icon
+    drawn just before the centred label. ``align="left"`` starts the icon
     and label at the face's left padding instead of centring them.
     """
 
@@ -465,9 +412,6 @@ class RoundedChoice(tk.Radiobutton):
         self._label_var = variable
         self._label_face = face
         self._icon_pad = ""
-        self._badge = ""
-        self._badge_pad = ""
-        self._compact = False
         self._display: tk.StringVar | None = None
         self._plain_label = text
         if self._icon:
@@ -542,7 +486,7 @@ class RoundedChoice(tk.Radiobutton):
         return self._plain_label
 
     def _line(self) -> str:
-        return self._icon_pad + self._label() + self._badge_pad + self._tail_pad
+        return self._icon_pad + self._label() + self._tail_pad
 
     def _refresh_tail_pad(self) -> None:
         """Pad a left-aligned label so Tk's centred text starts at the padding.
@@ -554,83 +498,37 @@ class RoundedChoice(tk.Radiobutton):
             return
         face = self._label_face
         room = self._size[0] - self._text_padding * 2 - 8
-        used = face.measure(self._icon_pad + self._label() + self._badge_pad)
+        used = face.measure(self._icon_pad + self._label())
         self._tail_pad = "\u00a0" * max(0, (room - used) // max(1, face.measure("\u00a0")))
 
     def _sync_icon_label(self) -> None:
-        # A compact item shows only its icon; the label stays the accessible name.
         self._refresh_tail_pad()
-        shown = "" if self._compact else self._line()
+        shown = self._line()
         if self._display is not None:
             self._display.set(shown)
         else:
             super().configure(text=shown)
         self._render()
 
-    def set_compact(self, compact: bool) -> None:
-        """Show just the icon, for a navigation rail collapsed on narrow windows."""
-        if not self._icon or compact == self._compact:
-            return
-        self._compact = compact
-        self._size = ((max(44, self._icon_size + self._text_padding * 2 + 8), self._natural_size[1])
-                      if compact else self._natural_size)
-        self._sync_icon_label()
-
-    def set_badge(self, text: str) -> None:
-        """Show a small capsule such as "NEW" after the label; "" removes it.
-
-        Trailing spaces open room for it, as the leading ones do for the icon.
-        """
-        if not self._icon or text == self._badge:
-            return
-        self._badge = text
-        face = self._label_face
-        if text:
-            room = self._icon_gap + badge_image(text, self._icon_size).width
-            self._badge_pad = " " * -(-room // max(1, face.measure(" ")))
-        else:
-            self._badge_pad = ""
-        line = face.measure(self._icon_pad + self._label() + self._badge_pad)
-        self._natural_size = (
-            max(self._min_width, 60, line + self._text_padding * 2 + 8), self._natural_size[1],
-        )
-        if not self._compact:
-            self._size = self._natural_size
-        self._sync_icon_label()
-
     def _with_icon(self, image: Image.Image) -> Image.Image:
-        """Draw the icon and badge in the gaps the label's spaces leave."""
+        """Draw the icon in the gap the label's leading spaces leave."""
         width, height = self._size
         size = self._icon_size
         face = self._label_face
         nudge = 1 if self._pressed else 0
         top = (height - 1 - size) // 2 + nudge
-        if self._compact:
-            left = (width - size) // 2
-        else:
-            line = face.measure(self._line())
-            start = (width - line) // 2
-            left = start + face.measure(self._icon_pad) - self._icon_gap - size
+        line = face.measure(self._line())
+        start = (width - line) // 2
+        left = start + face.measure(self._icon_pad) - self._icon_gap - size
         composed = image.convert("RGBA")
         composed.alpha_composite(nav_icon_image(self._icon, size), (max(0, left), max(0, top)))
-        if self._badge and not self._compact:
-            badge = badge_image(self._badge, size)
-            x = start + face.measure(self._icon_pad + self._label()) + self._icon_gap
-            y = (height - 1 - badge.height) // 2 + nudge
-            composed.alpha_composite(badge, (max(0, min(x, width - badge.width)), max(0, y)))
-        if self._compact and self._badge:
-            # Without its label, an unread item keeps a small marker by its icon.
-            dot = max(4, size // 4)
-            x, y = left + size - dot // 2, top - dot // 2
-            ImageDraw.Draw(composed).ellipse((x, y, x + dot, y + dot), fill=UNREAD_DOT)
         return composed.convert("RGB")
 
     def set_min_width(self, width: int) -> None:
         """Widen the face to at least ``width``, e.g. to match sibling rows."""
         self._min_width = int(width)
         self._natural_size = (max(self._min_width, self._natural_size[0]), self._natural_size[1])
-        if not self._compact:
-            self._size = self._natural_size
+        self._size = self._natural_size
         self._sync_icon_label()
 
     def _set_label_font(self, font: object) -> None:
@@ -735,29 +633,8 @@ class RoundedChoice(tk.Radiobutton):
         if key == "highlightbackground":
             return self._edge
         if key == "accessible_name":
-            label = self._label()
-            return f"{label}, {self._badge.lower()}" if self._badge else label
+            return self._label()
         return super().cget(key)
-
-
-def flow_choices(bar: tk.Frame, buttons: list[RoundedChoice], width: int, gap: int = 6) -> None:
-    """Wrap a row of choice chips onto as many lines as ``width`` needs.
-
-    Chips are placed rather than gridded so wrapped rows never share column
-    widths; the bar is given the height of the rows it holds.
-    """
-    x = y = row_height = 0
-    for button in buttons:
-        # Native chrome can add a pixel or two around the drawn face.
-        chrome = max(0, button.winfo_reqwidth() - button._size[0])
-        button.fit_width(width - chrome)
-        needed = max(button._size[0], button.winfo_reqwidth())
-        if x and x + needed > width:
-            x, y, row_height = 0, y + row_height + gap, 0
-        button.place(x=x, y=y)
-        x += needed + gap
-        row_height = max(row_height, button.winfo_reqheight())
-    bar.configure(height=max(1, y + row_height))
 
 
 class RoundedAction(tk.Canvas):

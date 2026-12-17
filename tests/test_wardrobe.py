@@ -324,26 +324,35 @@ class WardrobeTests(unittest.TestCase):
             if tile.winfo_ismapped():
                 self.assert_drawing_inside(tile)
 
-    def test_tooltips_say_what_a_click_does_or_what_unlocks_the_item(self):
+    def test_tooltips_name_the_item_then_say_what_a_click_does_or_what_unlocks_it(self):
         window = self.window({'crown'}, hat='crown')
         view = window.wardrobe
-        self.assertEqual(view.tiles['crown'].tooltip_text, 'Click to take off')
+
+        def tip(item_id):
+            return f"{ACCESSORY_BY_ID[item_id].name}\n"
+
+        self.assertEqual(view.tiles['crown'].tooltip_text, tip('crown') + 'Click to take off')
         view.update_unlocks({'crown', 'beanie'})
-        self.assertEqual(view.tiles['beanie'].tooltip_text, 'Click to wear')
-        self.assertEqual(view.tiles['bow-tie'].tooltip_text, '5,000 keystrokes \u00b7 640 / 5,000')
-        self.assertEqual(view.tiles['daisy-clip'].tooltip_text, 'Type on 3 different days \u00b7 0 / 3')
-        secret = ACCESSORY_BY_ID['angel-wings']
-        self.assertEqual(tile_tooltip(secret, 'locked', (2, 9)), 'Secret')
-        self.assertEqual(tile_tooltip(ACCESSORY_BY_ID['beta-bandana'], 'unlocked', None), 'Click to wear')
+        self.assertEqual(view.tiles['beanie'].tooltip_text, tip('beanie') + 'Click to wear')
+        self.assertEqual(view.tiles['bow-tie'].tooltip_text,
+                         tip('bow-tie') + '5,000 keystrokes \u00b7 640 / 5,000')
+        self.assertEqual(view.tiles['daisy-clip'].tooltip_text,
+                         tip('daisy-clip') + 'Type on 3 different days \u00b7 0 / 3')
+        # Tiles cut long names short; the tooltip gives the whole name.
+        self.assertEqual(tile_tooltip(ACCESSORY_BY_ID['aviator-goggles'], 'unlocked', None),
+                         'Aviator goggles\nClick to wear')
+        self.assertEqual(tile_tooltip(ACCESSORY_BY_ID['beta-bandana'], 'unlocked', None),
+                         tip('beta-bandana') + 'Click to wear')
 
     def test_tooltip_shows_on_hover_and_follows_live_progress(self):
         window = self.window()
         tile = window.wardrobe.tiles['bow-tie']
         tile.show_tooltip()
         self.assertIsNotNone(tile.popup)
-        self.assertEqual(tile.popup_label.cget('text'), '5,000 keystrokes \u00b7 640 / 5,000')
+        name = ACCESSORY_BY_ID['bow-tie'].name
+        self.assertEqual(tile.popup_label.cget('text'), f'{name}\n5,000 keystrokes \u00b7 640 / 5,000')
         window.update_usage_metrics(UsageMetrics(total_keystrokes=4000))
-        self.assertEqual(tile.popup_label.cget('text'), '5,000 keystrokes \u00b7 4,000 / 5,000')
+        self.assertEqual(tile.popup_label.cget('text'), f'{name}\n5,000 keystrokes \u00b7 4,000 / 5,000')
         tile.event_generate('<Leave>')
         self.assertIsNone(tile.popup)
 
