@@ -5,7 +5,6 @@ from unittest.mock import patch
 from contextlib import ExitStack
 import settings_window
 import wardrobe_view
-import achievements_view
 from pathlib import Path
 from cat_settings import AppSettings
 from settings_window import SettingsWindow
@@ -18,19 +17,21 @@ class StartupPerformanceTests(unittest.TestCase):
         started = perf_counter()
         try:
             with ExitStack() as stack:
-                counters = [stack.enter_context(patch.object(module, "load_frame", wraps=module.load_frame))
-                            for module in (settings_window, wardrobe_view, achievements_view)]
+                # The wardrobe draws its tiles from item art, not cat frames.
+                counters = [stack.enter_context(patch.object(module, name, wraps=getattr(module, name)))
+                            for module, name in ((settings_window, "load_frame"),
+                                                 (wardrobe_view, "item_art"))]
                 shell_started = perf_counter()
                 view = SettingsWindow(root, AppSettings(), lambda value: None,
                     icon_path=str(Path(__file__).resolve().parents[1] / 'assets' / 'cat-type.png'))
                 print(f"Settings shell only: {perf_counter() - shell_started:.4f}s")
-                self.assertEqual([counter.call_count for counter in counters], [0, 0, 0])
+                self.assertEqual([counter.call_count for counter in counters], [0, 0])
             self.assertFalse(hasattr(view, 'wardrobe'))
             self.assertFalse(hasattr(view, 'achievements'))
             self.assertFalse(hasattr(view, 'metrics_page'))
-            self.assertFalse(hasattr(view, 'preview_canvas'))
+            self.assertFalse(hasattr(view, 'cat_style_menu'))
             root.update()
-            self.assertTrue(hasattr(view, 'preview_canvas'))
+            self.assertTrue(hasattr(view, 'cat_style_menu'))
             view.active_page.set('Metrics')
             view._switch_page()
             first = view.metrics_page
@@ -72,11 +73,9 @@ class OverlayFrameStagingTests(unittest.TestCase):
             reward = next(iter(ACCESSORY_BY_ID.values()))
             metrics = UsageMetrics(total_keystrokes=12345)
             view.update_usage_metrics(metrics)
-            view.set_new_achievements((reward,))
-            view.update_achievements({reward.id}, (reward,))
-            achievements = view._ensure_page('Achievements')
+            view.set_new_unlocks((reward,))
+            view.update_unlocks({reward.id}, (reward,))
             wardrobe = view._ensure_page('Wardrobe')
-            self.assertIn(reward.id, achievements._new_ids)
             self.assertIn(reward.id, wardrobe._new_ids)
             self.assertIs(view.usage_metrics, metrics)
             self.assertIn(reward.id, view.unlocked_accessories)
@@ -134,23 +133,22 @@ class StartupReviewRegressionTests(unittest.TestCase):
         self.view.active_page.set('Wardrobe')
         self.view._switch_page()
         self.root.update()
-        self.assertFalse(hasattr(self.view, 'preview_canvas'))
+        self.assertFalse(hasattr(self.view, 'cat_style_menu'))
         self.assertTrue(self.view.rail_preview.itemcget(self.view._rail_preview_image, 'image'))
-        self.assertIsNotNone(self.view.wardrobe._preview_frame)
 
     def test_new_wardrobe_receives_already_hydrated_preview(self):
         self.view.active_page.set('Metrics')
         self.view._switch_page()
         self.root.update()
-        wardrobe = self.view._ensure_page('Wardrobe')
-        self.assertIsNotNone(wardrobe._preview_frame)
+        self.view._ensure_page('Wardrobe')
+        self.assertTrue(self.view.rail_preview.itemcget(self.view._rail_preview_image, 'image'))
 
     def test_update_checking_state_survives_deferred_controls(self):
         self.view.set_update_status('Checking...', checking=True)
         self.root.update()
-        self.assertEqual(self.view.check_for_updates_button.cget('state'), 'disabled')
+        self.assertEqual(self.view.footer_update_link.cget('state'), 'disabled')
         self.view.set_update_status('Ready', checking=False)
-        self.assertEqual(self.view.check_for_updates_button.cget('state'), 'normal')
+        self.assertEqual(self.view.footer_update_link.cget('state'), 'normal')
 
     def test_outfit_refresh_renders_each_variant_pose_only_once(self):
         self.root.update()
@@ -183,7 +181,7 @@ class StartupReviewRegressionTests(unittest.TestCase):
         self.assertTrue(self.view.window.winfo_viewable())
         self.assertTrue(self.view.rail_preview.winfo_viewable())
         self.assertEqual(self.view.active_page.get(), 'Metrics')
-        self.assertFalse(hasattr(self.view, 'preview_canvas'))
+        self.assertFalse(hasattr(self.view, 'cat_style_menu'))
 
     def test_alternate_wardrobe_uses_available_pose_during_partial_hydration(self):
         self.view.active_page.set('Metrics')
@@ -194,8 +192,10 @@ class StartupReviewRegressionTests(unittest.TestCase):
         self.view._rail_preview_frames = {'gray': self.view._rail_preview_frames['gray']}
         self.view._preview_variant = 'gray'
         self.view._preview_step = 0
-        wardrobe = self.view._ensure_page('Wardrobe')
-        self.assertIsNotNone(wardrobe._preview_frame)
+        self.view._ensure_page('Wardrobe')
+        self.view._display_preview()
+        shown = self.view.rail_preview.itemcget(self.view._rail_preview_image, 'image')
+        self.assertIn(shown, {str(frame) for frame in self.view._rail_preview_frames['gray'].values()})
 
 class PreviewRecoveryTests(unittest.TestCase):
     def setUp(self):

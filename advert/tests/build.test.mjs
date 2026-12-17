@@ -81,6 +81,23 @@ test("build writes a complete project for each cut", async (t) => {
   }
 });
 
+test("build also writes the names video as its own project", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "advert-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await build({ outDir: root });
+  const outDir = join(root, "names");
+  for (const file of [
+    "index.html", "advert.css", "names.css", "js/names.js", "js/gsap.min.js",
+    "fonts/nunito-latin-700-normal.woff2", "fonts/nunito-latin-800-normal.woff2",
+    ...["ginger", "gray", "charcoal", "black-white", "brown-tabby", "white"].map((cat) => `assets/cats/${cat}.svg`),
+  ]) assert.ok(existsSync(join(outDir, file)), `names: ${file}`);
+  const soundtrack = parseWav(await readFile(join(outDir, "sfx/soundtrack.wav")), "soundtrack");
+  assert.equal(soundtrack.length, 11 * 48000);
+  assert.ok(soundtrack.some((sample) => Math.abs(sample) > 0.1));
+  assert.ok(soundtrack.every((sample) => Math.abs(sample) <= 0.9));
+  assert.match(await readFile(join(outDir, "index.html"), "utf8"), /data-composition-id="names"/);
+});
+
 test("the page for a cut has its length and only its cards", async () => {
   const html = await readFile(join(advertDir, "src/index.html"), "utf8");
   const full = pageFor(html, "full");

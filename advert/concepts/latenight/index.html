@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1920, height=1080">
+  <title>Cat Type: late-night shift</title>
+  <link rel="stylesheet" href="latenight.css">
+</head>
+<body>
+  <div id="root" data-composition-id="latenight" data-start="0" data-duration="21" data-width="1920" data-height="1080">
+    <div id="scene" class="clip" data-start="0" data-duration="21" data-track-index="0">
+      <div id="camera">
+        <div id="world">
+          <div id="wallpaper">
+            <div id="moon"></div>
+            <svg id="stars" viewBox="0 0 1920 1080" aria-hidden="true"></svg>
+            <svg id="hills" viewBox="0 0 1920 1080" preserveAspectRatio="none" aria-hidden="true">
+              <path class="hill hill-back" d="M0 820 C 300 720 560 760 860 800 C 1160 840 1480 700 1920 760 L1920 1080 L0 1080 Z"/>
+              <path class="hill hill-front" d="M0 930 C 380 860 700 900 1000 940 C 1300 980 1600 880 1920 900 L1920 1080 L0 1080 Z"/>
+            </svg>
+          </div>
+          <div id="editor">
+            <div class="titlebar">
+              <span class="doc-icon"></span>
+              <span class="doc-name">report draft</span>
+              <span class="win-buttons"><i></i><i></i><i></i></span>
+            </div>
+            <div class="page">
+              <div id="lines"></div>
+            </div>
+          </div>
+        </div>
+        <div id="cool"></div>
+        <div id="warm"></div>
+        <div id="vignette"></div>
+        <div id="clock">
+          <svg class="clock-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 3.2a9 9 0 1 0 5.3 13.9A7.4 7.4 0 0 1 15.5 3.2z"/></svg>
+          <span id="clock-time">11:48 PM</span>
+        </div>
+        <div id="cat-follow">
+          <div id="cat-glow"></div>
+          <div id="cat-rig"></div>
+          <svg id="burst" viewBox="0 0 280 280" aria-hidden="true"></svg>
+        </div>
+      </div>
+      <div id="toast">
+        <div id="toast-art"></div>
+        <div class="toast-words">
+          <p class="toast-kicker">Achievement unlocked</p>
+          <p id="toast-title"></p>
+          <p id="toast-line"></p>
+        </div>
+      </div>
+      <div id="captions"></div>
+      <div id="closing"><p id="closing-line"></p></div>
+      <div id="end-card">
+        <div id="end-cat"></div>
+        <h1 id="end-title"></h1>
+        <p id="end-line"></p>
+        <p id="end-url"></p>
+      </div>
+    </div>
+    <audio id="soundtrack" src="sfx/soundtrack.wav" data-start="0" data-duration="21" data-track-index="9" data-volume="1"></audio>
+  </div>
+  <script src="js/gsap.min.js"></script>
+  <script src="js/latenight.js"></script>
+</body>
+</html>

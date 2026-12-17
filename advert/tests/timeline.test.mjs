@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ARRIVE_BEATS, burstAt, CARDS, DURATION, END_BEATS, LOOKS, LOOK_CHANGES, SCENES, STATS, TYPED_TEXT, UNLOCKS, cardsIn, cutDuration, cutTime, frameState, fullTime, pawFor, presses, soundCues } from "../src/timeline.mjs";
+import { ARRIVE_BEATS, ENTER_BEATS, burstAt, CARDS, DURATION, END_BEATS, LOOKS, LOOK_CHANGES, SCENES, STATS, TYPED_TEXT, UNLOCKS, cardsIn, cutDuration, cutTime, frameState, fullTime, pawFor, presses, soundCues } from "../src/timeline.mjs";
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
 
@@ -23,6 +23,15 @@ test("the typed sentence gets one press per character, speeding up", () => {
   assert.ok(gaps.at(-1) > 0.05);
 });
 
+test("typing starts hesitant and visibly picks up speed, like a person finding their rhythm", () => {
+  const typed = presses().filter((p) => p.scene === "type");
+  const gaps = typed.slice(1).map((p, i) => p.t - typed[i].t);
+  assert.ok(gaps[0] >= 2 * gaps.at(-1), `first gap ${gaps[0]} vs last ${gaps.at(-1)}`);
+  // Most of the speed-up happens in the first word, then the pace settles.
+  const firstWord = TYPED_TEXT.indexOf(" ");
+  assert.ok(gaps[0] - gaps[firstWord] > 0.6 * (gaps[0] - gaps.at(-1)), "speed-up should land early");
+});
+
 test("a paw goes down on its key and comes back up within 0.16 s", () => {
   assert.equal(frameState(2.3).pawLeft, 1);
   assert.equal(frameState(2.3).pawRight, 0);
@@ -36,10 +45,10 @@ test("space taps both paws and the face stays calm while typing", () => {
   assert.deepEqual([state.pawLeft, state.pawRight, state.excited], [1, 1, false]);
 });
 
-test("the only excited face is the hello smile", () => {
+test("the only excited faces are the hello smile and the proud smile after Enter", () => {
   for (let frame = 0; frame < 27 * 60; frame++) {
     const t = frame / 60;
-    const smiling = t >= ARRIVE_BEATS.smile && t < ARRIVE_BEATS.smileEnd;
+    const smiling = (t >= ARRIVE_BEATS.smile && t < ARRIVE_BEATS.smileEnd) || (t >= ENTER_BEATS.smile && t < ENTER_BEATS.smileEnd);
     assert.equal(frameState(t).excited, smiling, `frame ${frame}`);
   }
 });
@@ -119,7 +128,7 @@ test("scene sounds sit on their beats and inside the video", () => {
   assert.deepEqual(at("whoosh"), CARDS.map((card) => card.start));
   assert.deepEqual(at("swap"), LOOK_CHANGES.filter((change) => change.t > customiseFrom && change.t < customiseTo).map((change) => change.t));
   assert.deepEqual(at("chime"), UNLOCKS.map((unlock) => unlock.t));
-  assert.deepEqual(at("pop"), [ARRIVE_BEATS.land, END_BEATS.cat]);
+  assert.deepEqual(at("pop"), [ARRIVE_BEATS.land, ENTER_BEATS.enter, END_BEATS.cat]);
   assert.equal(at("tick").length, 7);
   assert.ok(soundCues().every((cue) => cue.t >= 0 && cue.t <= DURATION - 0.7 && cue.gain > 0 && cue.gain <= 1));
 });
@@ -260,10 +269,49 @@ test("the short cut's sounds are the full cut's, minus the stats scene, moved up
   assert.equal(short.length, kept.length);
   short.forEach((cue, i) => assert.deepEqual(cue, { ...kept[i], t: cutTime("short", kept[i].t) }));
   assert.ok(!short.some((cue) => cue.sound === "tick" || cue.sound === "whoosh" && cue.t >= 18 - 1e-9));
-  assert.deepEqual(short.filter((cue) => cue.sound === "pop").map((cue) => cue.t), [ARRIVE_BEATS.land, END_BEATS.cat - 5]);
+  assert.deepEqual(short.filter((cue) => cue.sound === "pop").map((cue) => cue.t), [ARRIVE_BEATS.land, ENTER_BEATS.enter, END_BEATS.cat - 5]);
 });
 
 test("unknown cuts are refused", () => {
   assert.throws(() => cutDuration("long"), /unknown cut "long"/);
   assert.throws(() => soundCues("long"), /unknown cut "long"/);
+});
+
+test("after typing, the cat presses Enter with both paws before the first card", () => {
+  const typed = presses().filter((p) => p.scene === "type");
+  const enter = presses().filter((p) => p.scene === "enter");
+  assert.equal(enter.length, 1);
+  assert.equal(enter[0].t, ENTER_BEATS.enter);
+  assert.equal(enter[0].paw, "both");
+  assert.ok(enter[0].t - typed.at(-1).t >= 0.4 && enter[0].t - typed.at(-1).t <= 0.7, "Enter comes about half a second after the last key");
+  const state = frameState(ENTER_BEATS.enter);
+  assert.deepEqual([state.pawLeft, state.pawRight], [1, 1]);
+  assert.equal(state.typedChars, TYPED_TEXT.length, "Enter types no character");
+});
+
+test("the proud smile, then the idle blink, fill the hold before the first card", () => {
+  const b = ENTER_BEATS;
+  const order = [b.enter, b.smile, b.smileEnd, b.blink];
+  assert.ok(order.every((t, i) => i === 0 || t > order[i - 1]), order.join(","));
+  assert.ok(b.blink + 0.16 <= CARDS[0].start - 0.3, "the blink finishes before the card swell");
+});
+
+test("burst lines spring out again when the cat presses Enter", () => {
+  const enter = ENTER_BEATS.enter;
+  assert.equal(burstAt(enter - 0.01).showing, false);
+  const mid = burstAt(enter + 0.1);
+  assert.equal(mid.showing, true);
+  const landing = burstAt(ARRIVE_BEATS.land + 0.1);
+  mid.lines.forEach((line, i) => {
+    for (const key of ["angle", "tail", "head", "width"]) assert.ok(Math.abs(line[key] - landing.lines[i][key]) < 1e-6, `line ${i} ${key}`);
+  });
+  assert.ok(Math.abs(mid.dot.size - landing.dot.size) < 1e-6, "the same burst as the landing");
+  assert.equal(burstAt(enter + 0.45).showing, false);
+});
+
+test("Enter sounds like the space bar with a soft pop, quieter than the landing", () => {
+  const cues = soundCues().filter((cue) => cue.t === ENTER_BEATS.enter);
+  assert.deepEqual(cues.map((cue) => cue.sound).sort(), ["pop", "space"]);
+  const pop = (t) => soundCues().find((cue) => cue.sound === "pop" && cue.t === t).gain;
+  assert.ok(pop(ENTER_BEATS.enter) < pop(ARRIVE_BEATS.land));
 });

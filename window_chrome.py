@@ -22,7 +22,7 @@ class TitleBarAction(RoundedAction):
 
     def __init__(self, parent, *, label, command, scale):
         self._button_width = round(36 * scale)
-        self._button_height = round(30 * scale)
+        self._button_height = round(28 * scale)
         self._scale = scale
         super().__init__(parent, text=label, command=command, takefocus=True)
         self._width, self._height = self._button_width, self._button_height
@@ -78,7 +78,7 @@ class ThemedTitleBar(tk.Frame):
         scale = max(1.0, float(self.tk.call('tk', 'scaling')) / (96 / 72))
         # Pack controls first: the title yields space before any action does.
         actions = tk.Frame(self, background=TITLEBAR_BACKGROUND)
-        actions.pack(side='right', padx=round(8 * scale), pady=round(6 * scale))
+        actions.pack(side='right', padx=round(8 * scale), pady=round(2 * scale))
         self.controls = []
         for label, callback in zip(('Minimize', 'Maximize', 'Close'),
                                    (on_minimize, on_toggle_maximize, on_close)):

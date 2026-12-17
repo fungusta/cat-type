@@ -41,6 +41,10 @@ class TitleBarTests(unittest.TestCase):
             self.assertFalse(any(control.type(item) == 'text' for item in control.find_all()))
             self.assertEqual(control.cget('accessible_name'), control.cget('text'))
 
+    def test_title_bar_is_the_wireframes_32px_strip(self):
+        scale = max(1.0, float(self.root.tk.call('tk', 'scaling')) / (96 / 72))
+        self.assertEqual(self.bar.winfo_height(), round(28 * scale) + 2 * round(2 * scale))
+
     def test_icon_control_hover_focus_and_restore(self):
         control = self.bar.controls[1]
         control.event_generate('<Enter>')

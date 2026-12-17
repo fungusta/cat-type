@@ -1,0 +1,340 @@
+/* "Late-night shift": a generic, original desktop and editor at night. Layout is in stage pixels
+   at camera scale 1; stage.js moves the camera, the grade, the cat and the words. */
+
+@font-face {
+  font-family: "Nunito";
+  font-weight: 700;
+  font-display: block;
+  src: url("fonts/nunito-latin-700-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Nunito";
+  font-weight: 800;
+  font-display: block;
+  src: url("fonts/nunito-latin-800-normal.woff2") format("woff2");
+}
+
+:root {
+  --ink: #302a33;
+  --muted: #8a7f86;
+  --cream: #fff9f3;
+  --butter: #f2d66b;
+  --butter-ink: #5c4a1f;
+  --amber: #ffb766;
+}
+
+html, body { margin: 0; background: #10131f; }
+
+#root {
+  position: relative;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background: #10131f;
+  color: var(--ink);
+  font-family: "Nunito", sans-serif;
+}
+
+#scene { position: absolute; inset: 0; }
+
+#camera {
+  position: absolute;
+  inset: 0;
+  transform-origin: 900px 330px;
+}
+
+#world { position: absolute; inset: 0; }
+
+/* The wallpaper: a cosy plum-to-coral night with a moon, stars and two soft hills. */
+#wallpaper {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, #3d2f63 0%, #7a4f86 48%, #d98a7c 100%);
+}
+
+#moon {
+  position: absolute;
+  left: 140px;
+  top: 70px;
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  background: #fff1c9;
+  box-shadow: 0 0 60px 18px rgba(255, 226, 160, .35);
+}
+
+#stars, #hills { position: absolute; inset: 0; width: 1920px; height: 1080px; }
+.star { fill: #fff3d6; }
+.hill-back { fill: #9a5e86; }
+.hill-front { fill: #b8707f; }
+
+/* A small clock widget, top right. */
+#clock {
+  position: absolute;
+  left: 1500px;
+  top: 52px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 30px 14px 24px;
+  border-radius: 999px;
+  background: rgba(255, 249, 243, .9);
+  box-shadow: 0 10px 30px rgba(20, 10, 40, .25);
+  font-size: 44px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.clock-moon { width: 38px; height: 38px; fill: #f2b84b; }
+
+/* The editor window: a plain, original design. */
+#editor {
+  position: absolute;
+  left: 300px;
+  top: 170px;
+  width: 1320px;
+  height: 740px;
+  border-radius: 24px;
+  overflow: hidden;
+  background: var(--cream);
+  box-shadow: 0 30px 80px rgba(20, 10, 40, .45), 0 4px 14px rgba(20, 10, 40, .25);
+}
+
+.titlebar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 60px;
+  padding: 0 26px;
+  background: #f1e6d8;
+  color: #6d6168;
+  font-size: 26px;
+  font-weight: 700;
+}
+
+.doc-icon {
+  width: 22px;
+  height: 28px;
+  border-radius: 4px;
+  background: #d9c9b6;
+}
+
+.win-buttons { margin-left: auto; display: flex; gap: 22px; }
+.win-buttons i { display: block; width: 22px; height: 4px; border-radius: 2px; background: #b9aca0; }
+
+.page {
+  position: absolute;
+  top: 60px;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  overflow: hidden;
+  /* Lines scrolled up under the title bar fade out instead of being cut in half. */
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, transparent 14px, black 52px);
+  mask-image: linear-gradient(180deg, transparent 0, transparent 14px, black 52px);
+}
+
+/* Line i sits at top 40 + 72 i (stage y 270 + 72 i); stage.js scrolls #lines a row at a time. */
+#lines {
+  position: absolute;
+  left: 80px;
+  top: 40px;
+  right: 80px;
+}
+
+.line {
+  height: 72px;
+  font-size: 44px;
+  font-weight: 700;
+  line-height: 72px;
+  white-space: pre;
+}
+
+.line.heading { font-size: 50px; font-weight: 800; }
+
+.line.placeholder { display: flex; align-items: center; gap: 18px; }
+.line.placeholder i { display: block; height: 16px; border-radius: 8px; background: #e7ddd2; }
+
+.caret {
+  display: inline-block;
+  width: 5px;
+  height: 50px;
+  margin-left: 4px;
+  vertical-align: -10px;
+  border-radius: 3px;
+  background: var(--ink);
+}
+
+/* The night grade over the world (stage.js fades both out as the scene warms). */
+#cool {
+  position: absolute;
+  inset: 0;
+  background: #26386e;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+
+/* Warm lamplight spreading from the cat. */
+#warm {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at var(--x, 960px) var(--y, 600px), rgba(255, 190, 110, .55) 0, rgba(255, 170, 100, .22) 420px, rgba(255, 150, 90, 0) 900px);
+  mix-blend-mode: soft-light;
+  pointer-events: none;
+}
+
+#vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 70% 70% at 50% 50%, rgba(0, 0, 0, 0) 55%, rgba(5, 8, 20, .75) 100%);
+  pointer-events: none;
+}
+
+/* The cat beside the caret: a 280 px box (the art fills y 13-102 of its 120 units). */
+#cat-follow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 280px;
+  height: 280px;
+}
+
+#cat-glow {
+  position: absolute;
+  left: -160px;
+  top: -140px;
+  width: 600px;
+  height: 560px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 200, 120, .55) 0, rgba(255, 190, 110, .18) 45%, rgba(255, 190, 110, 0) 70%);
+}
+
+#cat-rig {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 85%;
+}
+
+.look { position: absolute; inset: 0; }
+.look .cat, #end-cat .cat { display: block; width: 100%; height: 100%; overflow: visible; }
+
+#burst { position: absolute; inset: 0; width: 280px; height: 280px; overflow: visible; }
+.burst-line { stroke: #fff3d6; stroke-linecap: round; }
+.burst-dot { fill: #ffd36b; }
+
+/* Paws squash toward their base; the face follows .is-excited (as advert/src/advert.css). */
+.cat .cat-paw-left,
+.cat .cat-paw-right { transform-box: fill-box; transform-origin: 50% 100%; }
+.cat .cat-mouth-excited { display: none; }
+.cat.is-excited .cat-mouth-idle { display: none; }
+.cat.is-excited .cat-mouth-excited { display: inline; }
+
+/* The achievement toast, an original card under the clock. */
+#toast {
+  position: absolute;
+  left: 1236px;
+  top: 150px;
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  width: 600px;
+  box-sizing: border-box;
+  padding: 24px 30px;
+  border: 4px solid var(--butter);
+  border-radius: 32px;
+  background: #fffdf8;
+  box-shadow: 0 24px 60px rgba(60, 30, 20, .3);
+  visibility: hidden;
+}
+
+#toast-art {
+  flex: none;
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  background: #fff1b8;
+}
+
+#toast-art svg { display: block; width: 100%; height: 100%; }
+.toast-words p { margin: 0; white-space: nowrap; }
+.toast-kicker { color: #b4862a; font-size: 26px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+#toast-title { font-size: 48px; font-weight: 800; line-height: 1.15; }
+#toast-line { color: #6d6168; font-size: 30px; font-weight: 700; }
+
+/* Captions, for watching muted. */
+#captions { position: absolute; left: 0; right: 0; top: 960px; height: 90px; }
+
+.caption {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  margin: 0;
+  padding: 14px 36px;
+  border-radius: 999px;
+  background: rgba(12, 14, 26, .72);
+  color: #fff9f3;
+  font-size: 46px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  opacity: 0;
+}
+
+#closing {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 330px;
+  display: grid;
+  place-items: end center;
+  padding-bottom: 70px;
+  box-sizing: border-box;
+  background: linear-gradient(180deg, rgba(48, 26, 40, 0) 0%, rgba(48, 26, 40, .78) 70%);
+  opacity: 0;
+}
+
+#closing-line {
+  margin: 0;
+  color: #fff9f3;
+  font-size: 84px;
+  font-weight: 800;
+  line-height: 1.1;
+  white-space: nowrap;
+  text-shadow: 0 4px 24px rgba(40, 10, 20, .45);
+}
+
+/* End card: warm cream, the cat with its headphones, the name, a pill and the site. */
+#end-card {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 95px;
+  box-sizing: border-box;
+  background: radial-gradient(circle at 50% 30%, #fff4dc 0, #fff9f3 55%, #fbeee0 100%);
+  visibility: hidden;
+}
+
+#end-cat { width: 470px; height: 470px; transform-origin: 50% 85%; }
+
+#end-title { margin: -24px 0 0; font-size: 150px; font-weight: 800; line-height: 1; white-space: nowrap; }
+
+#end-line {
+  margin: 40px 0 0;
+  padding: 20px 50px;
+  border: 3px solid #e6c650;
+  border-radius: 999px;
+  background: var(--butter);
+  color: var(--butter-ink);
+  font-size: 50px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+#end-url { margin: 34px 0 0; font-size: 48px; font-weight: 800; line-height: 1.2; white-space: nowrap; }

@@ -395,6 +395,39 @@ class CatTypeKeyActivityTests(unittest.TestCase):
 
         self.assertEqual(app.keystroke_count, 2)
 
+    def test_open_settings_with_new_items_opens_the_wardrobe(self) -> None:
+        app = self.make_app()
+        app.root = Mock()
+        app._unseen_achievements = {"round-glasses"}
+        with (
+            patch("cat_type.SettingsWindow") as settings_window,
+            patch("cat_type.APP_ICON") as app_icon,
+            patch("cat_type._macos_activation_policy_accessors_for_app", return_value=None),
+        ):
+            app_icon.exists.return_value = False
+            app.open_settings()
+        window = settings_window.return_value
+        window.show_page.assert_called_once_with("Wardrobe")
+        self.assertEqual(
+            [item.id for item in settings_window.call_args.kwargs["newly_unlocked"]],
+            ["round-glasses"],
+        )
+        self.assertEqual(app._unseen_achievements, set())
+
+        # An open window is switched to the Wardrobe with the new items marked.
+        window.reset_mock()
+        window.window.winfo_exists.return_value = True
+        app._unseen_achievements = {"crown"}
+        app.open_settings()
+        window.set_new_unlocks.assert_called_once()
+        window.show_page.assert_called_once_with("Wardrobe")
+        self.assertEqual(app._unseen_achievements, set())
+
+        # Without unseen items the window keeps its current page.
+        window.reset_mock()
+        app.open_settings()
+        window.show_page.assert_not_called()
+
     def test_open_settings_receives_the_persistent_metrics(self) -> None:
         app = self.make_app()
         app.root = Mock()
@@ -470,9 +503,15 @@ class CatTypeKeyActivityTests(unittest.TestCase):
 
         self.assertEqual(item.text, "Settings…")
         app._unseen_achievements.add("ribbon-clip")
-        self.assertEqual(item.text, "Settings… · New achievement")
+        self.assertEqual(item.text, "Settings… · New item")
         app._unseen_achievements.clear()
         self.assertEqual(item.text, "Settings…")
+
+    def test_tray_labels_mark_unseen_unlocks_as_new_items(self) -> None:
+        app = CatTypeApp.__new__(CatTypeApp)
+        app._unseen_achievements = {"ribbon-clip"}
+        self.assertEqual(app._settings_menu_label(None), "Settings… · New item")
+        self.assertEqual(app._tray_title(), "Cat Type · New item")
 
     def test_macos_tray_visibility_is_initialized_on_the_main_thread(
         self,

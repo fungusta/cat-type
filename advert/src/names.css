@@ -1,0 +1,68 @@
+/* The names video, on top of advert.css (fonts, stage, cat rig, burst and end-card words). */
+
+/* "Type with <name>." under the big cat, centred on its current width. */
+#name-line {
+  position: absolute;
+  top: 780px;
+  left: 50%;
+  margin: 0;
+  transform: translateX(-50%);
+  font-size: 110px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: pre;
+  opacity: 0;
+}
+
+/* End card: the six cats in a row with their names, then the title, pill and URL. */
+#end-card {
+  padding-top: 165px;
+}
+
+#row {
+  display: flex;
+  gap: 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row-cat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 270px;
+}
+
+.row-art {
+  position: relative;
+  width: 270px;
+  height: 270px;
+  transform-origin: 50% 85%;
+}
+
+.row-art .cat {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.row-name {
+  margin: -10px 0 0;
+  font-size: 42px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+#end-card #end-title {
+  margin-top: 56px;
+}
+
+#end-card #end-line {
+  margin-top: 36px;
+}
+
+#end-card #end-url {
+  margin-top: 30px;
+}

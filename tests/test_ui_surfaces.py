@@ -2,7 +2,7 @@ import tkinter as tk
 import unittest
 from unittest.mock import patch
 
-from PIL import Image, ImageColor
+from PIL import Image, ImageColor, ImageTk
 
 import ui_surfaces
 from ui_surfaces import MOTION_FAST_MS, RoundedAction, Tween, render_soft_pill
@@ -30,11 +30,55 @@ class SoftPillTests(unittest.TestCase):
         self.root.update()
         self.assertGreaterEqual(action.winfo_reqwidth(), 1)
 
+    def test_link_action_draws_only_its_text_and_underlines_on_hover(self):
+        link = RoundedAction(self.root, text="Check for updates", command=lambda: None,
+                             link=True, link_color="#AA5500")
+        self.assertEqual([link.type(item) for item in link.find_all()], ["text"])
+        self.assertFalse(link._link_face.cget("underline"))
+        link._hovered = True
+        link._draw()
+        self.assertTrue(link._link_face.cget("underline"))
+        self.assertEqual(link.itemcget(link.find_all()[0], "fill"), "#AA5500")
+
+    def test_glyph_link_keeps_a_minimum_target_and_a_spoken_name(self):
+        link = RoundedAction(self.root, text="‹", command=lambda: None, link=True,
+                             min_width=28, accessible_name="Previous period")
+        self.assertEqual(link.winfo_reqwidth(), 28)
+        self.assertEqual(link.cget("text"), "‹")
+        self.assertEqual(link.cget("accessible_name"), "Previous period")
+        text = link.find_all()[0]
+        self.assertEqual(link.coords(text)[0], 14)
+
+    def test_link_action_wraps_inside_a_narrow_width(self):
+        link = RoundedAction(self.root, text="Cat Type 9.9.9 is available.",
+                             command=lambda: None, link=True)
+        natural_height = link.winfo_reqheight()
+        link.fit_width(40)
+        self.assertEqual(link.winfo_reqwidth(), 40)
+        self.assertGreater(link.winfo_reqheight(), natural_height)
+        link.fit_width(1000)
+        self.assertEqual(link.winfo_reqheight(), natural_height)
+
 
 class ShelfFaceTests(unittest.TestCase):
     def setUp(self):
         self.root = tk.Tk()
         self.addCleanup(self.root.destroy)
+
+    def test_panel_outlines_only_its_own_focus_not_a_focused_child(self):
+        panel = ui_surfaces.RoundedPanel(self.root, background="#FFF9F2", fill="#FFFFFF",
+                                         border="#E8E1DA", takefocus=True)
+        child = tk.Entry(panel.content)
+        child.pack()
+        panel.pack()
+        outside = tk.Entry(self.root)
+        outside.pack()
+        self.root.deiconify()
+        for target, outlined in ((panel, True), (outside, False), (child, False)):
+            target.focus_force()
+            self.root.update()
+            self.assertIs(self.root.focus_get(), target)
+            self.assertIs(panel._focused, outlined, target)
 
     def test_corner_slicing_matches_a_full_supersampled_face(self):
         from PIL import ImageChops
@@ -138,8 +182,8 @@ class RewardMarkTests(unittest.TestCase):
 
     def test_navigation_icons_are_distinct_and_transparent(self):
         icons = {kind: ui_surfaces.nav_icon_image(kind, 20)
-                 for kind in ("settings", "metrics", "wardrobe", "achievements")}
-        self.assertEqual(len({image.tobytes() for image in icons.values()}), 4)
+                 for kind in ("settings", "metrics", "wardrobe")}
+        self.assertEqual(len({image.tobytes() for image in icons.values()}), 3)
         for image in icons.values():
             self.assertEqual(image.size, (20, 20))
             self.assertEqual(image.getpixel((0, 19))[3], 0)
@@ -185,56 +229,52 @@ class RewardMarkTests(unittest.TestCase):
         self.assertEqual(variable.get(), "Metrics")
         self.assertEqual(chosen, [1])
 
-    def test_badge_sits_after_the_label_and_becomes_a_dot_when_compact(self):
+    def test_left_aligned_choice_starts_its_icon_and_label_at_the_padding(self):
         root = tk.Tk()
         self.addCleanup(root.destroy)
         rail = tk.Frame(root, background="#FFFFFF")
-        rail.pack()
         selected = tk.StringVar(master=root, value="Settings")
-        choice = ui_surfaces.RoundedChoice(rail, text="Achievements", variable=selected,
-                                           value="Achievements", icon="achievements")
-        choice.pack()
-        root.update()
-        plain_width = choice._size[0]
-        choice.set_badge("NEW")
-        self.assertEqual(choice.cget("text"), "Achievements")
-        self.assertEqual(choice.cget("accessible_name"), "Achievements, new")
-        badge = ui_surfaces.badge_image("NEW", choice._icon_size)
-        self.assertGreaterEqual(choice._size[0], plain_width + badge.width)
-        # The badge's orange shows on the face, right of the label's middle.
-        face = choice._with_icon(Image.new("RGB", choice._size, "#FFFFFF"))
-        orange = ImageColor.getrgb(ui_surfaces.UNREAD_DOT)
-        row = face.height // 2
-        columns = [x for x in range(face.width)
-                   if max(abs(a - b) for a, b in zip(face.getpixel((x, row)), orange)) < 24]
-        self.assertTrue(columns)
-        self.assertGreater(min(columns), face.width // 2)
-        choice.set_compact(True)
-        self.assertEqual(choice.cget("text"), "Achievements")
-        choice.set_compact(False)
-        choice.set_badge("")
-        self.assertEqual(choice._size[0], plain_width)
+        options = dict(text="Wardrobe", variable=selected, value="Wardrobe", icon="wardrobe",
+                       padx=12, min_width=180)
+        left = ui_surfaces.RoundedChoice(rail, align="left", **options)
+        centred = ui_surfaces.RoundedChoice(rail, **options)
+        nbsp = left._label_face.measure("\u00a0")
+        # Tk centres the padded line, so it must start at the padding.
+        start = (left._size[0] - left._label_face.measure(left._line())) // 2
+        self.assertLessEqual(abs(start - (12 + 4)), nbsp)
+        self.assertEqual(left.cget("text"), "Wardrobe")
 
-    def test_choices_wrap_into_rows_without_sharing_column_widths(self):
+        def icon_left(choice):
+            face = choice._with_icon(Image.new("RGB", choice._size, "#FFFFFF"))
+            return min(x for x in range(face.width) for y in range(face.height)
+                       if face.getpixel((x, y)) != (255, 255, 255))
+
+        self.assertLessEqual(abs(icon_left(left) - (12 + 4)), nbsp + left._label_face.measure(" "))
+        self.assertGreater(icon_left(centred), icon_left(left) + 20)
+        # Widening keeps the label at the padding.
+        left.set_min_width(240)
+        start = (240 - left._label_face.measure(left._line())) // 2
+        self.assertLessEqual(abs(start - (12 + 4)), nbsp)
+
+    def test_ghost_choice_shows_only_the_selected_fill_without_outline_or_shadow(self):
         root = tk.Tk()
         self.addCleanup(root.destroy)
-        bar = tk.Frame(root, background="#FFFFFF")
-        bar.pack(fill="x")
-        variable = tk.StringVar(master=root)
-        labels = ("All", "A much longer choice", "Mid", "Short")
-        buttons = [ui_surfaces.RoundedChoice(bar, text=label, variable=variable, value=label,
-                                             indicatoron=False) for label in labels]
-        width = buttons[0]._size[0] + buttons[1]._size[0] + 6
-        ui_surfaces.flow_choices(bar, buttons, width)
-        root.update()
-        rows = {}
-        for button in buttons:
-            rows.setdefault(button.winfo_y(), []).append(button)
-            self.assertLessEqual(button.winfo_x() + button.winfo_reqwidth(), width + 1)
-        self.assertGreater(len(rows), 1)
-        # Each wrapped row starts flush left, whatever the row above holds.
-        self.assertTrue(all(min(button.winfo_x() for button in row) == 0 for row in rows.values()))
-        self.assertGreaterEqual(bar.winfo_reqheight(), max(rows) + buttons[0].winfo_reqheight())
+        surface, accent = "#FFF9F3", "#F2D66B"
+        rail = tk.Frame(root, background=surface)
+        selected = tk.StringVar(master=root, value="Settings")
+        choice = ui_surfaces.RoundedChoice(rail, text="Metrics", variable=selected, value="Metrics",
+                                           variant="ghost", background=surface, selectcolor=accent,
+                                           min_width=150)
+        unselected_face, selected_face = (ImageTk.getimage(image).convert("RGB")
+                                          for image in choice._images)
+        # Unselected: nothing but the surface, so no pill outline at all.
+        self.assertEqual(set(unselected_face.getdata()), {ImageColor.getrgb(surface)})
+        # Selected: only surface, accent, and the antialiased blends between.
+        low = [min(a, b) - 2 for a, b in zip(ImageColor.getrgb(surface), ImageColor.getrgb(accent))]
+        high = [max(a, b) + 2 for a, b in zip(ImageColor.getrgb(surface), ImageColor.getrgb(accent))]
+        for pixel in set(selected_face.getdata()):
+            self.assertTrue(all(lo <= value <= hi for lo, value, hi in zip(low, pixel, high)), pixel)
+        self.assertIn(ImageColor.getrgb(accent), set(selected_face.getdata()))
 
 
 if __name__ == "__main__":

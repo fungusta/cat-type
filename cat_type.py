@@ -2657,7 +2657,7 @@ class CatTypeApp:
         self._update_tray_monitoring_status()
 
     def _tray_title(self) -> str:
-        suffix = " · New achievement" if getattr(self, "_unseen_achievements", set()) else ""
+        suffix = " · New item" if getattr(self, "_unseen_achievements", set()) else ""
         if not getattr(self, "_requires_input_monitoring", False):
             return f"Cat Type{suffix}"
         monitoring_active = (
@@ -2729,7 +2729,7 @@ class CatTypeApp:
             pass
 
     def _settings_menu_label(self, _item: object) -> str:
-        return "Settings… · New achievement" if getattr(self, "_unseen_achievements", set()) else "Settings…"
+        return "Settings… · New item" if getattr(self, "_unseen_achievements", set()) else "Settings…"
 
     def _update_tray_monitoring_status(self) -> None:
         tray_icon = getattr(self, "_tray_icon", None)
@@ -3108,7 +3108,7 @@ class CatTypeApp:
         ):
             self._settings_window.update_usage_metrics(usage_metrics)
             if earned:
-                self._settings_window.update_achievements(achievement_tracker.unlocked, earned)
+                self._settings_window.update_unlocks(achievement_tracker.unlocked, earned)
         if earned:
             unseen = getattr(self, "_unseen_achievements", None)
             if unseen is None:
@@ -3597,7 +3597,8 @@ class CatTypeApp:
             and self._settings_window.window.winfo_exists()
         ):
             if pending:
-                self._settings_window.set_new_achievements(pending)
+                self._settings_window.set_new_unlocks(pending)
+                self._settings_window.show_page("Wardrobe")
             getattr(self, "_unseen_achievements", set()).clear()
             self._update_tray_monitoring_status()
             self._settings_window.show()
@@ -3662,6 +3663,8 @@ class CatTypeApp:
                 else None
             ),
         )
+        if pending:
+            self._settings_window.show_page("Wardrobe")
         getattr(self, "_unseen_achievements", set()).clear()
         self._update_tray_monitoring_status()
         if getattr(self, "_update_worker_active", False):

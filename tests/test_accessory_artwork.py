@@ -1,5 +1,6 @@
 import unittest
 import inspect
+from unittest import mock
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -279,6 +280,37 @@ class AccessoryArtworkTests(unittest.TestCase):
             [element.get("id") for element in root][-2:],
             ["accessory-glasses", "accessory-hat"],
         )
+
+
+class ItemArtTests(unittest.TestCase):
+    def test_every_item_renders_whole_and_fills_the_tile(self):
+        for item in ACCESSORIES:
+            with self.subTest(item=item.id):
+                image = art.item_art(ASSETS, item.id, 64)
+                self.assertEqual(image.size, (64, 64))
+                left, top, right, bottom = image.getbbox()
+                # Fills the tile along its longer side (within 2px of padding)...
+                self.assertGreaterEqual(max(right - left, bottom - top), 60)
+                # ...and the trimmed art keeps its proportions, so nothing was cut off.
+                source = art.item_art(ASSETS, item.id, 256)
+                sl, st, sr, sb = source.getbbox()
+                self.assertAlmostEqual((right - left) / (bottom - top),
+                                       (sr - sl) / (sb - st), delta=0.12)
+
+    def test_item_art_has_no_cat(self):
+        cat = art.load_frame(ASSETS, "white", "idle", 64)
+        item = art.item_art(ASSETS, "beanie", 64)
+        self.assertNotEqual(cat.tobytes(), item.tobytes())
+        # Structural check: rendering an item never builds a posed cat.
+        with mock.patch.object(art, "posed_svg") as posed, \
+                mock.patch.object(art, "load_frame") as frame:
+            art.item_art(ASSETS, "crown", 48)
+        posed.assert_not_called()
+        frame.assert_not_called()
+
+    def test_unknown_item_raises(self):
+        with self.assertRaises(ValueError):
+            art.item_art(ASSETS, "not-an-item", 64)
 
 
 if __name__ == "__main__":
