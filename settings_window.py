@@ -12,7 +12,6 @@ from typing import Callable
 from PIL import Image, ImageDraw, ImageTk
 
 from app_version import APP_VERSION, IS_BETA_BUILD
-from achievements_view import AchievementsView
 from cat_artwork import load_frame
 from cat_settings import CAT_VARIANTS, AppSettings
 from usage_metrics import UsageMetrics
@@ -26,7 +25,6 @@ from ui_surfaces import (
     RoundedAction,
     RoundedBadge,
     Tween,
-    badge_image,
     blend,
 )
 from window_chrome import ThemedTitleBar, NativeWindowChrome
@@ -356,8 +354,7 @@ class SettingsWindow:
     SCREEN_VERTICAL_MARGIN = 80
     # Measured on the page area only; the pinned rail sits outside it.
     TWO_COLUMN_BREAKPOINT = 600
-    RAIL_STAGE_MIN = 64
-    RAIL_STAGE_INSET = 12
+    RAIL_STAGE_INSET = 6
     CONTENT_LAYOUT_SETTLE_PASSES = 2
     CONTENT_FIT_SETTLE_PASSES = 8
     FOOTER_VERTICAL_PADDING: tuple[int, int] = (12, 14)
@@ -383,8 +380,6 @@ class SettingsWindow:
     ) -> None:
         self._on_save = on_save
         self.unlocked_accessories = set(unlocked_accessories or ())
-        self._achievements_unread = bool(newly_unlocked)
-        self._new_achievement_ids = {item.id for item in newly_unlocked}
         self._assets_root = Path(icon_path).parent if icon_path else Path(__file__).resolve().parent / "assets"
         self._on_check_for_updates = on_check_for_updates
         self._on_open_release_page = on_open_release_page
@@ -409,12 +404,10 @@ class SettingsWindow:
         self._startup_hydration_started = False
         self._scroll_sync_after_id: str | None = None
         self._pending_wardrobe_new_ids = {item.id for item in newly_unlocked}
-        self._pending_achievement_new_ids = {item.id for item in newly_unlocked}
         self._preview_step = 0
         self._preview_variant = "gray"
         self._preview_frames: dict[str, dict[str, ImageTk.PhotoImage]] = {}
         self._rail_preview_frames: dict[str, dict[str, ImageTk.PhotoImage]] = {}
-        self._rail_preview_sources: dict[str, dict[str, Image.Image]] = {}
         # A wardrobe tile under the pointer dresses the stage cat without
         # saving; ``None`` returns the stage to the saved outfit's loop.
         self._try_on_frame: ImageTk.PhotoImage | None = None
@@ -745,12 +738,11 @@ class SettingsWindow:
             return
         assets_root = Path(icon_path).parent
         # One render per pose serves both the 148px shelf preview and the
-        # rail stage, which can be larger at high DPI and shrinks on short windows.
-        render_size = max(148, self._rail_stage_max - self.RAIL_STAGE_INSET * 2)
+        # smaller rail stage.
+        render_size = max(148, self._rail_art_size())
         for variant in (variants or CAT_VARIANTS):
             vector_frames = self._preview_frames.setdefault(variant, {})
             rail_frames = self._rail_preview_frames.setdefault(variant, {})
-            sources = self._rail_preview_sources.setdefault(variant, {})
             for name in (poses or ("idle", "tap-left", "tap-right", "excited")):
                 image = load_frame(
                     assets_root, variant, name, render_size,
@@ -764,9 +756,6 @@ class SettingsWindow:
                     self._resized_art(image, self._rail_art_size()),
                     master=self.window,
                 )
-                # Only rendered poses are kept for stage resizes; failed ones
-                # stay with the bounded hydration retry.
-                sources[name] = image
             self._preview_frames[variant] = vector_frames
             self._rail_preview_frames[variant] = rail_frames
 
@@ -777,7 +766,8 @@ class SettingsWindow:
         return image.resize((size, size), getattr(Image, "Resampling", Image).LANCZOS)
 
     def _rail_art_size(self) -> int:
-        return max(1, self._rail_stage_size - self.RAIL_STAGE_INSET * 2)
+        # The cat art is square; the short stage's height bounds it.
+        return max(1, self.RAIL_STAGE_HEIGHT - self.RAIL_STAGE_INSET * 2)
 
     def _scroll_from_keyboard(self, event) -> str:
         commands = {"Up": (-1, "units"), "Down": (1, "units"),
@@ -939,9 +929,6 @@ class SettingsWindow:
         self._build_page_switcher(self.scroll_host, self.scroll_content)
         self.scroll_content.grid_columnconfigure(0, weight=1)
         self.scroll_content.grid_rowconfigure(0, weight=1)
-        self.scroll_host.bind("<Configure>", self._fit_rail_mode, add="+")
-        self.scroll_host.bind("<Configure>", self._fit_rail_stage, add="+")
-        self.page_switcher.content.bind("<Configure>", self._fit_rail_stage, add="+")
 
         self.columns = tk.Frame(self.page_host, background=self.BACKGROUND)
         self.columns.pack(fill="x")
@@ -953,7 +940,6 @@ class SettingsWindow:
         self._page_factories: dict[str, Callable[[], tk.Misc]] = {
             "Metrics": self._create_metrics_page,
             "Wardrobe": self._create_wardrobe_page,
-            "Achievements": self._create_achievements_page,
         }
         # Kept unshown until the Wardrobe gives "Mix it up" a home of its own.
         self.mix_it_up_button = RoundedAction(
@@ -1016,7 +1002,7 @@ class SettingsWindow:
         self.wardrobe = WardrobeView(
             self.page_host, assets_root=self._assets_root,
             slots=self.outfit_vars, unlocked=self.unlocked_accessories,
-            on_change=self._refresh_outfit_preview, on_achievement=self._show_achievement,
+            on_change=self._refresh_outfit_preview, on_achievement=lambda _item_id: None,
             palette=self._reward_palette(), fonts=self.fonts,
             responsive_width=self._stable_scroll_layout_width,
             on_content_change=self._invalidate_scrollbar_reflow,
@@ -1026,18 +1012,6 @@ class SettingsWindow:
         self._pending_wardrobe_new_ids.clear()
         self._display_preview()
         return self.wardrobe
-
-    def _create_achievements_page(self) -> tk.Misc:
-        self.achievements = AchievementsView(
-            self.page_host, assets_root=self._assets_root,
-            metrics=self.usage_metrics, unlocked=self.unlocked_accessories,
-            palette=self._reward_palette(), fonts=self.fonts,
-            responsive_width=self._stable_scroll_layout_width,
-            on_content_change=self._invalidate_scrollbar_reflow)
-        self.achievements.mark_new(tuple(
-            ACCESSORY_BY_ID[item] for item in self._pending_achievement_new_ids))
-        self._pending_achievement_new_ids.clear()
-        return self.achievements
 
     def _stable_scroll_layout_width(self, width: int) -> int:
         # Reserve the scrollbar's width for responsive breakpoints even when
@@ -1085,6 +1059,7 @@ class SettingsWindow:
             self.preview_error_text.set("Some cat previews couldn't load.")
             self.preview_error_surface.grid(
                 row=4, column=0, sticky="ew", pady=(12, 0),
+                padx=(self.RAIL_PADDING, self.RAIL_PADDING - 1),
             )
         else:
             self.preview_error_text.set("")
@@ -1099,79 +1074,55 @@ class SettingsWindow:
             self._preview_hydration_after_id = self.window.after_idle(self._hydrate_preview_step)
 
     def _build_page_switcher(self, rail_parent: tk.Frame, page_parent: tk.Frame) -> None:
-        page_labels = ("Settings", "Metrics", "Wardrobe", "Achievements")
-        # Each item draws an icon before its label; budget it like the label's
-        # leading spaces in RoundedChoice (icon plus gap, rounded up a space).
-        control = self.fonts["control"]
-        icon = round(control.metrics("linespace") * .8)
-        gap = max(5, round(icon * .35))
-        icon_room = icon + gap + control.measure(" ")
-        # Achievements also makes room for its unread badge, so the rail does
-        # not change width when one appears.
-        badge_room = gap + badge_image(self.ACHIEVEMENTS_BADGE, icon).width + control.measure(" ")
-        choice_widths = {
-            label: control.measure(label) + icon_room + (14 * 2) + 8
-            + (badge_room if label == "Achievements" else 0)
-            for label in page_labels
-        }
-        rail_content_width = max(134, max(choice_widths.values()) + 10)
-        # The stage is a square as wide as the nav pills, so the cat is the
-        # largest thing in the rail without taking width from the page.
-        dpi_scale = float(self.window.tk.call("tk", "scaling")) / (96 / 72)
-        self._rail_stage_max = rail_content_width - 8
-        self._rail_stage_min = min(self._rail_stage_max, round(self.RAIL_STAGE_MIN * dpi_scale))
-        self._rail_stage_size = self._rail_stage_max
-        self.page_switcher = RoundedPanel(
-            rail_parent,
-            background=self.BACKGROUND,
-            fill=self.CARD,
-            border=self.BORDER,
-            radius=20,
-            padding=10,
-        )
+        stage_width = self.RAIL_WIDTH - self.RAIL_PADDING * 2
+        stage_height = self.RAIL_STAGE_HEIGHT
+        # A flat sidebar, divided from the page by a hairline on its right.
         # Pinned outside the scrolling page so the cat is always in view.
-        self.page_switcher.pack(
-            side="left", anchor="n", padx=(26, 18), pady=(24, 18),
-            before=self.scroll_canvas,
+        self.page_switcher = tk.Frame(rail_parent, background=self.BORDER)
+        self.page_switcher.pack(side="left", fill="y", before=self.scroll_canvas)
+        # The hairline is part of RAIL_WIDTH, so the right padding gives it a pixel.
+        tabs = self.rail_content = tk.Frame(
+            self.page_switcher, background=self.BACKGROUND,
+            padx=0, pady=14,
         )
-        tabs = self.page_switcher.content
-        tabs.configure(padx=4, pady=8)
+        tabs.pack(side="left", fill="both", expand=True, padx=(0, 1))
         tabs.grid_columnconfigure(0, weight=1)
-        stage = self._rail_stage_size
         self.rail_preview = tk.Canvas(
             tabs,
-            width=stage,
-            height=stage,
-            background=self.CARD,
+            width=stage_width,
+            height=stage_height,
+            background=self.BACKGROUND,
             highlightthickness=0,
         )
-        self.rail_preview.grid(row=0, column=0, pady=(0, 10))
-        self._rail_stage_corners = self._render_rail_stage_corners()
-        self._rail_preview_image = self.rail_preview.create_image(stage // 2, stage // 2)
+        rail_padx = (self.RAIL_PADDING, self.RAIL_PADDING - 1)
+        self.rail_preview.grid(row=0, column=0, sticky="w", padx=rail_padx, pady=(0, 10))
+        self._draw_rail_stage(stage_width, stage_height)
+        self._rail_preview_image = self.rail_preview.create_image(stage_width // 2, stage_height // 2)
         # A text placeholder identifies the current cat before vector rendering.
         placeholder = self.cat_style.get()
         if CAT_STYLE_LABELS.get(placeholder) == "alternate":
             placeholder = self._label_for(CAT_STYLE_LABELS, self._preview_variant)
         self._rail_preview_placeholder = self.rail_preview.create_text(
-            stage // 2, stage // 2, text=placeholder, width=stage - 16,
+            stage_width // 2, stage_height // 2, text=placeholder, width=stage_width - 16,
             fill=self.MUTED, font=self.fonts["small"], justify="center",
         )
-        self._draw_rail_stage()
         self.rail_preview.bind("<Map>", self._start_hydration, add="+")
-        nav = tk.Frame(tabs, background=self.CARD)
-        nav.grid(row=1, column=0, sticky="ew")
-        self.page_switcher.configure(width=rail_content_width + 20)
-        self.page_switcher.content.configure(width=rail_content_width)
+        nav = tk.Frame(tabs, background=self.BACKGROUND)
+        nav.grid(row=1, column=0, sticky="ew", padx=rail_padx)
+        nav.grid_columnconfigure(0, weight=1)
+        # Native radio chrome can add a pixel or two around the drawn face;
+        # leave room for it so every row spans exactly the stage's width.
+        probe = tk.Radiobutton(nav, image=self._rail_stage_image, indicatoron=False,
+                               borderwidth=0, highlightthickness=0, padx=0, pady=0)
+        chrome = max(0, probe.winfo_reqwidth() - stage_width)
+        probe.destroy()
         self.page_host = tk.Frame(page_parent, background=self.BACKGROUND)
-        self.page_host.grid(row=0, column=0, sticky="nsew", padx=(0, 26), pady=(24, 18))
+        self.page_host.grid(row=0, column=0, sticky="nsew", padx=20, pady=(12, 14))
         self.page_buttons: dict[str, tk.Radiobutton] = {}
-        for index, label in enumerate(page_labels):
-            text = tk.StringVar(master=self.window, value=label)
-            if label == "Achievements":
-                self._achievements_tab_text = text
+        for index, label in enumerate(self.PAGE_LABELS):
             button = RoundedChoice(
                 nav,
-                textvariable=text,
+                text=label,
                 variable=self.active_page,
                 value=label,
                 command=self._switch_page,
@@ -1181,28 +1132,29 @@ class SettingsWindow:
                 highlightthickness=2,
                 highlightbackground=self.BORDER,
                 highlightcolor=self.FOCUS,
-                background=self.CARD,
+                background=self.BACKGROUND,
                 selectcolor=self.ACCENT,
                 activebackground=self.PEACH,
                 activeforeground=self.INK,
                 foreground=self.INK,
                 font=self.fonts["control"],
-                padx=14,
-                pady=12,
+                padx=12,
+                pady=9,
                 cursor=BUTTON_CURSOR,
                 takefocus=True,
-                min_width=max(60, rail_content_width - 8),
+                min_width=stage_width - chrome,
                 variant="ghost",
                 icon=label.lower(),
+                align="left",
             )
             button.grid(row=index, column=0, sticky="ew", pady=(0 if index == 0 else 4, 0))
             self.page_buttons[label] = button
-        self.preview_error_surface = tk.Frame(tabs, background=self.CARD)
+        self.preview_error_surface = tk.Frame(tabs, background=self.BACKGROUND)
         self.preview_error_text = tk.StringVar(master=self.window, value="")
         tk.Label(
             self.preview_error_surface, textvariable=self.preview_error_text,
-            background=self.CARD, foreground=self.INK,
-            font=self.fonts["small"], wraplength=rail_content_width,
+            background=self.BACKGROUND, foreground=self.INK,
+            font=self.fonts["small"], wraplength=stage_width,
             justify="left", anchor="w",
         ).pack(fill="x", pady=(0, 6))
         self.preview_retry_button = RoundedAction(
@@ -1211,137 +1163,42 @@ class SettingsWindow:
             style=self.secondary_button_style, takefocus=True,
         )
         self.preview_retry_button.pack(anchor="w")
-        self._rail_expanded_width = rail_content_width
-        self._rail_expanded_stage = (self._rail_stage_min, self._rail_stage_max)
-        self.rail_compact = False
         self._refresh_page_buttons()
-        self._refresh_achievement_indicator()
 
-    RAIL_STAGE_RADIUS = 18
-    ACHIEVEMENTS_BADGE = "NEW"
-    RAIL_OUTER = 26 + 18 + 20  # rail padx plus its shelf padding
+    PAGE_LABELS = ("Settings", "Metrics", "Wardrobe")
+    RAIL_WIDTH = 176
+    RAIL_PADDING = 12
+    RAIL_STAGE_HEIGHT = 96
+    RAIL_STAGE_RADIUS = 12
 
-    def _fit_rail_mode(self, _event: tk.Event[tk.Misc] | None = None) -> None:
-        """Collapse the rail to icons when a full rail would crowd the page.
-
-        At high display scaling in a narrow window the labelled rail could
-        leave the page a sliver, stretching it into a very tall column.
-        """
-        window_width = self.window.winfo_width()
-        if window_width <= 1 or not hasattr(self, "_rail_expanded_width"):
-            return
-        expanded = self._rail_expanded_width
-        page_beside_full_rail = window_width - expanded - self.RAIL_OUTER - 26
-        # A small margin keeps the rail from flipping back and forth at the edge.
-        compact = page_beside_full_rail < expanded + (24 if self.rail_compact else 0)
-        if compact != self.rail_compact:
-            self._set_rail_compact(compact)
-
-    def _set_rail_compact(self, compact: bool) -> None:
-        self.rail_compact = compact
-        self._invalidate_scrollbar_reflow()
-        for button in self.page_buttons.values():
-            button.set_compact(compact)
-        if compact:
-            width = max(button._size[0] for button in self.page_buttons.values()) + 8
-            self._rail_stage_max = width - 8
-            self._rail_stage_min = min(self._rail_stage_min, self._rail_stage_max)
-        else:
-            width = self._rail_expanded_width
-            self._rail_stage_min, self._rail_stage_max = self._rail_expanded_stage
-        self.page_switcher.configure(width=width + 20)
-        self.page_switcher.content.configure(width=width)
-        self._fit_rail_stage()
-
-    def _render_rail_stage_corners(self) -> tuple[ImageTk.PhotoImage, ...]:
-        """Anti-aliased stage corners, rendered once for every stage size."""
-        radius, scale = self.RAIL_STAGE_RADIUS, 4
-        tile_size = radius * 2 + 1
-        tile = Image.new("RGB", (tile_size * scale, tile_size * scale), self.CARD)
-        ImageDraw.Draw(tile).rounded_rectangle(
-            (0, 0, tile_size * scale - 1, tile_size * scale - 1), radius=radius * scale,
-            fill=self.CHIP, outline=self.BORDER, width=scale,
+    def _draw_rail_stage(self, width: int, height: int) -> None:
+        """The stage behind the rail cat: a peach card with soft corners."""
+        scale = 4
+        image = Image.new("RGB", (width * scale, height * scale), self.BACKGROUND)
+        ImageDraw.Draw(image).rounded_rectangle(
+            (0, 0, width * scale - 1, height * scale - 1),
+            radius=self.RAIL_STAGE_RADIUS * scale, fill=self.PEACH,
         )
-        tile = tile.resize((tile_size, tile_size), getattr(Image, "Resampling", Image).LANCZOS)
-        far = tile_size - radius
-        boxes = ((0, 0), (far, 0), (0, far), (far, far))
-        return tuple(
-            ImageTk.PhotoImage(tile.crop((x, y, x + radius, y + radius)), master=self.window)
-            for x, y in boxes
-        )
-
-    def _draw_rail_stage(self) -> None:
-        # Resizing only moves canvas items: no new images, so a short window
-        # cannot fail or stall on rendering the stage itself.
-        canvas, size, radius = self.rail_preview, self._rail_stage_size, self.RAIL_STAGE_RADIUS
-        canvas.delete("stage")
-        far = size - radius
-        for x0, y0, x1, y1 in ((radius, 0, far, size), (0, radius, size, far)):
-            canvas.create_rectangle(x0, y0, x1, y1, fill=self.CHIP, width=0, tags="stage")
-        for line in ((radius, 0, far, 0), (radius, size - 1, far, size - 1),
-                     (0, radius, 0, far), (size - 1, radius, size - 1, far)):
-            canvas.create_line(*line, fill=self.BORDER, tags="stage")
-        for image, (x, y) in zip(self._rail_stage_corners,
-                                 ((0, 0), (far, 0), (0, far), (far, far))):
-            canvas.create_image(x, y, image=image, anchor="nw", tags="stage")
-        canvas.tag_lower("stage")
-
-    def _fit_rail_stage(self, _event: tk.Event[tk.Misc] | None = None) -> None:
-        # Short windows trade stage size for keeping every nav item reachable.
-        content = self.page_switcher.content
-        host_height = self.scroll_host.winfo_height()
-        if content.winfo_reqheight() <= 1 or host_height <= 1:
-            return
-        other_height = content.winfo_reqheight() - self._rail_stage_size
-        chrome = 24 + 18 + self.page_switcher._padding * 2
-        available = host_height - chrome - other_height
-        target = max(self._rail_stage_min, min(self._rail_stage_max, available))
-        if target < self._rail_stage_max:
-            target -= target % 8
-        target = max(self._rail_stage_min, target)
-        if target == self._rail_stage_size:
-            return
-        self._rail_stage_size = target
-        self.rail_preview.configure(width=target, height=target)
-        for item in (self._rail_preview_image, self._rail_preview_placeholder):
-            self.rail_preview.coords(item, target // 2, target // 2)
-        self.rail_preview.itemconfigure(self._rail_preview_placeholder, width=target - 16)
-        self._draw_rail_stage()
-        art_size = self._rail_art_size()
-        for variant, sources in self._rail_preview_sources.items():
-            frames = self._rail_preview_frames.setdefault(variant, {})
-            for name, image in list(sources.items()):
-                try:
-                    frames[name] = ImageTk.PhotoImage(
-                        self._resized_art(image, art_size), master=self.window,
-                    )
-                except tk.TclError:
-                    # Same recovery as a failed first render: drop the pose
-                    # and let the visible Retry previews action rebuild it.
-                    del sources[name]
-                    frames.pop(name, None)
-                    self._preview_frames.get(variant, {}).pop(name, None)
-                    self._preview_errors.add((variant, name))
-        self._refresh_preview_error()
-        self._display_preview()
-
-    def _refresh_achievement_indicator(self) -> None:
-        if not hasattr(self, "_achievements_tab_text"):
-            return
-        button = self.page_buttons.get("Achievements")
-        if button is not None:
-            button.set_badge(self.ACHIEVEMENTS_BADGE if self._achievements_unread else "")
+        image = image.resize((width, height), getattr(Image, "Resampling", Image).LANCZOS)
+        self._rail_stage_image = ImageTk.PhotoImage(image, master=self.window)
+        self.rail_preview.create_image(0, 0, image=self._rail_stage_image, anchor="nw", tags="stage")
+        self.rail_preview.tag_lower("stage")
 
     def _refresh_page_buttons(self) -> None:
         selected = self.active_page.get()
         for label, button in self.page_buttons.items():
             is_selected = label == selected
             button.configure(
-                background=self.ACCENT if is_selected else self.CARD,
-                selectcolor=self.ACCENT if is_selected else self.CARD,
-                foreground=self.INK,
+                background=self.BACKGROUND,
+                selectcolor=self.ACCENT,
+                foreground=self.ACCENT_DARK if is_selected else self.INK,
                 highlightbackground=self.FOCUS if is_selected else self.BORDER,
             )
+
+    def show_page(self, label: str) -> None:
+        """Bring ``label``'s page forward, as choosing it in the rail does."""
+        self.active_page.set(label)
+        self._switch_page()
 
     def _switch_page(self) -> None:
         self._invalidate_scrollbar_reflow()
@@ -1351,10 +1208,6 @@ class SettingsWindow:
         elif (self._startup_hydration_started and self._shelves_after_id is None
               and getattr(self, "_shelf_builders", None) != []):
             self._shelves_after_id = self.window.after_idle(self._build_settings_shelves)
-        if selected == "Achievements":
-            self._achievements_unread = False
-            self._new_achievement_ids.clear()
-            self._refresh_achievement_indicator()
         self._refresh_page_buttons()
         for page in self._page_views.values():
             page.pack_forget()
@@ -1362,8 +1215,6 @@ class SettingsWindow:
         self._ensure_page(selected).pack(fill="x")
         if selected == "Metrics":
             self._refresh_usage_metrics()
-        elif selected == "Achievements":
-            self.achievements.update_progress(self.usage_metrics, self.unlocked_accessories)
         elif selected == "Wardrobe":
             self.wardrobe.refresh_progress()
         self.scroll_canvas.yview_moveto(0)
@@ -1398,42 +1249,6 @@ class SettingsWindow:
             )
         finally:
             menu.grab_release()
-
-    def _show_achievement(self, accessory_id: str) -> None:
-        self.active_page.set("Achievements")
-        self._switch_page()
-        self.window.update_idletasks()
-        self.achievements.refresh_layout()
-        self.window.update_idletasks()
-        card = self.achievements.focus_reward(accessory_id)
-        self.achievements.refresh_layout()
-        self.window.update_idletasks()
-        # Scroll in canvas coordinates so nested shelves remain visible after
-        # the album wrapper changes the page's requested height.
-        viewport_top = self.scroll_canvas.canvasy(0)
-        viewport_height = self.scroll_canvas.winfo_height()
-        card_top = (
-            card.winfo_rooty()
-            - self.scroll_canvas.winfo_rooty()
-            + viewport_top
-        )
-        card_bottom = card_top + card.winfo_height()
-        target = viewport_top
-        if card_top < viewport_top:
-            target = card_top - 12
-        elif card_bottom > viewport_top + viewport_height:
-            target = card_bottom - viewport_height + 12
-        bounds = self.scroll_canvas.bbox("all")
-        max_scroll = max(
-            0,
-            (bounds[3] - bounds[1] - viewport_height)
-            if bounds is not None
-            else 0,
-        )
-        scroll_extent = max(1, (bounds[3] - bounds[1]) if bounds is not None else 1)
-        self.scroll_canvas.yview_moveto(
-            max(0, min(target, max_scroll)) / scroll_extent
-        )
 
     def _build_companion_card(self, parent: tk.Frame) -> None:
         card, content = self._card(parent, "Companion")
@@ -3444,7 +3259,6 @@ class SettingsWindow:
         self._refresh_preview_error()
         self._preview_frames.clear()
         self._rail_preview_frames.clear()
-        self._rail_preview_sources.clear()
         selected = CAT_STYLE_LABELS.get(self.cat_style.get(), "alternate")
         if selected in CAT_VARIANTS:
             self._preview_variant = selected
@@ -3728,36 +3542,25 @@ class SettingsWindow:
     def update_usage_metrics(self, metrics: UsageMetrics) -> None:
         self.usage_metrics = metrics
         self._refresh_usage_metrics()
-        if self.active_page.get() == "Achievements" and hasattr(self, "achievements"):
-            self.achievements.update_progress(metrics, self.unlocked_accessories)
-        elif self.active_page.get() == "Wardrobe" and hasattr(self, "wardrobe"):
+        if self.active_page.get() == "Wardrobe" and hasattr(self, "wardrobe"):
             self.wardrobe.refresh_progress()
 
-    def update_achievements(
+    def update_unlocks(
         self, unlocked: set[str], newly_unlocked: tuple[Accessory, ...] = (),
     ) -> None:
+        """Pass newly earned items on to the Wardrobe, now or when it is built."""
         self._invalidate_scrollbar_reflow()
         self.unlocked_accessories = set(unlocked)
-        if newly_unlocked:
-            self._new_achievement_ids.update(item.id for item in newly_unlocked)
-            if self.active_page.get() != "Achievements":
-                self._achievements_unread = True
-                self._refresh_achievement_indicator()
         if hasattr(self, "wardrobe"):
             self.wardrobe.update_unlocks(unlocked, newly_unlocked)
         else:
             self._pending_wardrobe_new_ids.update(item.id for item in newly_unlocked)
-        if hasattr(self, "achievements"):
-            self.achievements.update_progress(self.usage_metrics, unlocked)
-            self.achievements.mark_new(newly_unlocked)
-        else:
-            self._pending_achievement_new_ids.update(item.id for item in newly_unlocked)
 
-    def set_new_achievements(self, newly_unlocked: tuple[Accessory, ...]) -> None:
+    def set_new_unlocks(self, newly_unlocked: tuple[Accessory, ...]) -> None:
         self._invalidate_scrollbar_reflow()
         if not newly_unlocked:
             return
-        self.update_achievements(self.unlocked_accessories, newly_unlocked)
+        self.update_unlocks(self.unlocked_accessories, newly_unlocked)
 
     def set_update_status(self, text: str, checking: bool = False) -> None:
         self._invalidate_scrollbar_reflow()

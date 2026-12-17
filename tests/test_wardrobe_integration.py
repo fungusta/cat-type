@@ -137,8 +137,8 @@ class WardrobeIntegrationTests(unittest.TestCase):
         app._settings_window = Mock()
         app._settings_window.window.winfo_exists.return_value = True
         app._handle_key_activity(1.0, 'left')
-        self.assertEqual(app._settings_window.update_achievements.call_count, 1)
-        unlocked, earned = app._settings_window.update_achievements.call_args.args
+        self.assertEqual(app._settings_window.update_unlocks.call_count, 1)
+        unlocked, earned = app._settings_window.update_unlocks.call_args.args
         self.assertEqual(unlocked, {'ribbon-clip', 'round-glasses'})
         self.assertEqual([item.id for item in earned], ['round-glasses'])
 

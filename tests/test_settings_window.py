@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
 from app_version import APP_VERSION, IS_BETA_BUILD
+from cat_accessories import ACCESSORY_BY_ID
 from cat_settings import CAT_VARIANTS, AppSettings, SettingsStore
 from settings_window import CatScale, SettingsWindow
 from usage_metrics import UsageMetrics
@@ -552,6 +553,42 @@ class CompactShellTests(unittest.TestCase):
         self.assertEqual((SettingsWindow.PREFERRED_WIDTH, SettingsWindow.PREFERRED_HEIGHT), (720, 600))
         self.assertEqual((SettingsWindow.MIN_WIDTH, SettingsWindow.MIN_HEIGHT), (640, 480))
 
+    def test_nav_has_three_pages(self):
+        view = self._view(Mock())
+        self.assertEqual(SettingsWindow.PAGE_LABELS, ("Settings", "Metrics", "Wardrobe"))
+        self.assertEqual(tuple(view.page_buttons), ("Settings", "Metrics", "Wardrobe"))
+        self.assertFalse(hasattr(view, "achievements"))
+        self.assertFalse(hasattr(view, "update_achievements"))
+
+    def test_rail_stage_is_short_and_wide(self):
+        view = self._view(Mock())
+        self.assertEqual((SettingsWindow.RAIL_WIDTH, SettingsWindow.RAIL_STAGE_HEIGHT), (176, 96))
+        self.assertEqual(int(view.rail_preview.cget("height")), SettingsWindow.RAIL_STAGE_HEIGHT)
+        self.assertEqual(int(view.rail_preview.cget("width")), SettingsWindow.RAIL_WIDTH - 24)
+        self.assertGreater(int(view.rail_preview.cget("width")), SettingsWindow.RAIL_STAGE_HEIGHT)
+        self.assertEqual(view.page_switcher.winfo_width(), SettingsWindow.RAIL_WIDTH)
+
+    def test_nav_rows_span_the_rail_and_the_selected_row_is_accent(self):
+        view = self._view(Mock())
+        for label, button in view.page_buttons.items():
+            self.assertEqual(button.winfo_width(), SettingsWindow.RAIL_WIDTH - 24, label)
+            self.assertEqual(button._icon, label.lower())
+        view.show_page("Metrics")
+        selected = view.page_buttons["Metrics"]
+        self.assertEqual(view.active_page.get(), "Metrics")
+        self.assertEqual(selected.cget("selectcolor"), view.ACCENT)
+        self.assertEqual(str(selected.cget("foreground")), view.ACCENT_DARK)
+        self.assertEqual(str(view.page_buttons["Settings"].cget("foreground")), view.INK)
+        self.assertTrue(view.metrics_page.winfo_manager())
+
+    def test_update_unlocks_forwards_to_the_wardrobe(self):
+        view = self._view(Mock())
+        reward = ACCESSORY_BY_ID["round-glasses"]
+        view.update_unlocks({reward.id}, (reward,))
+        self.assertEqual(view.unlocked_accessories, {reward.id})
+        view.show_page("Wardrobe")
+        self.assertIn(reward.id, view.wardrobe.unlocked)
+
     def test_no_title_row_close_button_or_save_display(self):
         view = self._view(Mock())
         for name in ("page_heading", "save_status_label", "retry_button", "close_button",
@@ -986,28 +1023,6 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.assertEqual({int(card.grid_info()["column"]) for card in view.metric_stat_rows}, {0})
         self.assertEqual({int(card.grid_info()["row"]) for card in view.metric_stat_rows}, {0, 1, 2})
 
-    def test_rail_collapses_to_icons_when_the_page_would_be_crowded(self) -> None:
-        view = self.settings_window
-        view.window.minsize(1, 1)
-        full = view._rail_expanded_width
-        roomy = full * 2 + view.RAIL_OUTER + 26 + 80
-        view.window.geometry(f"{roomy}x700")
-        view.window.update()
-        self.assertFalse(view.rail_compact)
-        view.window.geometry(f"{full * 2 + view.RAIL_OUTER + 26 - 40}x700")
-        view.window.update()
-        self.assertTrue(view.rail_compact)
-        self.assertLess(view.page_switcher.winfo_width(), full)
-        for label, button in view.page_buttons.items():
-            # Icon only, but the label stays the button's name.
-            self.assertTrue(button._compact)
-            self.assertEqual(button.cget("text"), label)
-            self.assertTrue(button.winfo_ismapped())
-        self.assertLessEqual(view._rail_stage_size, view.page_switcher.content.winfo_width())
-        view.window.geometry(f"{roomy}x700")
-        view.window.update()
-        self.assertFalse(view.rail_compact)
-
     def test_navigation_items_carry_icons(self) -> None:
         for label, button in self.settings_window.page_buttons.items():
             self.assertEqual(button._icon, label.lower())
@@ -1339,7 +1354,6 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             "Settings",
             "Metrics",
             "Wardrobe",
-            "Achievements",
             "Companion",
             "Behavior",
             "Cat style",
@@ -1401,27 +1415,13 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.assertFalse(hasattr(self.settings_window, "hero"))
 
     def test_companion_studio_shell_puts_preview_in_the_rail(self) -> None:
-        rail = self.settings_window.page_switcher
-        self.assertIs(self.settings_window.rail_preview.master, rail.content)
+        rail = self.settings_window.rail_content
+        self.assertIs(rail.master, self.settings_window.page_switcher)
+        self.assertIs(self.settings_window.rail_preview.master, rail)
         # The cat stage stands alone: no brand title or subtitle under it.
         self.assertFalse(hasattr(self.settings_window, "rail_brand_title"))
         self.assertFalse(hasattr(self.settings_window, "rail_brand_subtitle"))
         self.assertFalse(hasattr(self.settings_window, "companion_header"))
-
-    def test_rail_preview_is_a_large_square_stage_above_the_navigation(self) -> None:
-        self.settings_window.window.geometry("920x800")
-        self.settings_window.window.update()
-        preview = self.settings_window.rail_preview
-        width, height = int(preview.cget("width")), int(preview.cget("height"))
-        self.assertEqual(width, height)
-        # Fonts differ by platform, so measure against the nav pills the
-        # stage spans rather than a fixed pixel size.
-        pill_width = next(iter(self.settings_window.page_buttons.values()))._size[0]
-        self.assertEqual(width, self.settings_window._rail_stage_max)
-        self.assertGreaterEqual(width, pill_width)
-        self.assertGreaterEqual(width, 120)
-        nav = next(iter(self.settings_window.page_buttons.values())).master
-        self.assertGreater(int(nav.grid_info()["row"]), int(preview.grid_info()["row"]))
 
     def test_rail_preview_stays_in_view_while_the_page_scrolls(self) -> None:
         self.settings_window.window.geometry("920x600")
@@ -1432,24 +1432,16 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.settings_window.window.update()
         self.assertEqual(preview.winfo_rooty(), before)
 
-    def test_short_window_shrinks_the_stage_to_keep_navigation_visible(self) -> None:
+    def test_minimum_window_keeps_the_stage_above_every_nav_row(self) -> None:
         view = self.settings_window
-        view.window.minsize(1, 1)
-        view.window.geometry("700x800")
-        view.window.update()
-        # Derive the height from the rail's own metrics, which vary by
-        # platform: room for a stage halfway between its minimum and maximum.
-        chrome_height = view.window.winfo_height() - view.scroll_host.winfo_height()
-        rail_without_stage = (view.page_switcher.content.winfo_reqheight()
-                              - int(view.rail_preview.cget("height")))
-        host_height = (rail_without_stage + 24 + 18 + view.page_switcher._padding * 2
-                       + (view._rail_stage_min + view._rail_stage_max) // 2)
-        view.window.geometry(f"700x{host_height + chrome_height}")
+        view.window.geometry(f"{view.MIN_WIDTH}x{view.MIN_HEIGHT}")
         view.window.update()
         view.window.update()
-        self.assertLess(int(view.rail_preview.cget("width")), view._rail_stage_max)
-        self.assertGreaterEqual(int(view.rail_preview.cget("width")), view._rail_stage_min)
-        last_tab = view.page_buttons["Achievements"]
+        preview = view.rail_preview
+        nav = next(iter(view.page_buttons.values())).master
+        self.assertGreater(int(nav.grid_info()["row"]), int(preview.grid_info()["row"]))
+        self.assertEqual(int(preview.cget("height")), view.RAIL_STAGE_HEIGHT)
+        last_tab = view.page_buttons["Wardrobe"]
         self.assertLessEqual(
             last_tab.winfo_rooty() + last_tab.winfo_height(),
             view.scroll_host.winfo_rooty() + view.scroll_host.winfo_height(),
@@ -1461,7 +1453,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.settings_window.window.update_idletasks()
         self.assertLessEqual(
             next(iter(widths)),
-            self.settings_window.page_switcher.content.winfo_width() - 8,
+            self.settings_window.rail_preview.winfo_width(),
         )
 
     def test_page_content_starts_in_the_main_host(self) -> None:
@@ -2497,7 +2489,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
                         )
 
     def test_rounded_shelf_reuses_image_when_geometry_is_unchanged(self) -> None:
-        shelf = self.settings_window.page_switcher
+        shelf = self.settings_window.cat_style_card
         self.settings_window.window.update()
         first_image = shelf._shelf_images
         shelf._draw()
@@ -2852,24 +2844,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.assertIn(call(1600, self.settings_window._clear_save_feedback), after.call_args_list)
         self.settings_window._clear_save_feedback()
 
-    def test_achievements_new_indicator_is_a_badge_that_fits_the_rail(self) -> None:
-        button = self.settings_window.page_buttons["Achievements"]
-        rail_width = self.settings_window.page_switcher.content.winfo_width()
-        self.settings_window._achievements_unread = True
-        self.settings_window._refresh_achievement_indicator()
-        self.settings_window.window.update_idletasks()
-        # The label stays "Achievements"; the unread state is a separate badge.
-        self.assertEqual(button.cget("text"), "Achievements")
-        self.assertEqual(button._badge, "NEW")
-        self.assertEqual(button.cget("accessible_name"), "Achievements, new")
-        self.assertLessEqual(button.winfo_reqwidth(), rail_width)
-        # The rail was sized for the badge, so it does not grow when one appears.
-        self.assertEqual(self.settings_window.page_switcher.content.winfo_width(), rail_width)
-        self.settings_window._achievements_unread = False
-        self.settings_window._refresh_achievement_indicator()
-        self.assertEqual(button._badge, "")
-
-    def test_achievements_new_indicator_scales_with_tk_font(self) -> None:
+    def test_nav_labels_fit_their_rows_at_high_scaling(self) -> None:
         root_scaling = float(self.root.tk.call("tk", "scaling"))
         scaled_root = tk.Tk()
         scaled_root.withdraw()
@@ -2877,15 +2852,12 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         scaled_root.tk.call("tk", "scaling", 2.5)
         try:
             scaled = SettingsWindow(scaled_root, AppSettings(), Mock())
-            scaled._achievements_unread = True
-            scaled._refresh_achievement_indicator()
             scaled.window.update_idletasks()
-            button = scaled.page_buttons["Achievements"]
-            self.assertEqual(button._badge, "NEW")
-            self.assertLessEqual(
-                button.winfo_reqwidth(),
-                scaled.page_switcher.content.winfo_width(),
-            )
+            for label, button in scaled.page_buttons.items():
+                # Rows widen with the font rather than clipping their label.
+                line = button._label_face.measure(button._icon_pad + label)
+                self.assertLessEqual(line + button._text_padding * 2, button._size[0], label)
+                self.assertLessEqual(button.winfo_reqwidth(), scaled.rail_content.winfo_reqwidth())
         finally:
             if "scaled" in locals():
                 scaled.close()

@@ -425,7 +425,8 @@ class RoundedChoice(tk.Radiobutton):
     ``variant="ghost"`` keeps unselected items flush with their surface until
     hovered, which suits navigation lists. ``icon`` names a ``nav_icon_image``
     drawn just before the centred label; ``set_badge`` adds a small capsule,
-    such as an unread "NEW", just after it.
+    such as an unread "NEW", just after it. ``align="left"`` starts the icon
+    and label at the face's left padding instead of centring them.
     """
 
     def __init__(self, parent: tk.Misc, **kwargs: object) -> None:
@@ -449,6 +450,8 @@ class RoundedChoice(tk.Radiobutton):
             text = str(variable.get())
         face = tkfont.Font(parent, font=kwargs.get("font"))
         self._icon = kwargs.pop("icon", None)
+        self._align_left = kwargs.pop("align", "center") == "left"
+        self._tail_pad = ""
         self._label_var = variable
         self._label_face = face
         self._icon_pad = ""
@@ -480,6 +483,12 @@ class RoundedChoice(tk.Radiobutton):
         self._natural_size = self._size
         self._text_padding = padx
         self._vertical_padding = pady
+        if self._icon and self._align_left:
+            self._refresh_tail_pad()
+            if self._display is not None:
+                self._display.set(self._line())
+            else:
+                kwargs["text"] = self._line()
         super().__init__(
             parent,
             background=self._surface,
@@ -522,9 +531,26 @@ class RoundedChoice(tk.Radiobutton):
             return str(self._label_var.get())
         return self._plain_label
 
+    def _line(self) -> str:
+        return self._icon_pad + self._label() + self._badge_pad + self._tail_pad
+
+    def _refresh_tail_pad(self) -> None:
+        """Pad a left-aligned label so Tk's centred text starts at the padding.
+
+        Tk centres a button's text over its face image; trailing no-break
+        spaces (which Tk measures, unlike plain trailing spaces) push it left.
+        """
+        if not self._align_left:
+            return
+        face = self._label_face
+        room = self._size[0] - self._text_padding * 2 - 8
+        used = face.measure(self._icon_pad + self._label() + self._badge_pad)
+        self._tail_pad = "\u00a0" * max(0, (room - used) // max(1, face.measure("\u00a0")))
+
     def _sync_icon_label(self) -> None:
         # A compact item shows only its icon; the label stays the accessible name.
-        shown = "" if self._compact else self._icon_pad + self._label() + self._badge_pad
+        self._refresh_tail_pad()
+        shown = "" if self._compact else self._line()
         if self._display is not None:
             self._display.set(shown)
         else:
@@ -572,7 +598,7 @@ class RoundedChoice(tk.Radiobutton):
         if self._compact:
             left = (width - size) // 2
         else:
-            line = face.measure(self._icon_pad + self._label() + self._badge_pad)
+            line = face.measure(self._line())
             start = (width - line) // 2
             left = start + face.measure(self._icon_pad) - self._icon_gap - size
         composed = image.convert("RGBA")

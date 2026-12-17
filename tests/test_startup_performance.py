@@ -5,7 +5,6 @@ from unittest.mock import patch
 from contextlib import ExitStack
 import settings_window
 import wardrobe_view
-import achievements_view
 from pathlib import Path
 from cat_settings import AppSettings
 from settings_window import SettingsWindow
@@ -19,12 +18,12 @@ class StartupPerformanceTests(unittest.TestCase):
         try:
             with ExitStack() as stack:
                 counters = [stack.enter_context(patch.object(module, "load_frame", wraps=module.load_frame))
-                            for module in (settings_window, wardrobe_view, achievements_view)]
+                            for module in (settings_window, wardrobe_view)]
                 shell_started = perf_counter()
                 view = SettingsWindow(root, AppSettings(), lambda value: None,
                     icon_path=str(Path(__file__).resolve().parents[1] / 'assets' / 'cat-type.png'))
                 print(f"Settings shell only: {perf_counter() - shell_started:.4f}s")
-                self.assertEqual([counter.call_count for counter in counters], [0, 0, 0])
+                self.assertEqual([counter.call_count for counter in counters], [0, 0])
             self.assertFalse(hasattr(view, 'wardrobe'))
             self.assertFalse(hasattr(view, 'achievements'))
             self.assertFalse(hasattr(view, 'metrics_page'))
@@ -72,11 +71,9 @@ class OverlayFrameStagingTests(unittest.TestCase):
             reward = next(iter(ACCESSORY_BY_ID.values()))
             metrics = UsageMetrics(total_keystrokes=12345)
             view.update_usage_metrics(metrics)
-            view.set_new_achievements((reward,))
-            view.update_achievements({reward.id}, (reward,))
-            achievements = view._ensure_page('Achievements')
+            view.set_new_unlocks((reward,))
+            view.update_unlocks({reward.id}, (reward,))
             wardrobe = view._ensure_page('Wardrobe')
-            self.assertIn(reward.id, achievements._new_ids)
             self.assertIn(reward.id, wardrobe._new_ids)
             self.assertIs(view.usage_metrics, metrics)
             self.assertIn(reward.id, view.unlocked_accessories)

@@ -10,7 +10,6 @@ from settings_window import SettingsWindow
 from usage_metrics import UsageMetrics
 from cat_accessories import ACCESSORY_BY_ID, ACCESSORY_SLOTS, visible_accessories
 from wardrobe_view import AccessoryTile, WardrobeView, TRY_ON_RESTORE_MS
-from achievements_view import RewardEntry
 from ui_surfaces import RoundedPanel, RoundedChoice
 import inspect
 
@@ -236,23 +235,19 @@ class WardrobeTests(unittest.TestCase):
         window.window.update()
         self.assertIs(window.window.focus_get(), tile)
 
-    def test_secrets_and_their_items_are_absent_from_both_tabs_and_totals(self):
+    def test_secrets_and_their_items_are_absent_from_the_wardrobe_and_totals(self):
         self.assertIn('slots', inspect.signature(WardrobeView).parameters)
         window = self.window()
-        window.page_buttons['Achievements'].invoke()
+        window.page_buttons['Metrics'].invoke()
         window.page_buttons['Wardrobe'].invoke()
         window.window.update()
         self.assertFalse(HIDDEN & window.wardrobe.tiles.keys())
-        self.assertFalse(HIDDEN & window.achievements.cards.keys())
-        self.assertIn('0 of 34', window.achievements.summary.get())
-        self.assertNotIn('discoveries', [key for key, section in window.achievements.sections.items()
-                                         if section.winfo_manager()])
+        self.assertIn('0 of 34', window.wardrobe.tray_count.get())
         self.assertIn('ears', window.wardrobe.none_tiles)
         self.assertEqual(window.wardrobe.tiles['ribbon-clip'].status, 'Locked')
 
-    def test_wardrobe_and_achievements_omit_repeated_purpose_copy(self):
+    def test_wardrobe_omits_repeated_purpose_copy(self):
         window = self.window()
-        window.page_buttons['Achievements'].invoke()
         window.window.update()
 
         def texts(widget):
@@ -266,7 +261,6 @@ class WardrobeTests(unittest.TestCase):
             return values
 
         self.assertNotIn('One outfit for all cats.\nChanges save automatically.', texts(window.wardrobe))
-        self.assertNotIn('Equip unlocked rewards in Wardrobe.', texts(window.achievements))
         self.assertNotIn('Favorite spot', texts(window.wardrobe))
 
     # Try-on ----------------------------------------------------------------
@@ -323,49 +317,33 @@ class WardrobeTests(unittest.TestCase):
 
     # Choosing --------------------------------------------------------------
 
-    def test_locked_tiles_open_their_achievement_and_cannot_be_equipped(self):
+    def test_locked_tiles_cannot_be_equipped_and_keep_the_wardrobe_open(self):
         window = self.window()
         wardrobe = window.wardrobe
         wardrobe.focus_item('round-glasses').invoke()
         window.window.update()
         self.assertEqual(window.glasses.get(), 'none')
-        self.assertEqual(window.active_page.get(), 'Achievements')
-        self.assertFalse(wardrobe.winfo_ismapped())
-        self.assertTrue(window.achievements.winfo_ismapped())
-        self.assertIn('640 / 1,000', window.achievements.progress_text['round-glasses'].get())
-        self.assertIs(window.window.focus_get(), window.achievements.cards['round-glasses'])
-
-    def test_achievement_link_reveals_reward_below_fold(self):
-        window = self.window()
-        window.window.minsize(1, 1)
-        window.window.geometry('620x500')
-        window.window.update()
-        window.wardrobe.focus_item('crown').invoke()
-        window.window.update()
-        card = window.achievements.cards['crown']
-        top = card.winfo_rooty() - window.scroll_canvas.winfo_rooty()
-        self.assertGreaterEqual(top, 0)
-        self.assertLess(top + card.winfo_height(), window.scroll_canvas.winfo_height())
-        self.assertEqual(window.window.focus_get(), card)
+        self.assertEqual(window.active_page.get(), 'Wardrobe')
+        self.assertTrue(wardrobe.winfo_ismapped())
+        self.assertEqual(self.saved, [])
 
     def test_live_secret_reveal_keeps_choices_and_autosaves_all_slots(self):
         window = self.window({'crown', 'round-glasses'})
-        window.page_buttons['Achievements'].invoke()
+        window.page_buttons['Metrics'].invoke()
         window.page_buttons['Wardrobe'].invoke()
         window.window.update()
         window.wardrobe.focus_item('crown').invoke()
         window.wardrobe.focus_item('round-glasses').invoke()
         new_ids = {'beta-bandana', 'angel-wings', 'sunflower-clip'}
-        window.update_achievements({'crown', 'round-glasses'} | new_ids,
-                                   tuple(ACCESSORY_BY_ID[item] for item in sorted(new_ids)))
+        window.update_unlocks({'crown', 'round-glasses'} | new_ids,
+                              tuple(ACCESSORY_BY_ID[item] for item in sorted(new_ids)))
         window.window.update()
         self.assertEqual((window.hat.get(), window.glasses.get()), ('crown', 'round-glasses'))
-        self.assertIn('5 of 37', window.achievements.summary.get())
+        self.assertIn('5 of 37', window.wardrobe.tray_count.get())
         for item_id in new_ids:
-            self.assertIn(item_id, window.achievements._visible_ids)
             window.wardrobe.focus_item(item_id).invoke()
         plain = ImageTk.getimage(window._preview_frames['white']['idle']).tobytes()
-        window.page_buttons['Achievements'].invoke()
+        window.page_buttons['Metrics'].invoke()
         window.page_buttons['Wardrobe'].invoke()
         window.window.update()
         self.assertEqual(ImageTk.getimage(window._preview_frames['white']['idle']).tobytes(), plain)
@@ -388,7 +366,7 @@ class WardrobeTests(unittest.TestCase):
         plain = ImageTk.getimage(window._preview_frames['white']['idle']).tobytes()
         window.wardrobe.focus_item('round-glasses').invoke()
         window.wardrobe.focus_item('crown').invoke()
-        window.page_buttons['Achievements'].invoke()
+        window.page_buttons['Metrics'].invoke()
         window.page_buttons['Wardrobe'].invoke()
         window.window.update_idletasks()
         dressed = ImageTk.getimage(window._preview_frames['white']['idle']).tobytes()
@@ -398,12 +376,9 @@ class WardrobeTests(unittest.TestCase):
 
     def test_live_unlock_enables_reward_without_equipping_or_reopening(self):
         window = self.window()
-        window.page_buttons['Achievements'].invoke()
-        window.update_usage_metrics(UsageMetrics(total_keystrokes=900))
-        self.assertIn('900 / 1,000', window.achievements.progress_text['round-glasses'].get())
+        window.page_buttons['Metrics'].invoke()
         window.update_usage_metrics(UsageMetrics(total_keystrokes=1000))
-        window.update_achievements({'round-glasses'}, (ACCESSORY_BY_ID['round-glasses'],))
-        self.assertEqual(window.achievements.progress_text['round-glasses'].get(), 'Unlocked')
+        window.update_unlocks({'round-glasses'}, (ACCESSORY_BY_ID['round-glasses'],))
         self.assertEqual(window.wardrobe.tiles['round-glasses'].status, 'Unlocked')
         self.assertEqual(window.glasses.get(), 'none')
         self.assertIn('Round glasses', window.wardrobe.notice.get())
@@ -419,7 +394,7 @@ class WardrobeTests(unittest.TestCase):
 
     def test_wardrobe_fits_narrow_width_and_switches_pages(self):
         window = self.window()
-        window.page_buttons['Achievements'].invoke()
+        window.page_buttons['Metrics'].invoke()
         window.page_buttons['Wardrobe'].invoke()
         window.window.update()
         window.window.minsize(1, 1)
@@ -431,143 +406,13 @@ class WardrobeTests(unittest.TestCase):
         shared_width = window.scroll_canvas.winfo_width() + (
             window.scroll_canvas.winfo_rootx() - rail.winfo_rootx())
         self.assertLessEqual(window.wardrobe.winfo_reqwidth(), shared_width)
-        for page in ('Metrics', 'Settings', 'Achievements', 'Wardrobe'):
+        for page in ('Metrics', 'Settings', 'Wardrobe'):
             window.page_buttons[page].invoke()
             window.window.update()
             self.assertEqual(bool(window.wardrobe.winfo_ismapped()), page == 'Wardrobe')
-            self.assertEqual(bool(window.achievements.winfo_ismapped()), page == 'Achievements')
-            self.assertLessEqual(window.achievements.winfo_reqwidth(), shared_width - 52)
-            last_tab = window.page_buttons['Achievements']
+            last_tab = window.page_buttons['Wardrobe']
             self.assertLessEqual(last_tab.winfo_rootx() + last_tab.winfo_width(),
                                  window.scroll_canvas.winfo_rootx() + window.scroll_canvas.winfo_width())
-
-
-class RewardAlbumTests(unittest.TestCase):
-    def setUp(self):
-        try:
-            self.root = tk.Tk()
-        except tk.TclError as error:
-            self.skipTest(str(error))
-        self.root.withdraw()
-        self.addCleanup(self.root.destroy)
-
-    def album(self, unlocked=(), keystrokes=640, geometry=None):
-        window = SettingsWindow(
-            self.root, AppSettings(cat_style='white'), lambda _settings: None,
-            str(ASSETS / 'cat-type.png'), unlocked_accessories=set(unlocked),
-            usage_metrics=UsageMetrics(total_keystrokes=keystrokes),
-        )
-        self.addCleanup(window.close)
-        window.window.minsize(1, 1)
-        if geometry:
-            window.window.geometry(geometry)
-        window.page_buttons['Achievements'].invoke()
-        window.window.update()
-        return window
-
-    def test_every_visible_reward_is_one_focusable_card_in_its_section(self):
-        window = self.album({'ribbon-clip', 'daisy-clip', 'angel-wings'})
-        view = window.achievements
-        self.assertIsInstance(view.album_shelf, RoundedPanel)
-        self.assertEqual(view.album_shelf._radius, 18)
-        self.assertEqual(set(view.cards), {item.id for item in view._visible_items})
-        for item_id, card in view.cards.items():
-            self.assertIsInstance(card, RewardEntry)
-            self.assertEqual(card.winfo_children(), [])
-            self.assertTrue(bool(int(card.cget('takefocus'))))
-            self.assertEqual(int(card.cget('highlightthickness')), 2)
-        self.assertIs(view.cards['ribbon-clip'].master, view._section_grids['milestones'])
-        self.assertIs(view.cards['daisy-clip'].master, view._section_grids['days'])
-        self.assertIs(view.cards['angel-wings'].master, view._section_grids['discoveries'])
-        self.assertTrue(view.sections['discoveries'].winfo_ismapped())
-        self.assertEqual(view._section_counts['days'].get(), '1 of 11')
-
-    def test_cards_draw_a_meter_status_mark_and_percent(self):
-        window = self.album({'ribbon-clip'})
-        view = window.achievements
-        locked = view.cards['bow-tie']
-        self.assertEqual(locked.status, 'Locked')
-        self.assertEqual(locked.progress, (640, 5000))
-        self.assertIn('640 / 5,000', drawn_text(locked))
-        self.assertIn('13%', drawn_text(locked))
-        self.assertIsNotNone(locked._faded)
-        earned = view.cards['ribbon-clip']
-        self.assertEqual(earned.status, 'Unlocked')
-        self.assertIn('Unlocked', drawn_text(earned))
-        self.assertIsNone(earned._faded)
-        self.assertIn('Bow tie', locked.cget('accessible_name'))
-        self.assertIn('640 of 5,000', locked.cget('accessible_name'))
-
-    def test_up_next_spotlights_the_locked_reward_nearest_completion(self):
-        window = self.album({'ribbon-clip'}, keystrokes=900)
-        view = window.achievements
-        self.assertEqual(view.up_next_id, 'round-glasses')
-        self.assertTrue(view.up_next.winfo_ismapped())
-        self.assertIn('900 / 1,000', drawn_text(view.up_next_card))
-        view.update_progress(UsageMetrics(total_keystrokes=1000), {'ribbon-clip', 'round-glasses'})
-        window.window.update()
-        self.assertEqual(view.up_next_id, 'bell-collar')
-        everything = {item.id for item in visible_accessories(set())} | {'beta-bandana'}
-        view.update_progress(UsageMetrics(total_keystrokes=1000), everything)
-        window.window.update()
-        self.assertIsNone(view.up_next_id)
-        self.assertFalse(view.up_next.winfo_manager())
-
-    def test_completion_meter_and_summary_count_visible_rewards(self):
-        window = self.album({'ribbon-clip', 'round-glasses'})
-        view = window.achievements
-        self.assertEqual(view.summary.get(), '2 of 34 achievements unlocked')
-        self.assertTrue(view.completion.winfo_ismapped())
-        self.assertIsNotNone(view._completion_image)
-
-    def test_filters_show_progress_or_unlocked_rewards_with_an_empty_state(self):
-        window = self.album({'ribbon-clip'})
-        view = window.achievements
-        with patch.object(view, '_on_content_change') as changed:
-            view.filter_buttons['unlocked'].invoke()
-            changed.assert_called_once_with()
-        window.window.update()
-        self.assertEqual([item_id for item_id, card in view.cards.items() if card.winfo_ismapped()],
-                         ['ribbon-clip'])
-        view.filter_buttons['progress'].invoke()
-        window.window.update()
-        shown = {item_id for item_id, card in view.cards.items() if card.winfo_ismapped()}
-        self.assertEqual(shown, set(view.cards) - {'ribbon-clip'})
-        view.update_progress(view._metrics, set())
-        view.filter_buttons['unlocked'].invoke()
-        window.window.update()
-        self.assertTrue(view.empty_label.winfo_ismapped())
-        self.assertIn('250 keystrokes', view.empty_label.cget('text'))
-
-    def test_album_reflows_between_one_and_two_columns(self):
-        window = self.album(geometry='920x800')
-        view = window.achievements
-        wide = {int(card.grid_info()['column']) for card in view.cards.values()}
-        self.assertEqual(wide, {0, 1})
-        window.window.geometry('620x500')
-        window.window.update()
-        self.assertEqual({int(card.grid_info()['column']) for card in view.cards.values()}, {0})
-
-    def test_new_flags_progress_and_focus_survive_filters(self):
-        window = self.album()
-        view = window.achievements
-        self.assertFalse(any(card.is_new for card in view.cards.values()))
-        view.mark_new((ACCESSORY_BY_ID['crown'],))
-        window.window.update()
-        self.assertIn('NEW', drawn_text(view.cards['crown']))
-        view.update_progress(UsageMetrics(total_keystrokes=900), set())
-        self.assertIn('900 / 1,000', view.progress_text['round-glasses'].get())
-        view.filter_buttons['unlocked'].invoke()
-        card = view.focus_reward('crown')
-        window.window.update()
-        self.assertEqual(view.filter.get(), 'all')
-        self.assertIs(window.window.focus_get(), card)
-        self.assertTrue(card._focused)
-        self.assertEqual(card.cget('highlightbackground'), view.palette['accent_dark'])
-        self.assertNotIn('crown', view._new_ids)
-        self.assertNotIn('NEW', drawn_text(card))
-        with self.assertRaises(KeyError):
-            view.focus_reward('missing')
 
 
 if __name__ == '__main__':

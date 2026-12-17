@@ -26,7 +26,6 @@ TEST_MODULES = (
     "tests.test_overlay_frames",
     "tests.test_effect_artwork",
     "tests.test_achievements",
-    "tests.test_achievements_layout",
     "tests.test_accessory_artwork",
     "tests.test_wardrobe",
     "tests.test_wardrobe_integration",
