@@ -32,11 +32,12 @@ class AppSettings:
     cat_style: str = "alternate"
     size_percent: int = 100
     hold_seconds: float = 1.5
-    fade_seconds: float = 0.35
     placement: str = "above-right"
     launch_at_startup: bool = False
     metrics_view: str = "line"
     animations: bool = True
+    sounds: bool = False
+    sound_volume: int = 50
     hat: str = "none"
     glasses: str = "none"
     neck: str = "none"
@@ -69,18 +70,17 @@ class AppSettings:
             else AppSettings.metrics_view
         )
         hold_seconds = min(5.0, max(0.5, float(self.hold_seconds)))
-        fade_seconds = min(1.5, max(0.0, float(self.fade_seconds)))
-        fade_seconds = min(fade_seconds, hold_seconds)
         return AppSettings(
             enabled=bool(self.enabled),
             cat_style=cat_style,
             size_percent=min(175, max(60, int(self.size_percent))),
             hold_seconds=round(hold_seconds, 2),
-            fade_seconds=round(fade_seconds, 2),
             placement=placement,
             launch_at_startup=bool(self.launch_at_startup),
             metrics_view=metrics_view,
             animations=bool(self.animations),
+            sounds=bool(self.sounds),
+            sound_volume=min(100, max(0, int(self.sound_volume))),
             **{slot: normalize_accessory(value, slot) for slot, value in self.outfit().items()},
         )
 

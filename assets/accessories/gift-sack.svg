@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+  <title>Gift sack</title>
+  <desc>Editable burlap gift sack slung behind the cat's left shoulder and tied with a red cord, with a wrapped present and a candy cane peeking out of the top.</desc>
+  <g id="gift-sack" stroke="#4a3426" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(3 4)">
+    <g data-motion-frames=";rotate(-4 20 40);rotate(-2 20 40);rotate(4 20 40);rotate(2 20 40)">
+      <path fill="#2f9a6a" d="M6 7 L21 5 L22 18 L7 20 Z"/>
+      <path fill="none" stroke="#f2c55c" stroke-width="2.6" d="M13.5 6 L14.5 19 M6.5 13.5 L21.5 11.5"/>
+      <path fill="#f2c55c" stroke="#8a6a2c" stroke-width="1.4" d="M13 6 Q9 1 12 1 Q14 2 14 5 Q16 1 18 2 Q19 4 14 6 Z"/>
+      <path fill="none" stroke="#d93a45" stroke-width="3.4" d="M25 22 L27 8 Q28 3 24 3 Q20 3 20 7"/>
+      <path fill="none" stroke="#fff7f2" stroke-width="1.5" d="M25.5 18 L26 15 M26.6 11 L27 9"/>
+      <path fill="#c99a68" d="M4 22 Q17 16 32 22 Q38 34 36 50 Q20 58 4 52 Q0 36 4 22 Z"/>
+      <path fill="#a97a4c" stroke="none" d="M7 30 Q5 42 7 50 Q12 53 18 53 Q9 44 12 28 Z"/>
+      <path fill="none" stroke="#d93a45" stroke-width="3" d="M4 26 Q18 31 33 26"/>
+      <path fill="none" stroke="#e3c095" stroke-width="1.3" d="M14 38 L16 41 M24 33 L26 36 M10 46 L12 49"/>
+    </g>
+    </g>
+  </g>
+</svg>

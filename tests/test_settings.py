@@ -87,6 +87,21 @@ class AppSettingsTests(unittest.TestCase):
             self.assertFalse(SettingsStore(path).load().animations)
         self.assertIs(AppSettings(animations=0).normalized().animations, False)
 
+    def test_sounds_default_off_at_half_volume_and_round_trip(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.json"
+            path.write_text('{"enabled": true}', encoding="utf-8")
+            loaded = SettingsStore(path).load()
+            self.assertFalse(loaded.sounds)
+            self.assertEqual(loaded.sound_volume, 50)
+            SettingsStore(path).save(AppSettings(sounds=True, sound_volume=80))
+            loaded = SettingsStore(path).load()
+            self.assertTrue(loaded.sounds)
+            self.assertEqual(loaded.sound_volume, 80)
+        self.assertEqual(AppSettings(sound_volume=140).normalized().sound_volume, 100)
+        self.assertEqual(AppSettings(sound_volume=-3).normalized().sound_volume, 0)
+        self.assertIs(AppSettings(sounds=1).normalized().sounds, True)
+
     def test_store_round_trips_vector_cat_style(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "settings.json"
@@ -122,14 +137,12 @@ class AppSettingsTests(unittest.TestCase):
             cat_style="blue",
             size_percent=999,
             hold_seconds=0.1,
-            fade_seconds=20,
             placement="middle",
         ).normalized()
 
         self.assertEqual(settings.cat_style, "alternate")
         self.assertEqual(settings.size_percent, 175)
         self.assertEqual(settings.hold_seconds, 0.5)
-        self.assertEqual(settings.fade_seconds, 0.5)
         self.assertEqual(settings.placement, "above-right")
 
     def test_store_round_trips_settings_and_ignores_unknown_keys(self) -> None:

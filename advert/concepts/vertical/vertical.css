@@ -1,0 +1,407 @@
+/* The vertical (1080x1920) advert. Everything that matters sits in the safe zone: x 60-940,
+   y 160-1500 (SAFE in vertical.mjs); content is laid out on a column from x 80 to 920 (centre 500). */
+
+@font-face {
+  font-family: "Nunito";
+  font-style: normal;
+  font-weight: 700;
+  font-display: block;
+  src: url("fonts/nunito-latin-700-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Nunito";
+  font-style: normal;
+  font-weight: 800;
+  font-display: block;
+  src: url("fonts/nunito-latin-800-normal.woff2") format("woff2");
+}
+
+:root {
+  --cream: #fff9f3;
+  --ink: #302a33;
+  --butter: #f2d66b;
+  --butter-soft: #fff1b8;
+  --butter-ink: #5c4a1f;
+  --sky: #9fd3f0;
+  --sky-ink: #1f4a5c;
+  --muted: #575059;
+  --track: #ece5de;
+  --border: #e8e1da;
+  --pink: #ef6f95;
+}
+
+html, body { margin: 0; background: var(--cream); }
+p, h1, ul { margin: 0; padding: 0; }
+
+#root {
+  position: relative;
+  width: 1080px;
+  height: 1920px;
+  overflow: hidden;
+  background: var(--cream);
+  color: var(--ink);
+  font-family: "Nunito", sans-serif;
+}
+
+#scene-stage { position: absolute; inset: 0; }
+
+/* A soft butter glow behind the action, and a dotted texture. */
+#backdrop {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 500px 820px, rgba(242, 214, 107, .38) 0, rgba(242, 214, 107, 0) 620px),
+    radial-gradient(rgba(48, 42, 51, .07) 2.5px, transparent 3px) 0 0 / 44px 44px;
+}
+
+/* ---------------------------------------------------------------- hook and captions */
+
+#hook {
+  position: absolute;
+  left: 80px;
+  top: 190px;
+  width: 840px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+#hook-kicker {
+  padding: 6px 34px 10px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--butter);
+  font-size: 64px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+#hook-headline {
+  margin-top: 22px;
+  font-size: 96px;
+  font-weight: 800;
+  line-height: 1.04;
+  letter-spacing: -1px;
+}
+
+#caption-box {
+  position: absolute;
+  left: 80px;
+  top: 200px;
+  width: 840px;
+  height: 290px;
+  display: grid;
+  place-items: center;
+}
+
+#caption {
+  font-size: 84px;
+  font-weight: 800;
+  line-height: 1.22;
+  text-align: center;
+  transform-origin: 50% 50%;
+}
+
+#caption .mark {
+  padding: 0 18px;
+  border-radius: 22px;
+  background: var(--butter);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+#caption .arrow {
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin: 0 2px;
+  vertical-align: -0.06em;
+}
+
+/* ---------------------------------------------------------------- the cat */
+
+/* stage.js places the rig (translate + scale about its top-left); the bounce squashes about the feet. */
+#cat-rig {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  width: 700px;
+  height: 700px;
+  transform-origin: 0 0;
+}
+
+#cat-bounce {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 85%;
+}
+
+.look { position: absolute; inset: 0; }
+.look .cat { display: block; width: 100%; height: 100%; overflow: visible; }
+
+#burst {
+  position: absolute;
+  left: -130px;
+  top: -112px;
+  width: 960px;
+  height: 960px;
+  overflow: visible;
+}
+
+.burst-line { stroke: var(--ink); stroke-linecap: round; }
+.burst-dot { fill: var(--pink); }
+
+.cat .cat-paw-left,
+.cat .cat-paw-right {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+
+.cat .cat-mouth-excited { display: none; }
+.cat.is-excited .cat-mouth-idle { display: none; }
+.cat.is-excited .cat-mouth-excited { display: inline; }
+
+/* ---------------------------------------------------------------- typing: text box and keyboard */
+
+#editor {
+  position: absolute;
+  left: 80px;
+  top: 880px;
+  z-index: 2;
+  box-sizing: border-box;
+  width: 840px;
+  height: 300px;
+  border: 3px solid var(--border);
+  border-radius: 30px;
+  background: #fff;
+  box-shadow: 0 24px 60px rgba(92, 74, 31, .12), 0 4px 12px rgba(48, 42, 51, .06);
+  overflow: hidden;
+}
+
+#editor-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 62px;
+  padding: 0 26px;
+  border-bottom: 3px solid var(--border);
+  background: #fbf7f2;
+}
+
+#editor-bar i { width: 18px; height: 18px; border-radius: 50%; background: #d9d1c9; }
+#editor-bar span { margin-left: 16px; color: var(--muted); font-size: 30px; font-weight: 700; }
+
+#editor-text {
+  padding: 26px 36px;
+  font-size: 66px;
+  font-weight: 800;
+  line-height: 1.22;
+  white-space: pre-wrap;
+}
+
+#caret {
+  display: inline-block;
+  width: 7px;
+  height: 0.9em;
+  margin-left: 4px;
+  vertical-align: -0.12em;
+  border-radius: 4px;
+  background: var(--ink);
+}
+
+#keyboard {
+  position: absolute;
+  left: 80px;
+  top: 1206px;
+  box-sizing: border-box;
+  width: 840px;
+  padding: 12px;
+  border-radius: 30px;
+  background: var(--track);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.key-row { display: flex; gap: 9px; }
+
+.key {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 73px;
+  height: 60px;
+  border: 3px solid var(--border);
+  border-bottom-width: 6px;
+  border-radius: 14px;
+  background: #fff;
+  color: var(--muted);
+  font-size: 32px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.key.side-left { box-shadow: inset 0 -5px 0 rgba(242, 214, 107, .55); }
+.key.side-right { box-shadow: inset 0 -5px 0 rgba(159, 211, 240, .7); }
+.key.is-down.side-left { background: var(--butter); border-color: #e6c650; color: var(--butter-ink); }
+.key.is-down.side-right { background: var(--sky); border-color: #7fc0e4; color: var(--sky-ink); }
+.key.space { width: 400px; height: 50px; margin: 0 auto; }
+.key.space.is-down { background: linear-gradient(90deg, var(--butter) 50%, var(--sky) 50%); border-color: #c9b779; }
+
+/* ---------------------------------------------------------------- cats, unlocks, wardrobe, stats */
+
+#cat-name {
+  position: absolute;
+  left: 80px;
+  top: 1150px;
+  width: 840px;
+  font-size: 124px;
+  font-weight: 800;
+  line-height: 1.1;
+  text-align: center;
+  transform-origin: 50% 50%;
+}
+
+#unlock-ui {
+  position: absolute;
+  left: 80px;
+  top: 1040px;
+  width: 840px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+#counter {
+  font-size: 150px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+#counter-label { margin-top: 6px; color: var(--muted); font-size: 48px; font-weight: 700; }
+
+#toast {
+  margin-top: 34px;
+  padding: 18px 44px;
+  border: 3px solid #e6c650;
+  border-radius: 999px;
+  background: var(--butter);
+  color: var(--butter-ink);
+  font-size: 56px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+#wardrobe {
+  position: absolute;
+  left: 80px;
+  top: 1080px;
+  width: 840px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 24px;
+  list-style: none;
+}
+
+.tile {
+  position: relative;
+  box-sizing: border-box;
+  height: 192px;
+  display: grid;
+  place-items: center;
+  border: 4px solid var(--border);
+  border-radius: 34px;
+  background: #fff;
+}
+
+.tile-art { width: 150px; height: 150px; }
+.tile-art svg { display: block; width: 100%; height: 100%; }
+.tile.is-picked { border-color: #e6c650; background: var(--butter-soft); box-shadow: 0 0 0 6px var(--butter); }
+.tile-tick {
+  position: absolute;
+  top: -16px;
+  right: -16px;
+  display: none;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--butter);
+}
+.tile-tick svg { width: 30px; height: 30px; }
+.tile.is-picked .tile-tick { display: grid; }
+
+#stats-card {
+  position: absolute;
+  left: 80px;
+  top: 780px;
+  z-index: 2;
+  box-sizing: border-box;
+  width: 840px;
+  padding: 46px 52px 40px;
+  border: 3px solid var(--border);
+  border-radius: 34px;
+  background: #fff;
+  box-shadow: 0 24px 60px rgba(92, 74, 31, .12), 0 4px 12px rgba(48, 42, 51, .06);
+}
+
+#stats-label { color: var(--muted); font-size: 50px; font-weight: 700; }
+#stats-today { font-size: 150px; font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; }
+
+#chart {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 22px;
+  height: 280px;
+  margin-top: 26px;
+}
+
+.bar { display: grid; grid-template-rows: 1fr auto; gap: 12px; height: 100%; }
+.bar-fill { border-radius: 18px 18px 8px 8px; background: var(--track); transform-origin: 50% 100%; }
+.bar-today .bar-fill { background: var(--butter); }
+.bar-label { color: var(--muted); font-size: 36px; font-weight: 800; text-align: center; }
+
+/* ---------------------------------------------------------------- end card */
+
+#end-card {
+  position: absolute;
+  left: 80px;
+  top: 790px;
+  width: 840px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+#end-title { font-size: 168px; font-weight: 800; line-height: 1; white-space: nowrap; }
+
+#end-line {
+  margin-top: 40px;
+  padding: 18px 40px;
+  border: 3px solid #e6c650;
+  border-radius: 999px;
+  background: var(--butter);
+  color: var(--butter-ink);
+  font-size: 50px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+#end-url { margin-top: 32px; font-size: 56px; font-weight: 800; line-height: 1.2; white-space: nowrap; }
+
+#end-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 34px;
+  list-style: none;
+}
+
+.row-cat { width: 132px; height: 132px; transform-origin: 50% 85%; }
+.row-cat .cat { display: block; width: 100%; height: 100%; overflow: visible; }

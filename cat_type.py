@@ -23,7 +23,10 @@ from ctypes import wintypes
 
 from PIL import Image, ImageTk
 
-from cat_animation import AnimationDirector, FrameState
+from cat_animation import TIMINGS as ANIMATION_TIMINGS, AnimationDirector, FrameState
+
+# The cat pops out over the last moment of its visible time.
+POP_OUT_SECONDS = ANIMATION_TIMINGS["pop_out"][-1][0]
 from overlay_frames import FrameCache, frame_capacity
 from cat_artwork import (
     BASE_SIZE,
@@ -76,6 +79,7 @@ from platform_updater import (
     WindowsShutdownSignal,
 )
 from settings_window import SettingsWindow
+from typing_sounds import TypingSounds, create_sound_player
 from usage_metrics import UsageMetrics, UsageStore, UsageTracker
 
 
@@ -88,6 +92,7 @@ APP_DIR = Path(
     getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)
 )
 ASSETS_ROOT = APP_DIR / "assets"
+SOUNDS_ROOT = ASSETS_ROOT / "sounds"
 APP_ICON = APP_DIR / "assets" / icon_filename(sys.platform)
 FRAME_NAMES = ("idle", "tap-left", "tap-right", "excited")
 
@@ -210,6 +215,8 @@ RIGHT_PORTABLE_KEYS = frozenset(
 )
 
 WS_EX_TRANSPARENT = 0x00000020
+WS_EX_LAYERED = 0x00080000
+GA_ROOT = 2
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_NOACTIVATE = 0x08000000
 GWL_EXSTYLE = -20
@@ -316,6 +323,8 @@ if IS_WINDOWS:
     user32.GetWindowLongW.restype = ctypes.c_long
     user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
     user32.SetWindowLongW.restype = ctypes.c_long
+    user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetAncestor.restype = wintypes.HWND
     user32.SetWindowPos.argtypes = [
         wintypes.HWND,
         wintypes.HWND,
@@ -669,19 +678,29 @@ def burst_direction(
 
 
 def make_window_non_interactive(hwnd: int) -> None:
-    """Keep the overlay topmost without taking focus or pointer input."""
+    """Keep the overlay topmost without taking focus or pointer input.
+
+    Tk's ``winfo_id()`` names a child inside the frame window that Windows
+    hit-tests, so the click-through style goes on that top-level ancestor
+    too; on the child alone the cat's own pixels still catch clicks.
+    """
     if not IS_WINDOWS:
         return
     assert user32 is not None
-    style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-    style |= (
-        WS_EX_TRANSPARENT
-        | WS_EX_TOOLWINDOW
-        | WS_EX_NOACTIVATE
-    )
-    user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style)
+    top_level = user32.GetAncestor(hwnd, GA_ROOT) or hwnd
+    for window in dict.fromkeys((hwnd, top_level)):
+        style = user32.GetWindowLongW(window, GWL_EXSTYLE)
+        style |= (
+            WS_EX_TRANSPARENT
+            | WS_EX_TOOLWINDOW
+            | WS_EX_NOACTIVATE
+        )
+        if window == top_level:
+            # Already layered by -transparentcolor; click-through needs both.
+            style |= WS_EX_LAYERED
+        user32.SetWindowLongW(window, GWL_EXSTYLE, style)
     user32.SetWindowPos(
-        hwnd,
+        top_level,
         HWND_TOPMOST,
         0,
         0,
@@ -689,6 +708,56 @@ def make_window_non_interactive(hwnd: int) -> None:
         0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
     )
+
+
+# How see-through the cat gets while the pointer rests on it, and how long
+# that fade takes, so the words underneath stay readable.
+HOVER_OPACITY = 0.2
+HOVER_FADE_SECONDS = 0.15
+
+
+def pointer_over_cat(
+    pointer: tuple[int, int],
+    window_position: tuple[int, int],
+    cat_size: int,
+) -> bool:
+    """Whether the pointer is on the cat, or on a hat or ears above it."""
+    geometry = overlay_geometry(cat_size)
+    left = window_position[0] + geometry.left
+    top = window_position[1]
+    x, y = pointer
+    return left <= x < left + cat_size and top <= y < top + geometry.height
+
+
+class HoverFade:
+    """Ease the overlay toward see-through while the pointer is on the cat."""
+
+    def __init__(
+        self,
+        dimmed: float = HOVER_OPACITY,
+        seconds: float = HOVER_FADE_SECONDS,
+    ) -> None:
+        self.dimmed = dimmed
+        self.seconds = seconds
+        self.level = 1.0
+        self._updated_at: float | None = None
+
+    def snap(self, hovering: bool, now: float) -> None:
+        self.level = self.dimmed if hovering else 1.0
+        self._updated_at = now
+
+    def update(self, hovering: bool, now: float) -> float:
+        target = self.dimmed if hovering else 1.0
+        if self.seconds <= 0:
+            self.level = target
+        elif self._updated_at is not None:
+            step = (1.0 - self.dimmed) * (now - self._updated_at) / self.seconds
+            if self.level < target:
+                self.level = min(target, self.level + step)
+            else:
+                self.level = max(target, self.level - step)
+        self._updated_at = now
+        return self.level
 
 
 def _macos_activation_policy_accessors_for_app() -> tuple[
@@ -842,6 +911,7 @@ class _MacOSNativeOverlaySurface:
             window.setContentView_(self._image_view)
             window.setOpaque_(False)
             window.setBackgroundColor_(NSColor.clearColor())
+            window.setIgnoresMouseEvents_(True)
 
         self.set_frame(variant, frame_name)
 
@@ -999,10 +1069,10 @@ class AnimationState:
     def __init__(
         self,
         hide_after: float = 0.9,
-        fade_seconds: float = 0.35,
+        pop_out_seconds: float = POP_OUT_SECONDS,
     ) -> None:
         self.hide_after = hide_after
-        self.fade_seconds = min(max(0.0, fade_seconds), hide_after)
+        self.pop_out_seconds = min(max(0.0, pop_out_seconds), hide_after)
         self.last_key_at = 0.0
         self._keep_until = float("-inf")
         self._tap_count = 0
@@ -1035,22 +1105,18 @@ class AnimationState:
     def _visible_until(self) -> float:
         return max(
             self.last_key_at + self.hide_after,
-            self._keep_until + self.fade_seconds,
+            self._keep_until + self.pop_out_seconds,
         )
 
     def is_visible(self, now: float) -> bool:
         return self.last_key_at > 0 and now < self._visible_until()
 
-    def opacity(self, now: float) -> float:
+    def leaving(self, now: float) -> float | None:
+        """Seconds since the cat began to pop out, or None while it stays."""
         if not self.is_visible(now):
-            return 0.0
-        if self.fade_seconds == 0:
-            return 1.0
-
-        remaining = self._visible_until() - now
-        if remaining >= self.fade_seconds:
-            return 1.0
-        return max(0.0, remaining / self.fade_seconds)
+            return None
+        started = self._visible_until() - self.pop_out_seconds
+        return now - started if now >= started else None
 
     def frame_name(self, now: float) -> str:
         if now - self.last_key_at > 0.16:
@@ -1763,12 +1829,12 @@ class CatTypeApp:
     UPDATE_RECHECK_INTERVAL_MS = 3_600_000
     UPDATE_PROMPT_CLICKABLE_DELAY_MS = 250
     SECURE_INPUT_POLL_MS = 2_000
+    KEY_SOUND_MAX_WAIT_SECONDS = 0.25
 
     def __init__(
         self,
         debug: bool = False,
         hold_seconds: float = 1.5,
-        fade_seconds: float = 0.35,
         settings: AppSettings | None = None,
         settings_store: SettingsStore | None = None,
         update_service: ControllerUpdateService | None = None,
@@ -1795,7 +1861,6 @@ class CatTypeApp:
             settings
             or AppSettings(
                 hold_seconds=hold_seconds,
-                fade_seconds=fade_seconds,
             )
         ).normalized()
         self._requires_input_monitoring = (
@@ -1841,9 +1906,15 @@ class CatTypeApp:
             beta_eligible=IS_BETA_BUILD,
         )
         self.settings = self._validated_outfit(self.settings)
+        self.typing_sounds = TypingSounds(
+            lambda: create_sound_player(SOUNDS_ROOT, platform_name)
+        )
+        self.typing_sounds.configure(
+            self.settings.sounds, self.settings.sound_volume
+        )
         self.animation = AnimationState(
             hide_after=self.settings.hold_seconds,
-            fade_seconds=self.settings.fade_seconds,
+            pop_out_seconds=self._pop_out_seconds(),
         )
         self.keyboard = KeyboardMonitor(self.events)
         self.recent_pointer_click = RecentPointerClick()
@@ -1866,6 +1937,7 @@ class CatTypeApp:
         self._last_debug_at = 0.0
         self._last_debug_source = ""
         self._overlay_visible = False
+        self._hover_fade = HoverFade()
         self._anchor_position: tuple[int, int] | None = None
         self._active_variant = CAT_VARIANTS[0]
         self._next_variant_index = 0
@@ -2585,7 +2657,7 @@ class CatTypeApp:
         self._update_tray_monitoring_status()
 
     def _tray_title(self) -> str:
-        suffix = " · New achievement" if getattr(self, "_unseen_achievements", set()) else ""
+        suffix = " · New item" if getattr(self, "_unseen_achievements", set()) else ""
         if not getattr(self, "_requires_input_monitoring", False):
             return f"Cat Type{suffix}"
         monitoring_active = (
@@ -2657,7 +2729,7 @@ class CatTypeApp:
             pass
 
     def _settings_menu_label(self, _item: object) -> str:
-        return "Settings… · New achievement" if getattr(self, "_unseen_achievements", set()) else "Settings…"
+        return "Settings… · New item" if getattr(self, "_unseen_achievements", set()) else "Settings…"
 
     def _update_tray_monitoring_status(self) -> None:
         tray_icon = getattr(self, "_tray_icon", None)
@@ -2900,6 +2972,9 @@ class CatTypeApp:
         pointer_clicks = getattr(self, "pointer_clicks", None)
         if pointer_clicks is not None:
             pointer_clicks.stop()
+        typing_sounds = getattr(self, "typing_sounds", None)
+        if typing_sounds is not None:
+            typing_sounds.close()
         self.keyboard.stop()
         self.tracker.stop()
         try:
@@ -2972,6 +3047,7 @@ class CatTypeApp:
 
         now = time.monotonic()
         snapshot = self.tracker.snapshot()
+        self._release_key_sounds(snapshot, now)
         snapshot_is_current = snapshot.captured_at >= self._last_key_at - 0.05
         snapshot_allows_continuity = (
             self._overlay_visible
@@ -3017,6 +3093,7 @@ class CatTypeApp:
             usage_metrics = usage_tracker.record()
             self.keystroke_count = usage_metrics.total_keystrokes
         self.animation.record_key(happened_at, paw)
+        self._queue_key_sound(happened_at, paw)
         director = getattr(self, "director", None)
         if director is not None:
             director.record_key(happened_at, paw)
@@ -3031,7 +3108,7 @@ class CatTypeApp:
         ):
             self._settings_window.update_usage_metrics(usage_metrics)
             if earned:
-                self._settings_window.update_achievements(achievement_tracker.unlocked, earned)
+                self._settings_window.update_unlocks(achievement_tracker.unlocked, earned)
         if earned:
             unseen = getattr(self, "_unseen_achievements", None)
             if unseen is None:
@@ -3039,6 +3116,45 @@ class CatTypeApp:
             unseen.update(item.id for item in earned)
             self._update_tray_monitoring_status()
             self._notify_accessories(earned)
+
+    def _queue_key_sound(self, happened_at: float, paw: PawAction) -> None:
+        typing_sounds = getattr(self, "typing_sounds", None)
+        if typing_sounds is None or not typing_sounds.enabled:
+            return
+        pending = getattr(self, "_pending_key_sounds", None)
+        if pending is None:
+            pending = self._pending_key_sounds = deque(maxlen=16)
+        pending.append((happened_at, paw))
+
+    def _release_key_sounds(self, snapshot: CaretSnapshot, now: float) -> None:
+        """Play queued key sounds only once the caret is known to be safe.
+
+        The snapshot read at key time describes the caret before that key,
+        so a person who clicks into a password field and types at once could
+        otherwise hear taps. Fail closed instead: a sound waits for a
+        snapshot whose lookup began after its key, plays only where the cat itself
+        may appear, and is dropped if no such snapshot arrives in time.
+        """
+        pending = getattr(self, "_pending_key_sounds", None)
+        if not pending:
+            return
+        typing_sounds = getattr(self, "typing_sounds", None)
+        if typing_sounds is None or not typing_sounds.enabled or not self.settings.enabled:
+            pending.clear()
+            return
+        while pending:
+            happened_at, paw = pending[0]
+            # Both clocks are time.monotonic(), and captured_at is stamped
+            # when the caret lookup starts, so this snapshot looked after the
+            # key. Unlike the cat's own drawing rule, no slack is allowed.
+            if snapshot.captured_at > happened_at:
+                pending.popleft()
+                if snapshot.rect is not None and not snapshot.is_password:
+                    typing_sounds.on_key(happened_at, paw)
+            elif now - happened_at > self.KEY_SOUND_MAX_WAIT_SECONDS:
+                pending.popleft()
+            else:
+                return
 
     def _notify_accessories(self, earned: tuple[Accessory, ...]) -> None:
         icon = getattr(self, "_tray_icon", None)
@@ -3078,16 +3194,8 @@ class CatTypeApp:
 
     def _show(self, snapshot: CaretSnapshot, now: float) -> None:
         assert snapshot.rect is not None
-        opacity = self.animation.opacity(now)
         native_surface = self._macos_overlay_surface
-        if native_surface is not None and native_surface.installed:
-            native_surface.set_alpha(opacity)
-        elif native_surface is not None:
-            # Never expose Tk's opaque black backing while the native
-            # transparent surface is being installed.
-            self.root.wm_attributes("-alpha", 0.0)
-        else:
-            self.root.wm_attributes("-alpha", opacity)
+        appearing = self._anchor_position is None
         if self._anchor_position is None:
             area = work_area_for(snapshot.rect)
             self._anchor_position = overlay_window_position(
@@ -3110,6 +3218,16 @@ class CatTypeApp:
                 )
                 director.appear(now, side=side, below=below)
                 self._warm_animated_frames()
+
+        opacity = self._hover_level(now, appearing)
+        if native_surface is not None and native_surface.installed:
+            native_surface.set_alpha(opacity)
+        elif native_surface is not None:
+            # Never expose Tk's opaque black backing while the native
+            # transparent surface is being installed.
+            self.root.wm_attributes("-alpha", 0.0)
+        else:
+            self.root.wm_attributes("-alpha", opacity)
 
         self._ensure_frame_variant(self._active_variant)
         state = self._frame_state(now)
@@ -3198,6 +3316,21 @@ class CatTypeApp:
             self._cancel_warming()
         self.root.wm_attributes("-alpha", 1.0)
 
+    def _hover_level(self, now: float, appearing: bool) -> float:
+        """How opaque the pointer lets the cat be: dimmed while it rests on it."""
+        hover = getattr(self, "_hover_fade", None)
+        if hover is None or self._anchor_position is None:
+            return 1.0
+        try:
+            pointer = self.root.winfo_pointerxy()
+        except tk.TclError:
+            return hover.level
+        hovering = pointer_over_cat(pointer, self._anchor_position, self.cat_size)
+        if appearing:
+            # A cat that pops up under a resting pointer starts see-through.
+            hover.snap(hovering, now)
+        return hover.update(hovering, now)
+
     def _make_overlay_non_interactive(self) -> None:
         make_window_non_interactive(self.root.winfo_id())
         if IS_LINUX:
@@ -3278,13 +3411,17 @@ class CatTypeApp:
         ) as source:
             return opaque_runs(source.convert("RGBA").getchannel("A"))
 
+    def _pop_out_seconds(self) -> float:
+        # Without animations there is no pop-out: the cat simply goes.
+        return POP_OUT_SECONDS if self.settings.animations else 0.0
+
     def _frame_state(self, now: float) -> FrameState:
         pose = self.animation.frame_name(now)
         director = getattr(self, "director", None)
         if not self.settings.animations or director is None:
             return FrameState(pose=pose)
         state = director.frame_state(
-            now, pose, fading=self.animation.opacity(now) < 1.0,
+            now, pose, leaving=self.animation.leaving(now),
         )
         # Whatever has started plays to its end before the cat fades away.
         self.animation.keep_visible_until(director.busy_until())
@@ -3460,7 +3597,8 @@ class CatTypeApp:
             and self._settings_window.window.winfo_exists()
         ):
             if pending:
-                self._settings_window.set_new_achievements(pending)
+                self._settings_window.set_new_unlocks(pending)
+                self._settings_window.show_page("Wardrobe")
             getattr(self, "_unseen_achievements", set()).clear()
             self._update_tray_monitoring_status()
             self._settings_window.show()
@@ -3525,6 +3663,8 @@ class CatTypeApp:
                 else None
             ),
         )
+        if pending:
+            self._settings_window.show_page("Wardrobe")
         getattr(self, "_unseen_achievements", set()).clear()
         self._update_tray_monitoring_status()
         if getattr(self, "_update_worker_active", False):
@@ -3552,10 +3692,21 @@ class CatTypeApp:
                for slot, value in settings.outfit().items()},
         )
 
+    def _apply_sound_settings(self, previous: tuple[bool, int]) -> None:
+        typing_sounds = getattr(self, "typing_sounds", None)
+        if typing_sounds is None:
+            return
+        current = (self.settings.sounds, self.settings.sound_volume)
+        typing_sounds.configure(*current)
+        # Turning sound on or moving the volume plays one tap at the new level.
+        if self.settings.sounds and current != previous:
+            typing_sounds.preview()
+
     def apply_settings(self, settings: AppSettings) -> None:
         previous_enabled = self.settings.enabled
         previous_size = self.settings.size_percent
         previous_outfit = self.settings.outfit()
+        previous_sound = (self.settings.sounds, self.settings.sound_volume)
         settings = self._validated_outfit(settings.normalized())
         requires_input_monitoring = getattr(
             self,
@@ -3577,10 +3728,8 @@ class CatTypeApp:
         self.settings = self.settings_store.save(settings)
         set_launch_at_startup(self.settings.launch_at_startup)
         self.animation.hide_after = self.settings.hold_seconds
-        self.animation.fade_seconds = min(
-            self.settings.fade_seconds,
-            self.settings.hold_seconds,
-        )
+        self.animation.pop_out_seconds = self._pop_out_seconds()
+        self._apply_sound_settings(previous_sound)
         if (
             self.settings.size_percent != previous_size
             or self.settings.outfit() != previous_outfit

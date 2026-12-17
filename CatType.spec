@@ -67,6 +67,10 @@ a = Analysis(
             str(project_root / "assets" / "effects"),
             "assets/effects",
         ),
+        (
+            str(project_root / "assets" / "sounds"),
+            "assets/sounds",
+        ),
         (str(icon_path), "assets"),
     ],
     hiddenimports=hidden_imports,
@@ -120,7 +124,7 @@ if is_macos:
         name="Cat Type.app",
         icon=str(icon_path),
         bundle_identifier="com.fungusta.cat-type",
-        version="1.0.64",
+        version="1.0.65",
         info_plist={
             "LSUIElement": True,
             "NSHighResolutionCapable": True,

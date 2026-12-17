@@ -2,6 +2,7 @@ import tempfile
 import threading
 import tkinter as tk
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -22,7 +23,10 @@ class WardrobeIntegrationTests(unittest.TestCase):
         app = CatTypeApp.__new__(CatTypeApp)
         app.settings = AppSettings()
         app.settings_store = SettingsStore(self.directory / 'settings.json')
-        app.usage_tracker = UsageTracker(UsageStore(self.directory / 'usage.json'))
+        # A fixed non-December clock keeps seasonal rewards out of these tests.
+        app.usage_tracker = UsageTracker(
+            UsageStore(self.directory / 'usage.json'), now=lambda: datetime(2026, 6, 15, 12).astimezone(),
+        )
         app.usage_tracker.metrics.total_keystrokes = count
         app.achievement_tracker = AchievementTracker(
             AchievementStore(self.directory / 'achievements.json'), app.usage_tracker.metrics,
@@ -106,6 +110,36 @@ class WardrobeIntegrationTests(unittest.TestCase):
         self.assertFalse(app.settings_store.load().enabled)
         self.assertEqual(app.settings_store.load().metrics_view, 'columns')
 
+    def test_mix_it_up_pill_rides_the_rail_cat_on_the_wardrobe_only(self):
+        try:
+            root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(str(error))
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        window = SettingsWindow(root, AppSettings(), Mock(), unlocked_accessories={'crown'})
+        self.addCleanup(window.close)
+        pill = window.mix_it_up_pill
+        self.assertIs(pill.master, window.rail_preview)
+        window.window.update()
+        self.assertFalse(pill.winfo_ismapped())
+        window.show_page('Wardrobe')
+        window.window.update()
+        self.assertTrue(pill.winfo_ismapped())
+        # Bottom-right of the stage, inside it.
+        stage = window.rail_preview
+        self.assertLessEqual(pill.winfo_x() + pill.winfo_width(), stage.winfo_width())
+        self.assertLessEqual(pill.winfo_y() + pill.winfo_height(), stage.winfo_height())
+        self.assertGreater(pill.winfo_x(), stage.winfo_width() // 3)
+        self.assertGreater(pill.winfo_y(), stage.winfo_height() // 3)
+        with patch.object(window.wardrobe, 'mix_it_up') as mix:
+            pill.event_generate('<ButtonPress-1>', x=4, y=4)
+            pill.event_generate('<ButtonRelease-1>', x=4, y=4)
+            mix.assert_called_once_with()
+        window.show_page('Settings')
+        window.window.update()
+        self.assertFalse(pill.winfo_ismapped())
+
     def test_unlock_notice_does_not_block_typing_or_repeat(self):
         app = self.app()
         entered, release, finished = threading.Event(), threading.Event(), threading.Event()
@@ -137,8 +171,8 @@ class WardrobeIntegrationTests(unittest.TestCase):
         app._settings_window = Mock()
         app._settings_window.window.winfo_exists.return_value = True
         app._handle_key_activity(1.0, 'left')
-        self.assertEqual(app._settings_window.update_achievements.call_count, 1)
-        unlocked, earned = app._settings_window.update_achievements.call_args.args
+        self.assertEqual(app._settings_window.update_unlocks.call_count, 1)
+        unlocked, earned = app._settings_window.update_unlocks.call_args.args
         self.assertEqual(unlocked, {'ribbon-clip', 'round-glasses'})
         self.assertEqual([item.id for item in earned], ['round-glasses'])
 

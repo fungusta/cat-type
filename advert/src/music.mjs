@@ -260,3 +260,99 @@ export function music(cut = "full") {
   for (let i = 0; i < out.length; i++) out[i] *= MUSIC_GAIN * levelAt(level, i / SAMPLE_RATE);
   return out;
 }
+
+// ---------------------------------------------------------------- the names video
+
+// The names video (src/names.mjs): the same band and key, one chord per two cats, with the tune
+// from its first downbeat so each swap sits in it. It resolves to the ending chord as the end card
+// arrives, and rings again as the row of cats hops.
+const NAMES_ARRANGEMENT = {
+  progression: [[1, "C"], [3, "Am"], [5, "F"], [6, "G"]],
+  melody: {
+    "-1": MELODY["-1"],
+    1: MELODY[7],
+    3: MELODY[11],
+    5: "F5 - A5 - D6 - B5 G5",
+  },
+  end: 7,
+};
+
+/** The names video's music, as samples at SAMPLE_RATE over `duration` seconds. */
+export function namesMusic({ duration, end, hop }) {
+  const out = new Float32Array(Math.round(duration * SAMPLE_RATE));
+  const spans = chordSpans(NAMES_ARRANGEMENT);
+  chords(out, spans);
+  bass(out, spans);
+  tune(out, NAMES_ARRANGEMENT.melody);
+  drums(out, NAMES_ARRANGEMENT.end);
+  introSwell(out);
+  ending(out, { cat: end, hop });
+  placeSamples(out, 0, crackle(duration, 9), 0.05);
+  const level = [[0, 0.6], [1.1, 1], [duration - 1.4, 1], [duration - 0.1, 0]];
+  for (let i = 0; i < out.length; i++) out[i] *= MUSIC_GAIN * levelAt(level, i / SAMPLE_RATE);
+  return out;
+}
+
+// ---------------------------------------------------------------- the screen-recorded ad
+
+// The screen-recorded ad (recorded/): the full cut's chords and tune from its bar 7 on, so it
+// starts on the tune, resolving to the ending chord at `end` as the end card arrives.
+const RECORDED_ARRANGEMENT = {
+  progression: [[1, "C"], [3, "G"], [5, "Am"], [7, "F"], [9, "C"], [11, "G"], [13, "Am"], [15, "F"], [16, "G"]],
+  melody: { "-1": MELODY["-1"], 1: MELODY[7], 3: MELODY[9], 5: MELODY[11], 7: MELODY[13], 9: MELODY[15], 11: MELODY[17], 13: MELODY[19], 15: MELODY[21] },
+  end: 17,
+};
+
+/** The screen-recorded ad's music, as samples at SAMPLE_RATE over `duration` seconds. */
+export function recordedMusic({ duration, end, hop }) {
+  const out = new Float32Array(Math.round(duration * SAMPLE_RATE));
+  const spans = chordSpans(RECORDED_ARRANGEMENT);
+  chords(out, spans);
+  bass(out, spans);
+  tune(out, RECORDED_ARRANGEMENT.melody);
+  drums(out, RECORDED_ARRANGEMENT.end);
+  introSwell(out);
+  ending(out, { cat: end, hop });
+  placeSamples(out, 0, crackle(duration, 9), 0.05);
+  const level = [[0, 0.7], [1.1, 1], [duration - 1.4, 1], [duration - 0.1, 0]];
+  for (let i = 0; i < out.length; i++) out[i] *= MUSIC_GAIN * levelAt(level, i / SAMPLE_RATE);
+  return out;
+}
+
+// ---------------------------------------------------------------- the workday ad
+
+// The workday ad (recorded/make_workday.py) runs about 41 s, longer than the recorded arrangement,
+// so it loops the full cut's tune (bars 7 to 21, eight lines) over C, G, Am, F, a chord a bar. Each
+// eighth line ("A5 C6 B5 D6") gets a half bar of G under its second half, as in the full cut, and
+// the last bar (an F) turns to G so it resolves to C as the end card lands on music time `bars`.
+const TUNE_LINES = [7, 9, 11, 13, 15, 17, 19, 21];
+const LOOP = ["C", "G", "Am", "F"];
+
+function loopedArrangement(bars) {
+  const progression = [];
+  const melody = { "-1": MELODY["-1"] };
+  for (let k = 0; 1 + 2 * k < bars; k++) {
+    const at = 1 + 2 * k;
+    progression.push([at, LOOP[k % LOOP.length]]);
+    if (k % TUNE_LINES.length === TUNE_LINES.length - 1 || at + 2 >= bars) progression.push([at + 1, "G"]);
+    melody[at] = MELODY[TUNE_LINES[k % TUNE_LINES.length]];
+  }
+  return { progression, melody, end: bars };
+}
+
+/** The workday ad's music over `duration` seconds; the end card (and final chord) arrives at `end`, an odd second plus ORIGIN. */
+export function workdayMusic({ duration, end, hop }) {
+  const arrangement = loopedArrangement(Math.round(end - ORIGIN));
+  const out = new Float32Array(Math.round(duration * SAMPLE_RATE));
+  const spans = chordSpans(arrangement);
+  chords(out, spans);
+  bass(out, spans);
+  tune(out, arrangement.melody);
+  drums(out, arrangement.end);
+  introSwell(out);
+  ending(out, { cat: end, hop });
+  placeSamples(out, 0, crackle(duration, 9), 0.05);
+  const level = [[0, 0.7], [1.1, 1], [duration - 1.4, 1], [duration - 0.1, 0]];
+  for (let i = 0; i < out.length; i++) out[i] *= MUSIC_GAIN * levelAt(level, i / SAMPLE_RATE);
+  return out;
+}

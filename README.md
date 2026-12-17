@@ -67,6 +67,12 @@ Close the settings window whenever you're done:
 - Choose which corner of the caret or pointer the cat prefers.
 - Adjust how long the cat remains and how quickly it fades.
 - Start Cat Type automatically when you sign in.
+- Turn on **Play cat sounds** for soft paw taps while the cat types and the odd
+  meow now and then, and set their volume. Sounds are off by default and play
+  only where the cat itself appears, so they stay silent in password fields
+  on Windows and macOS. Linux cannot detect password fields, so there the
+  sounds follow the cat everywhere. Linux plays them with `pw-play`, `paplay`
+  or `aplay`, whichever is installed.
 - View all-time activity and navigate through current or previous 1-day, 7-day,
   or 30-day trends as an exact line or columns; Cat Type remembers the selected
   chart view.
@@ -106,6 +112,17 @@ you choose when to equip them. Existing typing history counts toward every rewar
 | Sailor hat | Steady Sailing | Type on 60 different days |
 | Adventure cape | Faithful Feline | Type on 100 different days |
 | Laurel wreath | A Year of Purrs | Type on 365 different days |
+
+Christmas rewards count the different days you type in December, in any year,
+so progress carries over from one holiday season to the next.
+
+| Accessory | Achievement | Requirement |
+| --- | --- | --- |
+| Santa hat | Ho Ho Ho | Type on any day in December |
+| Holly sprig | Deck the Halls | Type on 3 different days in December |
+| Candy cane scarf | Candy Cane Lane | Type on 7 different days in December |
+| Reindeer antlers | Twelve Days of Typing | Type on 12 different days in December |
+| Gift sack | Special Delivery | Type on 20 different days in December |
 
 All active-day achievements count different days, with no consecutive streak
 required. Progress spans your entire saved activity history.
@@ -175,6 +192,18 @@ you can write to, such as `/Applications` for an administrator account; running
 from the disk image, from a location macOS has translocated, or from a
 protected folder shows instructions to update manually instead. Helper
 diagnostics go to `~/Library/Logs/Cat Type/update-helper.log`.
+
+To have a Mac install every new release without being asked, even while Cat
+Type isn't running, register the hourly background download:
+
+```bash
+scripts/install_macos_auto_download.sh
+```
+
+It downloads the DMG for the Mac's chip, applies the same checksum, signature,
+and Gatekeeper checks, replaces `/Applications/Cat Type.app`, and reopens Cat
+Type if it was running. The log is `~/Library/Logs/Cat Type Auto Download.log`.
+Remove it with `scripts/install_macos_auto_download.sh --uninstall`.
 
 Source checkouts never self-install. Checking or downloading contacts
 GitHub's API and release download hosts; Cat Type does not include keyboard
@@ -264,7 +293,7 @@ python -m pip install -r requirements.txt -r requirements-build.txt
 python -m PyInstaller --noconfirm --clean CatType.spec
 ```
 
-The Linux output is `dist/Cat Type`. Push a tag such as `v1.0.64` to build the
+The Linux output is `dist/Cat Type`. Push a tag such as `v1.0.65` to build the
 Windows, macOS, and Linux architectures and publish those assets on a GitHub
 Release.
 
@@ -322,4 +351,5 @@ are update checks. See the
 
 Cat Type, including its original cat and accessory artwork, is released under
 the [MIT License](LICENSE). Bundled third-party libraries keep their own
-licenses.
+licenses. The paw and meow sounds in `assets/sounds` are original, synthesized
+by `scripts/build_sounds.py`, and dedicated to the public domain under CC0 1.0.

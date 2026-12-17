@@ -12,6 +12,7 @@ from PyInstaller.archive.readers import CArchiveReader
 from platform_assets import icon_filename, runtime_modules
 from cat_settings import CAT_VARIANTS
 from cat_accessories import ACCESSORIES
+from typing_sounds import ALL_SOUNDS
 
 
 def expected_icon_entry(platform: str) -> str:
@@ -76,6 +77,15 @@ def validate_bundled_accessories(entries: Collection[str]) -> tuple[str, ...]:
     return expected
 
 
+def validate_bundled_sounds(entries: Collection[str]) -> tuple[str, ...]:
+    normalized = {entry.replace("\\", "/") for entry in entries}
+    expected = tuple(f"assets/sounds/{name}.wav" for name in ALL_SOUNDS)
+    missing = [entry for entry in expected if entry not in normalized]
+    if missing:
+        raise ValueError("PyInstaller package is missing sounds: " + ", ".join(missing))
+    return expected
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Verify native icons, SVG artwork and runtime modules in a PyInstaller package."
@@ -89,6 +99,7 @@ def main() -> None:
         expected = validate_bundled_icon(entries, sys.platform)
         artwork = validate_bundled_cat_artwork(entries)
         accessories = validate_bundled_accessories(entries)
+        sounds = validate_bundled_sounds(entries)
         expected_modules = runtime_modules(sys.platform)
         if expected_modules:
             pyz = archive.open_embedded_archive("PYZ.pyz")
@@ -98,6 +109,7 @@ def main() -> None:
     print(f"Verified bundled runtime icon: {expected}")
     print(f"Verified {len(artwork)} bundled SVG cats; no raster animation frames.")
     print(f"Verified {len(accessories)} bundled wardrobe accessories.")
+    print(f"Verified {len(sounds)} bundled typing sounds.")
     if expected_modules:
         print(
             "Verified bundled runtime modules: "

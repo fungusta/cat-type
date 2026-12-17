@@ -111,6 +111,29 @@ class AchievementTests(unittest.TestCase):
         metrics.daily['2026-06-01'] = 1
         self.assertEqual(module.progress(ACCESSORY_BY_ID['red-bandana'], metrics), 30)
 
+    def test_christmas_rewards_count_distinct_december_days_across_years(self):
+        module = self.module()
+        days = {'2025-11-30': 50, '2025-12-24': 5, '2025-12-25': 0, '2026-01-01': 5}
+        days.update({f'2026-12-{day:02d}': 3 for day in range(1, 3)})
+        tracker = self.tracker(UsageMetrics(total_keystrokes=63, daily=days))
+        self.assertIn('santa-hat', tracker.unlocked)
+        self.assertIn('holly-sprig', tracker.unlocked)
+        self.assertNotIn('candy-cane-scarf', tracker.unlocked)
+        scarf = module.ACCESSORY_BY_ID['candy-cane-scarf']
+        self.assertEqual(module.progress(scarf, UsageMetrics(daily=days)), 3)
+        self.assertEqual(module.requirement(scarf), 'Type on 7 different days in December')
+        self.assertEqual(module.requirement(module.ACCESSORY_BY_ID['santa-hat']), 'Type on any day in December')
+
+    def test_incremental_christmas_progress_counts_only_new_december_days(self):
+        metrics = UsageMetrics(total_keystrokes=1, daily={'2026-11-30': 1})
+        tracker = self.tracker(metrics)
+        self.assertNotIn('santa-hat', tracker.unlocked)
+        metrics = UsageMetrics(total_keystrokes=2, daily={'2026-11-30': 2})
+        self.assertEqual(tracker.evaluate(metrics, recorded_at=datetime(2026, 11, 30, 23)), ())
+        metrics = UsageMetrics(total_keystrokes=3, daily={'2026-11-30': 2, '2026-12-01': 1})
+        earned = tracker.evaluate(metrics, recorded_at=datetime(2026, 12, 1, 9))
+        self.assertIn('santa-hat', [item.id for item in earned])
+
     def test_secret_hour_rules_use_only_their_local_hours(self):
         from cat_accessories import ACCESSORY_BY_ID
         self.assertIn('moon-pendant', ACCESSORY_BY_ID)
@@ -157,7 +180,7 @@ class AchievementTests(unittest.TestCase):
         self.assertIn('angel-wings', ACCESSORY_BY_ID)
         from cat_accessories import visible_accessories
         public = {item.id for item in visible_accessories(set())}
-        self.assertEqual(len(public), 34)
+        self.assertEqual(len(public), 39)
         self.assertFalse({'angel-wings', 'moon-pendant', 'sunflower-clip', 'cozy-scarf',
                           'beta-bandana', 'shooting-star-clip', 'sunrise-scarf', 'butterfly-wings'} & public)
         self.assertEqual({item.id for item in visible_accessories({'angel-wings'})}, public | {'angel-wings'})
