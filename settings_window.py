@@ -1151,15 +1151,7 @@ class SettingsWindow:
             "Metrics": self._create_metrics_page,
             "Wardrobe": self._create_wardrobe_page,
         }
-        # Kept unshown until the Wardrobe gives "Mix it up" a home of its own.
-        self.mix_it_up_button = RoundedAction(
-            self.page_host,
-            text="Mix it up",
-            command=self._mix_wardrobe,
-            style=self.primary_button_style,
-            cursor=BUTTON_CURSOR,
-            takefocus=True,
-        )
+        self._build_mix_it_up_pill()
         self._refresh_usage_metrics()
 
     def _start_hydration(self, _event: tk.Event[tk.Misc]) -> None:
@@ -1210,9 +1202,8 @@ class SettingsWindow:
         self.wardrobe = WardrobeView(
             self.page_host, assets_root=self._assets_root,
             slots=self.outfit_vars, unlocked=self.unlocked_accessories,
-            on_change=self._refresh_outfit_preview, on_achievement=lambda _item_id: None,
+            on_change=self._refresh_outfit_preview,
             palette=self._reward_palette(), fonts=self.fonts,
-            responsive_width=self._stable_scroll_layout_width,
             on_content_change=self._invalidate_scrollbar_reflow,
             on_try_on=self._try_on_outfit, metrics=lambda: self.usage_metrics)
         self.wardrobe.update_unlocks(self.unlocked_accessories, tuple(
@@ -1220,13 +1211,6 @@ class SettingsWindow:
         self._pending_wardrobe_new_ids.clear()
         self._display_preview()
         return self.wardrobe
-
-    def _stable_scroll_layout_width(self, width: int) -> int:
-        # Reserve the scrollbar's width for responsive breakpoints even when
-        # it is hidden. Otherwise changing visibility can switch card modes
-        # or page size, reverse overflow, and toggle the bar indefinitely.
-        gutter = 0 if self.scrollbar.winfo_manager() else self.scrollbar.winfo_reqwidth()
-        return max(1, width - gutter)
 
     def _ensure_page(self, label: str) -> tk.Misc:
         if label not in self._page_views:
@@ -1429,6 +1413,7 @@ class SettingsWindow:
         for page in self._page_views.values():
             page.pack_forget()
         self._try_on_outfit(None)
+        self._show_mix_it_up_pill(selected == "Wardrobe")
         self._ensure_page(selected).pack(fill="x")
         if selected == "Metrics":
             self._refresh_usage_metrics()
@@ -1439,6 +1424,83 @@ class SettingsWindow:
         if self._scroll_sync_after_id is not None:
             self.window.after_cancel(self._scroll_sync_after_id)
         self._scroll_sync_after_id = self.window.after_idle(self._sync_scrollbar_visibility)
+
+    # "Mix it up" is an experiment: a small pill on the rail cat's stage,
+    # on the Wardrobe page only. Removing it takes this builder, the show
+    # method below and their two calls.
+    MIX_PILL_MARGIN = 6
+
+    def _build_mix_it_up_pill(self) -> None:
+        font = tkfont.Font(self.window, font=self.fonts["tiny"])
+        font.configure(weight="bold")
+        icon = font.metrics("ascent") - 1
+        height = font.metrics("linespace") + 8
+        width = 9 + icon + 5 + font.measure("Mix it up") + 11
+        pill = self.mix_it_up_pill = tk.Canvas(
+            self.rail_preview, width=width, height=height, background=self.PEACH,
+            highlightthickness=0, borderwidth=0, takefocus=True, cursor=BUTTON_CURSOR,
+        )
+        looks = {"hover": False, "focus": False, "pressed": False, "images": []}
+
+        def draw() -> None:
+            scale = 4
+            fill = blend(self.ACCENT, "#FFFFFF", 0.3) if looks["hover"] else self.ACCENT
+            edge = self.FOCUS if looks["focus"] else blend(self.ACCENT, self.ACCENT_DARK, 0.35)
+            face = Image.new("RGB", (width * scale, height * scale), self.PEACH)
+            ImageDraw.Draw(face).rounded_rectangle(
+                (0, 0, width * scale - 1, height * scale - 1), radius=height * scale // 2,
+                fill=fill, outline=edge, width=scale,
+            )
+            # A die drawn as a rounded square with five pips.
+            die = Image.new("RGBA", (icon * scale, icon * scale), (0, 0, 0, 0))
+            pen = ImageDraw.Draw(die)
+            side = icon * scale
+            pen.rounded_rectangle((scale // 2, scale // 2, side - scale, side - scale),
+                                  radius=side // 4, outline=self.ACCENT_DARK, width=scale + scale // 2)
+            pip = side * 0.09
+            for fx, fy in ((.3, .3), (.7, .3), (.5, .5), (.3, .7), (.7, .7)):
+                pen.ellipse((side * fx - pip, side * fy - pip, side * fx + pip, side * fy + pip),
+                            fill=self.ACCENT_DARK)
+            resample = Image.Resampling.LANCZOS
+            looks["images"] = [ImageTk.PhotoImage(face.resize((width, height), resample), master=pill),
+                               ImageTk.PhotoImage(die.resize((icon, icon), resample), master=pill)]
+            shift = 1 if looks["pressed"] else 0
+            pill.delete("all")
+            pill.create_image(0, 0, anchor="nw", image=looks["images"][0])
+            pill.create_image(9, height // 2 + shift, anchor="w", image=looks["images"][1])
+            pill.create_text(9 + icon + 5, height // 2 + shift, anchor="w", text="Mix it up",
+                             font=font, fill=self.ACCENT_DARK)
+
+        def set_look(name: str, value: bool) -> None:
+            looks[name] = value
+            draw()
+
+        def release(event: tk.Event[tk.Misc]) -> None:
+            was_pressed = looks["pressed"]
+            set_look("pressed", False)
+            if was_pressed and 0 <= event.x < width and 0 <= event.y < height:
+                self._mix_wardrobe()
+
+        def activate(_event: tk.Event[tk.Misc]) -> str:
+            self._mix_wardrobe()
+            return "break"
+
+        pill.bind("<Enter>", lambda _event: set_look("hover", True))
+        pill.bind("<Leave>", lambda _event: set_look("hover", False))
+        pill.bind("<FocusIn>", lambda _event: set_look("focus", True))
+        pill.bind("<FocusOut>", lambda _event: set_look("focus", False))
+        pill.bind("<ButtonPress-1>", lambda _event: set_look("pressed", True))
+        pill.bind("<ButtonRelease-1>", release)
+        pill.bind("<Return>", activate)
+        pill.bind("<space>", activate)
+        draw()
+
+    def _show_mix_it_up_pill(self, visible: bool) -> None:
+        if visible:
+            margin = self.MIX_PILL_MARGIN
+            self.mix_it_up_pill.place(relx=1.0, rely=1.0, x=-margin, y=-margin, anchor="se")
+        else:
+            self.mix_it_up_pill.place_forget()
 
     def _mix_wardrobe(self) -> None:
         self.wardrobe.mix_it_up()

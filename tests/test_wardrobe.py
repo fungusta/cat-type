@@ -1,6 +1,7 @@
 import tkinter as tk
 import unittest
-from unittest.mock import patch
+from tkinter import font as tkfont
+from unittest.mock import Mock, patch
 from pathlib import Path
 
 from PIL import ImageTk
@@ -9,8 +10,9 @@ from cat_settings import AppSettings
 from settings_window import SettingsWindow
 from usage_metrics import UsageMetrics
 from cat_accessories import ACCESSORY_BY_ID, ACCESSORY_SLOTS, visible_accessories
-from wardrobe_view import AccessoryTile, WardrobeView, TRY_ON_RESTORE_MS
-from ui_surfaces import RoundedPanel, RoundedChoice
+from cat_artwork import item_art
+from wardrobe_view import AccessoryTile, ItemCarousel, WardrobeView, TRY_ON_RESTORE_MS, tile_tooltip
+from ui_surfaces import RoundedPanel
 import inspect
 
 
@@ -57,118 +59,236 @@ class WardrobeTests(unittest.TestCase):
                 self.assertLessEqual(x2, width + 1)
                 self.assertLessEqual(y2, height + 1)
 
+
+    def _view(self, unlocked=(), **outfit):
+        """A bare WardrobeView with its own slot variables and change callback."""
+        self.on_change = Mock()
+        slots = {slot: tk.StringVar(master=self.root, value=outfit.get(slot, 'none'))
+                 for slot in ACCESSORY_SLOTS}
+        view = WardrobeView(
+            self.root, assets_root=ASSETS, slots=slots, unlocked=set(unlocked),
+            on_change=self.on_change, palette=self._palette(), fonts=self._fonts(),
+            metrics=lambda: UsageMetrics(total_keystrokes=640),
+        )
+        view.pack()
+        return view
+
+    def _palette(self):
+        return {'background': '#FFF9F3', 'card': '#FFFFFF', 'peach': '#FFF1B8', 'ink': '#302A33',
+                'muted': '#575059', 'accent': '#F2D66B', 'accent_dark': '#5C4A1F', 'border': '#E8E1DA'}
+
+    def _fonts(self):
+        return {name: tkfont.Font(self.root, family='Segoe UI', size=size)
+                for name, size in (('section', 14), ('control', 11), ('body', 11),
+                                   ('small', 10), ('tiny', 9))}
+
+    def _carousel_with(self, n_items):
+        carousel = ItemCarousel(self.root, palette=self._palette(), fonts=self._fonts())
+        tiles = []
+        for index in range(n_items):
+            tile = tk.Frame(carousel.strip, width=40, height=40)
+            tile.item_id = f'item-{index}'
+            tiles.append(tile)
+        carousel.set_tiles(tiles)
+        return carousel
+
     # Locker ----------------------------------------------------------------
 
-    def test_every_visible_accessory_has_one_canvas_tile_grouped_by_slot(self):
+    def test_every_visible_accessory_has_one_tile_in_its_slot_carousel(self):
         window = self.window({'crown'})
         view = window.wardrobe
         self.assertEqual(set(view.tiles), {item.id for item in visible_accessories({'crown'})})
-        self.assertEqual(set(view.none_tiles), set(ACCESSORY_SLOTS))
         for item_id, tile in view.tiles.items():
             self.assertIsInstance(tile, AccessoryTile)
-            # One native window per tile keeps the whole tray cheap to build.
+            # One native window per tile keeps the whole wardrobe cheap to build.
             self.assertEqual(tile.winfo_children(), [])
-            self.assertIs(tile.master, view._section_grids[ACCESSORY_BY_ID[item_id].slot])
-            self.assertTrue(tile.winfo_ismapped())
-        self.assertIsInstance(view.tray_shelf, RoundedPanel)
-        self.assertEqual(view.tray_shelf._radius, 18)
-        self.assertTrue(all(isinstance(button, RoundedChoice) for button in view.filter_buttons.values()))
+            carousel = view.carousels[ACCESSORY_BY_ID[item_id].slot]
+            self.assertIs(tile.master, carousel.strip)
+            self.assertEqual(bool(tile.winfo_ismapped()), item_id in carousel.visible_ids())
+        for carousel in view.carousels.values():
+            self.assertIsInstance(carousel.master.master, RoundedPanel)
 
-    def test_filter_shows_one_slot_and_focus_returns_to_all(self):
+    def test_clicking_worn_item_takes_it_off(self):
+        view = self._view(unlocked={"crown"}, hat="crown")
+        view.tiles["crown"].invoke()
+        self.assertEqual(view.slots["hat"].get(), "none")
+        self.on_change.assert_called_once()
+
+    def test_clicking_unlocked_item_wears_it(self):
+        view = self._view(unlocked={"crown", "beanie"}, hat="crown")
+        view.tiles["beanie"].invoke()
+        self.assertEqual(view.slots["hat"].get(), "beanie")
+
+    def test_clicking_locked_item_changes_nothing(self):
+        view = self._view(unlocked=set(), hat="none")
+        view.tiles["crown"].invoke()
+        self.assertEqual(view.slots["hat"].get(), "none")
+        self.on_change.assert_not_called()
+
+    def test_no_none_tiles_or_filters(self):
+        view = self._view(unlocked=set())
+        self.assertFalse(hasattr(view, "none_tiles"))
+        self.assertFalse(hasattr(view, "filter_buttons"))
+        self.assertFalse(hasattr(view, "tray_shelf"))
+
+    def test_one_carousel_per_slot_with_five_per_page(self):
+        view = self._view(unlocked=set())
+        self.assertEqual(list(view.carousels), list(ACCESSORY_SLOTS))
+        for slot, carousel in view.carousels.items():
+            self.assertLessEqual(len(carousel.visible_ids()), ItemCarousel.PAGE_SIZE)
+            self.assertEqual(carousel.indicator.get(), f"1 / {carousel.page_count}")
+            self.assertEqual(str(carousel.prev_button.cget("state")), "disabled")
+
+    def test_section_headings_name_each_slot(self):
+        self.assertEqual(WardrobeView.SECTION_TITLES, {
+            "hat": "HATS", "glasses": "GLASSES", "neck": "NECKWEAR", "back": "BACK", "ears": "EARS"})
+        view = self._view(unlocked=set())
+        headings = [label.cget('text').replace('\u200a', '') for label in view.section_headings.values()]
+        self.assertEqual(headings, ["HATS", "GLASSES", "NECKWEAR", "BACK", "EARS"])
+
+    def test_paging_shows_the_next_five_and_dims_arrows_at_the_ends(self):
+        view = self._view(unlocked=set())
+        carousel = view.carousels["hat"]
+        hats = [item.id for item in visible_accessories(set()) if item.slot == "hat"]
+        self.assertEqual(carousel.page_count, 2)
+        self.assertEqual(carousel.visible_ids(), tuple(hats[:5]))
+        self.assertEqual(str(carousel.next_button.cget("state")), "normal")
+        carousel.next_page()
+        self.assertEqual(carousel.page, 1)
+        self.assertEqual(carousel.visible_ids(), tuple(hats[5:10]))
+        self.assertEqual(carousel.indicator.get(), "2 / 2")
+        self.assertEqual(str(carousel.next_button.cget("state")), "disabled")
+        self.assertEqual(str(carousel.prev_button.cget("state")), "normal")
+        carousel.next_page()
+        self.assertEqual(carousel.page, 1)
+        carousel.prev_button.invoke()
+        self.assertEqual(carousel.page, 0)
+        carousel.previous_page()
+        self.assertEqual(carousel.page, 0)
+
+    def test_paging_keeps_outfit_and_worn_mark(self):
+        view = self._view(unlocked={"crown"}, hat="crown")
+        carousel = view.carousels["hat"]
+        while carousel.page < carousel.page_count - 1: carousel.next_page()
+        while carousel.page > 0: carousel.previous_page()
+        self.assertEqual(view.slots["hat"].get(), "crown")
+        self.assertEqual(view.tiles["crown"].state, "equipped")
+
+    def test_short_slot_has_single_page(self):
+        carousel = self._carousel_with(n_items=3)
+        self.assertEqual(carousel.indicator.get(), "1 / 1")
+        self.assertEqual(str(carousel.next_button.cget("state")), "disabled")
+        self.assertEqual(carousel.visible_ids(), ('item-0', 'item-1', 'item-2'))
+
+    def test_tiles_use_item_only_art(self):
+        with patch("wardrobe_view.item_art", wraps=item_art) as spy:
+            self._view(unlocked=set())
+        self.assertTrue(spy.called)
+        self.assertEqual(spy.call_args.args[2], AccessoryTile.THUMBNAIL)
+
+    def test_revealing_or_hiding_secrets_keeps_the_page_in_range(self):
+        secrets = {'moon-pendant', 'cozy-scarf', 'beta-bandana', 'sunrise-scarf'}
+        view = self._view(unlocked=secrets)
+        carousel = view.carousels["neck"]
+        self.assertEqual(carousel.page_count, 3)
+        carousel.next_page()
+        carousel.next_page()
+        self.assertEqual(carousel.visible_ids(), ('sunrise-scarf',))
+        view.update_unlocks(set())
+        self.assertEqual((carousel.page, carousel.page_count), (1, 2))
+        self.assertEqual(carousel.indicator.get(), "2 / 2")
+        self.assertEqual(carousel.visible_ids(), ('flower-lei', 'red-bandana'))
+
+    def test_focus_item_pages_its_carousel_to_the_item(self):
         window = self.window()
-        view = window.wardrobe
-        with patch.object(view, '_on_content_change') as changed:
-            view.filter_buttons['hat'].invoke()
-            changed.assert_called_once_with()
+        tile = window.wardrobe.focus_item('laurel-wreath')
         window.window.update()
-        self.assertEqual([slot for slot, section in view.sections.items() if section.winfo_ismapped()], ['hat'])
-        self.assertFalse(view.tiles['round-glasses'].winfo_ismapped())
-        tile = view.focus_item('round-glasses')
-        window.window.update()
-        self.assertEqual(view.filter.get(), 'all')
+        self.assertEqual(window.wardrobe.carousels['hat'].page, 1)
         self.assertTrue(tile.winfo_ismapped())
         self.assertIs(window.window.focus_get(), tile)
 
-    def test_resizing_changes_columns_without_invalidating_scrollbar_latch(self):
+    def test_arrow_keys_move_between_tiles_and_pages(self):
         window = self.window()
         view = window.wardrobe
-        window.window.minsize(1, 1)
-        with patch.object(view, '_on_content_change') as changed:
-            for geometry in ('920x800', '620x700', '920x800'):
-                window.window.geometry(geometry)
-                window.window.update()
-            changed.assert_not_called()
-
-        def columns():
-            return {int(tile.grid_info()['column']) for tile in view.tiles.values()}
-
-        window.window.geometry('920x800')
+        carousel = view.carousels['hat']
+        view.focus_item('chef-hat')
         window.window.update()
-        wide = columns()
-        window.window.geometry('620x700')
+        view.tiles['chef-hat'].event_generate('<Right>')
         window.window.update()
-        self.assertGreater(len(wide), len(columns()))
+        self.assertEqual(carousel.page, 1)
+        self.assertIs(window.window.focus_get(), view.tiles['wizard-hat'])
+        view.tiles['wizard-hat'].event_generate('<Left>')
+        window.window.update()
+        self.assertEqual(carousel.page, 0)
+        self.assertIs(window.window.focus_get(), view.tiles['chef-hat'])
+        view.tiles['wizard-hat'].event_generate('<Return>')
+        self.assertEqual(window.hat.get(), 'none')
 
-    def test_scrollbar_gutter_does_not_change_column_count(self):
-        window = self.window()
-        view = window.wardrobe
-        gutter = window.scrollbar.winfo_reqwidth()
-        minimum = view._tile_minimum() + 10
-        width = minimum * 3 + gutter - 1
-        counts = set()
-        for visible in (False, True, False):
-            with patch.object(window.scrollbar, 'winfo_manager', return_value='pack' if visible else ''), \
-                 patch.object(view.choices_area, 'winfo_width',
-                              return_value=width - (gutter if visible else 0)):
-                view._layout_key = None
-                view._layout_tiles()
-                counts.add(max(int(tile.grid_info()['column']) for tile in view.tiles.values()) + 1)
-        self.assertEqual(len(counts), 1)
-
-    def test_height_only_configure_does_not_regrid_tiles(self):
-        window = self.window()
-        view = window.wardrobe
-        tile = view.tiles['crown']
-        with patch.object(tile, 'grid', wraps=tile.grid) as regrid:
-            for _ in range(5):
-                view.choices_area.event_generate(
-                    '<Configure>', width=view.choices_area.winfo_width(),
-                    height=view.choices_area.winfo_height() + 1)
-            regrid.assert_not_called()
-        idle_ran = []
-        window.window.after_idle(lambda: idle_ran.append(True))
-        window.window.update_idletasks()
-        self.assertEqual(idle_ran, [True])
-
-    def test_tiles_show_equipped_unlocked_and_locked_progress(self):
+    def test_tiles_show_worn_unlocked_and_locked_states(self):
         window = self.window({'round-glasses', 'crown'}, glasses='round-glasses')
         view = window.wardrobe
         window.window.update()
-        self.assertEqual(view.tiles['round-glasses'].status, 'Equipped')
-        # The fill and check mark say "worn"; earned tiles carry a blurb instead.
-        self.assertEqual(drawn_text(view.tiles['round-glasses']),
-                         ['Round glasses', 'For reading the fine print.'])
+        worn = view.tiles['round-glasses']
+        self.assertEqual(worn.status, 'Equipped')
+        # Art plus a one-line name; the marks say worn or locked.
+        self.assertEqual(drawn_text(worn), ['Round glasses'])
+        self.assertTrue(worn.find_withtag('check'))
         self.assertEqual(view.tiles['crown'].status, 'Unlocked')
-        self.assertEqual(drawn_text(view.tiles['crown']), ['Crown', 'Rules the keyboard kindly.'])
-        self.assertNotIn(view.tiles['bow-tie'].blurb, drawn_text(view.tiles['bow-tie']))
-        locked = view.tiles['ribbon-clip']
+        self.assertEqual(drawn_text(view.tiles['crown']), ['Crown'])
+        self.assertFalse(view.tiles['crown'].find_withtag('check') or view.tiles['crown'].find_withtag('lock'))
+        locked = view.tiles['bell-collar']
         self.assertEqual(locked.status, 'Locked')
-        self.assertEqual(locked.progress, (250, 250))
+        self.assertTrue(locked.find_withtag('lock'))
+        self.assertIsNotNone(locked._faded)
+        self.assertEqual(view.tiles['ribbon-clip'].progress, (250, 250))
         self.assertEqual(view.tiles['bow-tie'].progress, (640, 5000))
-        self.assertIn('640 / 5,000', drawn_text(view.tiles['bow-tie']))
-        self.assertIsNotNone(view.tiles['bow-tie']._faded)
-        self.assertEqual(view.none_tiles['glasses'].status, 'Unlocked')
-        self.assertEqual(view.none_tiles['hat'].status, 'Equipped')
-        self.assertEqual(view.tray_count.get(), '2 of 34 unlocked')
         self.assertEqual(view.tiles['crown'].cget('accessible_name'), 'Crown, Unlocked')
         self.assertEqual(view.tiles['crown'].cget('accessible_role'), 'button')
+        for tile in view.tiles.values():
+            if tile.winfo_ismapped():
+                self.assert_drawing_inside(tile)
+
+    def test_tooltips_say_what_a_click_does_or_what_unlocks_the_item(self):
+        window = self.window({'crown'}, hat='crown')
+        view = window.wardrobe
+        self.assertEqual(view.tiles['crown'].tooltip_text, 'Click to take off')
+        view.update_unlocks({'crown', 'beanie'})
+        self.assertEqual(view.tiles['beanie'].tooltip_text, 'Click to wear')
+        self.assertEqual(view.tiles['bow-tie'].tooltip_text, '5,000 keystrokes \u00b7 640 / 5,000')
+        self.assertEqual(view.tiles['daisy-clip'].tooltip_text, 'Type on 3 different days \u00b7 0 / 3')
+        secret = ACCESSORY_BY_ID['angel-wings']
+        self.assertEqual(tile_tooltip(secret, 'locked', (2, 9)), 'Secret')
+        self.assertEqual(tile_tooltip(ACCESSORY_BY_ID['beta-bandana'], 'unlocked', None), 'Click to wear')
+
+    def test_tooltip_shows_on_hover_and_follows_live_progress(self):
+        window = self.window()
+        tile = window.wardrobe.tiles['bow-tie']
+        tile.show_tooltip()
+        self.assertIsNotNone(tile.popup)
+        self.assertEqual(tile.popup_label.cget('text'), '5,000 keystrokes \u00b7 640 / 5,000')
+        window.update_usage_metrics(UsageMetrics(total_keystrokes=4000))
+        self.assertEqual(tile.popup_label.cget('text'), '5,000 keystrokes \u00b7 4,000 / 5,000')
+        tile.event_generate('<Leave>')
+        self.assertIsNone(tile.popup)
+
+    def test_long_names_stay_on_one_line_inside_the_tile(self):
+        window = self.window()
+        view = window.wardrobe
+        view.focus_item('aviator-goggles')
+        window.window.update()
+        for tile in view.tiles.values():
+            if tile.winfo_ismapped():
+                self.assert_drawing_inside(tile)
+                (name,) = drawn_text(tile)
+                self.assertTrue(name == tile.name or name.endswith('\u2026'), name)
+                self.assertLessEqual(tile.winfo_height(), 70)
 
     def test_locked_meters_follow_live_metrics_while_wardrobe_is_open(self):
         window = self.window()
         window.update_usage_metrics(UsageMetrics(total_keystrokes=4000))
         self.assertEqual(window.wardrobe.tiles['bow-tie'].progress, (4000, 5000))
 
-    def test_high_scaling_tiles_and_headings_keep_all_copy_inside(self):
+    def test_high_scaling_tiles_and_arrows_keep_all_copy_inside(self):
         original_scaling = self.root.tk.call('tk', 'scaling')
         self.root.tk.call('tk', 'scaling', 2.5)
         self.addCleanup(lambda: self.root.tk.call('tk', 'scaling', original_scaling))
@@ -176,39 +296,33 @@ class WardrobeTests(unittest.TestCase):
         window.window.minsize(1, 1)
         view = window.wardrobe
         view.update_unlocks({'round-glasses', 'angel-wings'}, (ACCESSORY_BY_ID['angel-wings'],))
-        for geometry in ('600x700', '620x700', '920x800'):
+        for geometry in ('640x600', '920x800'):
             window.window.geometry(geometry)
             window.window.update()
-            for tile in (*view.tiles.values(), *view.none_tiles.values()):
-                self.assert_drawing_inside(tile)
-                self.assertGreaterEqual(tile.winfo_height(), tile.required_height(tile.winfo_width()))
-            shelf = view.tray_shelf
-            for tile in view.tiles.values():
-                self.assertLessEqual(tile.winfo_rootx() + tile.winfo_width(), shelf.winfo_rootx() + shelf.winfo_width())
-            self.assertGreaterEqual(shelf.winfo_height(), shelf.content.winfo_reqheight() + 20)
-            for button in view.filter_buttons.values():
-                self.assertTrue(button.winfo_ismapped())
-                self.assertLessEqual(button.winfo_rootx() + button.winfo_width(),
-                                     view.filter_bar.winfo_rootx() + view.filter_bar.winfo_width())
-            for child in view.tray_heading.winfo_children():
-                self.assertLessEqual(child.winfo_reqwidth(), child.winfo_width() + 1)
+            for slot, carousel in view.carousels.items():
+                panel = carousel.master.master
+                for widget in (carousel.prev_button, carousel.next_button,
+                               *(view.tiles[item_id] for item_id in carousel.visible_ids())):
+                    self.assertTrue(widget.winfo_ismapped())
+                    self.assertLessEqual(widget.winfo_rootx() + widget.winfo_width(),
+                                         panel.winfo_rootx() + panel.winfo_width())
+                for item_id in carousel.visible_ids():
+                    self.assert_drawing_inside(view.tiles[item_id])
 
-    def test_new_badge_is_drawn_until_the_reward_is_worn(self):
+    def test_new_mark_is_drawn_until_the_reward_is_worn(self):
         window = self.window()
         view = window.wardrobe
         self.assertFalse(any(tile.is_new for tile in view.tiles.values()))
-        self.assertFalse(view.notice_label.winfo_manager())
         view.update_unlocks({'round-glasses'}, (ACCESSORY_BY_ID['round-glasses'],))
         window.window.update()
         tile = view.tiles['round-glasses']
         self.assertTrue(tile.is_new)
-        self.assertIn('NEW', drawn_text(tile))
-        self.assertIn('Round glasses', view.notice.get())
-        self.assertTrue(view.notice_label.winfo_ismapped())
+        self.assertTrue(tile.find_withtag('new'))
+        self.assertEqual(tile.cget('accessible_name'), 'Round glasses, Unlocked, New')
         tile.invoke()
         window.window.update()
         self.assertFalse(tile.is_new)
-        self.assertNotIn('NEW', drawn_text(tile))
+        self.assertFalse(tile.find_withtag('new'))
         self.assertEqual(window.glasses.get(), 'round-glasses')
 
     def test_mix_it_up_chooses_only_unlocked_and_clears_new_badges(self):
@@ -242,8 +356,7 @@ class WardrobeTests(unittest.TestCase):
         window.page_buttons['Wardrobe'].invoke()
         window.window.update()
         self.assertFalse(HIDDEN & window.wardrobe.tiles.keys())
-        self.assertIn('0 of 34', window.wardrobe.tray_count.get())
-        self.assertIn('ears', window.wardrobe.none_tiles)
+        self.assertEqual(len(window.wardrobe.tiles), 34)
         self.assertEqual(window.wardrobe.tiles['ribbon-clip'].status, 'Locked')
 
     def test_wardrobe_omits_repeated_purpose_copy(self):
@@ -339,7 +452,7 @@ class WardrobeTests(unittest.TestCase):
                               tuple(ACCESSORY_BY_ID[item] for item in sorted(new_ids)))
         window.window.update()
         self.assertEqual((window.hat.get(), window.glasses.get()), ('crown', 'round-glasses'))
-        self.assertIn('5 of 37', window.wardrobe.tray_count.get())
+        self.assertEqual(len(window.wardrobe.tiles), 37)
         for item_id in new_ids:
             window.wardrobe.focus_item(item_id).invoke()
         plain = ImageTk.getimage(window._preview_frames['white']['idle']).tobytes()
@@ -350,13 +463,13 @@ class WardrobeTests(unittest.TestCase):
         self.assertEqual(self.saved[-1].outfit(), {'hat': 'crown', 'glasses': 'round-glasses',
                                                'neck': 'beta-bandana', 'back': 'angel-wings', 'ears': 'sunflower-clip'})
 
-    def test_none_tile_removes_one_slot_and_close_keeps_other_slots(self):
+    def test_taking_off_one_item_keeps_other_slots_when_closed(self):
         window = self.window({'beta-bandana', 'angel-wings', 'sunflower-clip'},
                              neck='beta-bandana', back='angel-wings', ears='sunflower-clip')
-        window.wardrobe.none_tiles['neck'].invoke()
+        window.wardrobe.focus_item('beta-bandana').invoke()
         self.assertEqual((window.neck.get(), window.back.get(), window.ears.get()),
                          ('none', 'angel-wings', 'sunflower-clip'))
-        self.assertEqual(window.wardrobe.none_tiles['neck'].status, 'Equipped')
+        self.assertEqual(window.wardrobe.tiles['beta-bandana'].status, 'Unlocked')
         window.close()
         self.assertEqual((self.saved[-1].neck, self.saved[-1].back, self.saved[-1].ears),
                          ('none', 'angel-wings', 'sunflower-clip'))
@@ -381,7 +494,6 @@ class WardrobeTests(unittest.TestCase):
         window.update_unlocks({'round-glasses'}, (ACCESSORY_BY_ID['round-glasses'],))
         self.assertEqual(window.wardrobe.tiles['round-glasses'].status, 'Unlocked')
         self.assertEqual(window.glasses.get(), 'none')
-        self.assertIn('Round glasses', window.wardrobe.notice.get())
         window.page_buttons['Wardrobe'].invoke()
         window.wardrobe.focus_item('round-glasses').invoke()
         self.assertEqual(window.glasses.get(), 'round-glasses')
@@ -413,6 +525,17 @@ class WardrobeTests(unittest.TestCase):
             last_tab = window.page_buttons['Wardrobe']
             self.assertLessEqual(last_tab.winfo_rootx() + last_tab.winfo_width(),
                                  window.scroll_canvas.winfo_rootx() + window.scroll_canvas.winfo_width())
+
+    def test_wardrobe_fits_720x600_without_scrolling(self):
+        window = self.window({'crown', 'round-glasses'}, hat='crown')
+        window.window.geometry('720x600')
+        for _ in range(6):
+            window.window.update()
+        self.assertEqual((window.window.winfo_width(), window.window.winfo_height()), (720, 600))
+        self.assertLessEqual(window.scroll_content.winfo_reqheight(), window.scroll_canvas.winfo_height())
+        self.assertFalse(window.scrollbar.winfo_ismapped())
+        for carousel in window.wardrobe.carousels.values():
+            self.assertTrue(carousel.winfo_ismapped())
 
 
 if __name__ == '__main__':

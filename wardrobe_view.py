@@ -1,60 +1,103 @@
-"""Tk outfit locker: filterable accessory tiles with a live try-on preview."""
+"""Tk wardrobe: one carousel of accessory tiles per slot, with a live try-on."""
 
 from __future__ import annotations
 
+import math
 import random
 import tkinter as tk
 from tkinter import font as tkfont
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Sequence
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
-from achievements import progress
-from cat_accessories import ACCESSORY_BLURBS, ACCESSORY_BY_ID, ACCESSORY_SLOTS, Accessory, visible_accessories
-from cat_artwork import load_frame
+from achievements import progress, requirement
+from cat_accessories import ACCESSORY_BY_ID, ACCESSORY_SLOTS, Accessory, visible_accessories
+from cat_artwork import item_art
 from usage_metrics import UsageMetrics
 from ui_surfaces import (
-    BUTTON_CURSOR, BUTTON_HOVER, RoundedChoice, RoundedPanel, Tween, blend, faded_art,
-    flow_choices, progress_bar_image, soft_pill_image, status_mark_image,
+    BUTTON_CURSOR, BUTTON_HOVER, RoundedPanel, Tween, blend, faded_art, status_mark_image,
 )
 
 
-FILTER_LABELS = {"all": "All", "hat": "Hats", "glasses": "Glasses",
-                 "neck": "Neckwear", "back": "Back", "ears": "Ears"}
-SECTION_LABELS = {"hat": "Hats", "glasses": "Glasses", "neck": "Neckwear",
-                  "back": "Back accessories", "ears": "Ear accessories"}
 LOCKED_FILL = "#FAF7F3"
+WORN_FILL = "#FFFBEA"
+# The page indicator and dimmed arrows sit back from the headings' muted ink.
+FAINT = "#8C8490"
+ARROW_OFF = "#D5CDC6"
 # Leaving one tile for its neighbour emits Leave then Enter; holding the
 # restore briefly keeps the stage from flashing the saved outfit between them.
 TRY_ON_RESTORE_MS = 90
 
 
-class AccessoryTile(tk.Canvas):
-    """One locker tile drawn on a single canvas.
+def tile_tooltip(item: Accessory, state: str, progress_value: tuple[int, int] | None) -> str:
+    """What a click does, or for a locked item what unlocks it and how close it is."""
+    if state == "equipped":
+        return "Click to take off"
+    if state == "unlocked":
+        return "Click to wear"
+    if item.hidden:
+        return "Secret"
+    need = f"{item.target:,} keystrokes" if item.metric == "keystrokes" else requirement(item)
+    if progress_value is None:
+        return need
+    value, target = progress_value
+    return f"{need} \u00b7 {value:,} / {target:,}"
 
-    A tray holds every accessory at once, so each tile is one native window
-    rather than a frame of labels and buttons; the whole locker builds fast.
+
+_face_cache: dict[tuple[object, ...], Image.Image] = {}
+
+
+def _tile_face(surface: str, width: int, height: int, fill: str, border: str,
+               border_width: int, radius: int = 9) -> Image.Image:
+    """An anti-aliased rounded tile face; Tk canvas outlines are aliased."""
+    key = (surface, width, height, fill, border, border_width, radius)
+    cached = _face_cache.get(key)
+    if cached is not None:
+        return cached
+    scale = 4
+    image = Image.new("RGB", (width * scale, height * scale), surface)
+    ImageDraw.Draw(image).rounded_rectangle(
+        (0, 0, width * scale - 1, height * scale - 1), radius=radius * scale,
+        fill=fill, outline=border, width=border_width * scale,
+    )
+    image = image.resize((width, height), Image.Resampling.LANCZOS)
+    if len(_face_cache) > 256:
+        _face_cache.clear()
+    _face_cache[key] = image
+    return image
+
+
+class AccessoryTile(tk.Canvas):
+    """One wardrobe tile drawn on a single canvas: the item's art and its name.
+
+    Every accessory has a tile, so each is one native window rather than a
+    frame of labels; the whole wardrobe builds fast.
     """
 
-    THUMBNAIL = 88
-    PAD = 10
+    THUMBNAIL = 34
+    PAD_TOP = 4
+    NAME_GAP = 2
+    PAD_BOTTOM = 5
+    MARK = 14
+    TIP_DELAY_MS = 400
+    TIP_WRAP = 260
 
     def __init__(
-        self, parent: tk.Misc, *, item_id: str | None, slot: str, name: str,
-        blurb: str, art: Image.Image, palette: dict[str, str], fonts: dict,
+        self, parent: tk.Misc, *, item: Accessory, art: Image.Image,
+        palette: dict[str, str], fonts: dict,
         command: Callable[[], None], on_hover: Callable[[AccessoryTile, bool], None],
     ) -> None:
-        super().__init__(
-            parent, width=1, height=1, background=palette["card"],
-            highlightthickness=0, borderwidth=0, takefocus=True, cursor=BUTTON_CURSOR,
-        )
-        self.item_id = item_id
-        self.slot = slot
-        self.name = name
-        self.blurb = blurb
         self.palette = palette
         self.fonts = fonts
+        super().__init__(
+            parent, width=40, height=self.tile_height(fonts), background=palette["card"],
+            highlightthickness=0, borderwidth=0, takefocus=True, cursor=BUTTON_CURSOR,
+        )
+        self.item = item
+        self.item_id = item.id
+        self.slot = item.slot
+        self.name = item.name
         self._command = command
         self._on_hover = on_hover
         self._art = art
@@ -65,8 +108,10 @@ class AccessoryTile(tk.Canvas):
         self._focused = False
         self._pressed = False
         self._drawn_key: tuple[object, ...] | None = None
-        self._layout_width = 0
         self._images: list[ImageTk.PhotoImage] = []
+        self.popup: tk.Toplevel | None = None
+        self.popup_label: tk.Label | None = None
+        self._tip_after_id: str | None = None
         self._hover = Tween(self, lambda _value: self._draw())
         self.bind("<Enter>", lambda _event: self._set_hover(True), add="+")
         self.bind("<Leave>", lambda _event: self._set_hover(False), add="+")
@@ -76,9 +121,16 @@ class AccessoryTile(tk.Canvas):
         self.bind("<space>", self._activate)
         self.bind("<FocusIn>", lambda _event: self._set_focus(True), add="+")
         self.bind("<FocusOut>", lambda _event: self._set_focus(False), add="+")
+        # Paging hides a tile under the pointer; drop its tooltip with it.
+        self.bind("<Unmap>", lambda _event: self.hide_tooltip(), add="+")
         self._draw_after_id: str | None = None
         self.bind("<Configure>", lambda _event: self._queue_draw(), add="+")
-        self.bind("<Destroy>", self._cancel_draw, add="+")
+        self.bind("<Destroy>", self._on_destroy, add="+")
+
+    @classmethod
+    def tile_height(cls, fonts: dict) -> int:
+        return (cls.PAD_TOP + cls.THUMBNAIL + cls.NAME_GAP
+                + fonts["tiny"].metrics("linespace") + cls.PAD_BOTTOM)
 
     @property
     def status(self) -> str:
@@ -86,14 +138,17 @@ class AccessoryTile(tk.Canvas):
             return "Equipped"
         return "Unlocked" if self.state == "unlocked" else "Locked"
 
+    @property
+    def tooltip_text(self) -> str:
+        return tile_tooltip(self.item, self.state, self.progress)
+
     def set_state(self, state: str, *, is_new: bool = False,
                   progress_value: tuple[int, int] | None = None) -> None:
         if (state, is_new, progress_value) == (self.state, self.is_new, self.progress):
             return
         self.state, self.is_new, self.progress = state, is_new, progress_value
-        if self._layout_width:
-            # Only a locked tile with known progress carries a meter.
-            self.configure(height=self.required_height(self._layout_width))
+        if self.popup_label is not None:
+            self.popup_label.configure(text=self.tooltip_text)
         self._queue_draw()
 
     def invoke(self) -> object:
@@ -103,13 +158,17 @@ class AccessoryTile(tk.Canvas):
         if key == "accessible_role":
             return "button"
         if key == "accessible_name":
-            return f"{self.name}, {self.status}"
+            return f"{self.name}, {self.status}" + (", New" if self.is_new else "")
         if key == "accessible_state":
             return "selected" if self.state == "equipped" else "normal"
         return super().cget(key)
 
     def _set_hover(self, hovered: bool) -> None:
         self._hover.to(1.0 if hovered else 0.0)
+        if hovered:
+            self._schedule_tooltip()
+        else:
+            self.hide_tooltip()
         self._on_hover(self, hovered)
 
     def _set_focus(self, focused: bool) -> None:
@@ -118,6 +177,7 @@ class AccessoryTile(tk.Canvas):
 
     def _press(self, _event: tk.Event[tk.Misc]) -> None:
         self._pressed = True
+        self.hide_tooltip()
         self.focus_set()
         self._draw()
 
@@ -132,48 +192,88 @@ class AccessoryTile(tk.Canvas):
         self.invoke()
         return "break"
 
-    def fit_width(self, width: int) -> None:
-        """Request the height that this tile's copy needs at ``width``."""
-        if width == self._layout_width:
+    # Tooltip ---------------------------------------------------------------
+
+    def _schedule_tooltip(self) -> None:
+        self._cancel_tooltip()
+        self._tip_after_id = self.after(self.TIP_DELAY_MS, self.show_tooltip)
+
+    def _cancel_tooltip(self) -> None:
+        if self._tip_after_id is not None:
+            try:
+                self.after_cancel(self._tip_after_id)
+            except tk.TclError:
+                pass
+            self._tip_after_id = None
+
+    def show_tooltip(self) -> None:
+        self._tip_after_id = None
+        if self.popup is not None or not self.winfo_exists() or not self.winfo_ismapped():
             return
-        self._layout_width = width
-        self.configure(width=width, height=self.required_height(width))
+        palette = self.palette
+        popup = tk.Toplevel(self)
+        popup.overrideredirect(True)
+        popup.configure(background=palette["border"])
+        try:
+            popup.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        self.popup_label = tk.Label(
+            popup, text=self.tooltip_text, font=self.fonts["small"], justify="left",
+            anchor="w", wraplength=self.TIP_WRAP, background=palette["card"],
+            foreground=palette["ink"], padx=10, pady=7,
+        )
+        self.popup_label.pack(padx=1, pady=1)
+        popup.update_idletasks()
+        width, height = popup.winfo_reqwidth(), popup.winfo_reqheight()
+        anchor_x, anchor_y = self.winfo_rootx(), self.winfo_rooty()
+        # Imported late: settings_window imports this module.
+        from settings_window import work_area_at
 
-    def required_height(self, width: int) -> int:
-        wrap = width - self.PAD * 2
-        name = self._text_height(self.name, self.fonts["control"], wrap)
-        meter = self._meter_text()
-        if meter:
-            footer = 4 + 12 + self._text_height(meter, self.fonts["tiny"], wrap)
-        elif self.state != "locked":
-            footer = 3 + self._text_height(self.blurb, self.fonts["small"], wrap)
-        else:
-            footer = 0
-        return self.PAD + 3 + self.THUMBNAIL + 8 + name + footer + self.PAD + 4
+        left, top, right, bottom = work_area_at(self, anchor_x, anchor_y)
+        x = max(left + 4, min(anchor_x + (self.winfo_width() - width) // 2, right - width - 4))
+        y = anchor_y + self.winfo_height() + 4
+        if y + height > bottom - 4:
+            y = max(top + 4, anchor_y - height - 4)
+        popup.geometry(f"{width}x{height}{x:+d}{y:+d}")
+        self.popup = popup
 
-    def _meter_text(self) -> str:
-        """The locked tile's progress count, shown where earned tiles have a blurb."""
-        if self.state != "locked" or self.progress is None:
-            return ""
-        current, target = self.progress
-        return f"{current:,} / {target:,}"
+    def hide_tooltip(self) -> None:
+        self._cancel_tooltip()
+        if self.popup is not None:
+            try:
+                self.popup.destroy()
+            except tk.TclError:
+                pass
+        self.popup = None
+        self.popup_label = None
 
-    def _text_height(self, text: str, font: tkfont.Font, width: int) -> int:
-        """Height of ``text`` wrapped exactly as this canvas will wrap it."""
-        probe = self.create_text(-10_000, 0, anchor="nw", text=text, font=font, width=max(1, width))
-        bounds = self.bbox(probe)
-        self.delete(probe)
-        return (bounds[3] - bounds[1]) if bounds else font.metrics("linespace")
+    # Drawing ---------------------------------------------------------------
 
     def _queue_draw(self) -> None:
         # A new grid settles over several Configure events; paint once after.
         if self._draw_after_id is None:
             self._draw_after_id = self.after_idle(self._draw)
 
-    def _cancel_draw(self, _event: tk.Event | None = None) -> None:
+    def _cancel_draw(self) -> None:
         if self._draw_after_id is not None:
             self.after_cancel(self._draw_after_id)
             self._draw_after_id = None
+
+    def _on_destroy(self, event: tk.Event[tk.Misc]) -> None:
+        if event.widget is self:
+            self._cancel_draw()
+            self.hide_tooltip()
+
+    def _fitted_name(self, width: int) -> str:
+        """The name on one line, ending in an ellipsis when it is too wide."""
+        font: tkfont.Font = self.fonts["tiny"]
+        if font.measure(self.name) <= width:
+            return self.name
+        text = self.name
+        while text and font.measure(text.rstrip() + "\u2026") > width:
+            text = text[:-1]
+        return text.rstrip() + "\u2026"
 
     def _draw(self) -> None:
         self._cancel_draw()
@@ -181,27 +281,28 @@ class AccessoryTile(tk.Canvas):
         if width <= 1 or height <= 1:
             return
         hover = self._hover.value
-        key = (width, height, self.state, self.is_new, self.progress,
-               hover, self._focused, self._pressed)
+        key = (width, height, self.state, self.is_new, hover, self._focused, self._pressed)
         if key == self._drawn_key:
             return
         self._drawn_key = key
         palette, fonts = self.palette, self.fonts
-        surface = palette["card"]
-        base = {"equipped": palette["peach"], "unlocked": "#FFFFFF"}.get(self.state, LOCKED_FILL)
-        # Hover lifts the tile; only the equipped tile carries the accent fill.
-        lift_toward = "#FFFFFF" if self.state == "locked" else BUTTON_HOVER
-        fill = base if self.state == "equipped" else blend(base, lift_toward, hover * 0.45)
+        if self.state == "equipped":
+            fill, border, border_width = WORN_FILL, palette["accent"], 2
+        elif self.state == "unlocked":
+            fill = blend("#FFFFFF", BUTTON_HOVER, hover * 0.8)
+            border, border_width = palette["border"], 1
+        else:
+            fill = blend(LOCKED_FILL, "#FFFFFF", hover * 0.6)
+            border, border_width = palette["border"], 1
+        if self._focused:
+            border = palette["ink"]
         self.delete("all")
         self._images = []
-        face = ImageTk.PhotoImage(soft_pill_image(
-            surface, width, height, fill, pressed=self._pressed,
-            focused=self._focused, lift=hover,
-        ), master=self)
+        face = ImageTk.PhotoImage(_tile_face(
+            palette["card"], width, height, fill, border, border_width), master=self)
         self._images.append(face)
         self.create_image(0, 0, anchor="nw", image=face)
-        shift = 1 if self._pressed else 0
-        top = self.PAD + 3 + shift
+        top = self.PAD_TOP + (1 if self._pressed else 0)
         art = self._art
         if self.state == "locked":
             if self._faded is None:
@@ -212,55 +313,126 @@ class AccessoryTile(tk.Canvas):
         self.create_image(width // 2, top, anchor="n", image=thumbnail)
         mark = {"equipped": "check", "locked": "lock"}.get(self.state)
         if mark is not None:
-            size = max(18, fonts["small"].metrics("linespace") + 2)
-            badge = ImageTk.PhotoImage(status_mark_image(fill, size, mark), master=self)
+            badge = ImageTk.PhotoImage(status_mark_image(fill, self.MARK, mark), master=self)
             self._images.append(badge)
-            self.create_image(width - self.PAD - 1, top, anchor="ne", image=badge)
+            self.create_image(width - 4, 4, anchor="ne", image=badge, tags=(mark,))
         if self.is_new:
-            new_font = fonts["tiny"]
-            pill_width = new_font.measure("NEW") + 14
-            pill_height = new_font.metrics("linespace") + 6
-            pill = ImageTk.PhotoImage(soft_pill_image(
-                fill, pill_width, pill_height, palette["accent"], flat=True,
-                border=palette["accent"],
-            ), master=self)
-            self._images.append(pill)
-            self.create_image(self.PAD, top, anchor="nw", image=pill)
-            self.create_text(self.PAD + pill_width // 2, top + pill_height // 2, text="NEW",
-                             font=new_font, fill=palette["ink"])
-        y = top + self.THUMBNAIL + 8
-        name = self.create_text(
-            width // 2, y, anchor="n", text=self.name, justify="center",
-            width=max(1, width - self.PAD * 2), font=fonts["control"],
+            # A small Butter dot marks an item earned since the wardrobe last saw it.
+            self.create_oval(6, 6, 13, 13, fill=palette["accent"], outline=palette["accent_dark"],
+                             tags=("new",))
+        name_width = max(1, width - 4)
+        self.create_text(
+            width // 2, self.PAD_TOP + self.THUMBNAIL + self.NAME_GAP, anchor="n",
+            text=self._fitted_name(name_width), font=fonts["tiny"],
             fill=palette["ink"] if self.state != "locked" else palette["muted"],
         )
-        bounds = self.bbox(name)
-        y = (bounds[3] if bounds else y) + 4
-        meter = self._meter_text()
-        if self.state != "locked":
-            self.create_text(width // 2, y - 1, anchor="n", text=self.blurb, font=fonts["small"],
-                             fill=palette["muted"], justify="center",
-                             width=max(1, width - self.PAD * 2))
-        elif meter:
-            current, target = self.progress
-            bar_width = max(24, width - self.PAD * 4)
-            bar = ImageTk.PhotoImage(progress_bar_image(
-                fill, bar_width, 6, current / target if target else 0,
-            ), master=self)
-            self._images.append(bar)
-            self.create_image(width // 2, y + 2, anchor="n", image=bar)
-            self.create_text(width // 2, y + 12, anchor="n", text=meter,
-                             font=fonts["tiny"], fill=palette["muted"], justify="center",
-                             width=max(1, width - self.PAD * 2))
+
+
+class ItemCarousel(tk.Frame):
+    """One slot's tiles, ``PAGE_SIZE`` at a time, between ‹ and › arrows."""
+
+    PAGE_SIZE = 5
+    GAP = 4
+    # The carousel's RoundedPanel insets (left, top, right, bottom). The
+    # face sits 2px in from the sides, 1px from the top and 4px from the
+    # bottom; 8px in from its sides a content corner needs only 2px of
+    # height to stay inside the 12px corner arcs (sqrt(4² + 10²) < 11), so
+    # the panel stays short.
+    PANEL_INSETS = (10, 3, 10, 6)
+
+    def __init__(self, parent: tk.Misc, *, palette: dict[str, str], fonts: dict) -> None:
+        super().__init__(parent, background=palette["card"])
+        self.page = 0
+        self.page_count = 1
+        self.indicator = tk.StringVar(master=self, value="1 / 1")
+        self._tiles: list[tk.Misc] = []
+        arrow = dict(
+            font=fonts["section"], relief="flat", overrelief="flat", borderwidth=0,
+            highlightthickness=0, padx=0, pady=0, takefocus=False,
+            background=palette["card"], activebackground=palette["card"],
+            foreground=palette["ink"], activeforeground=palette["accent_dark"],
+            disabledforeground=ARROW_OFF,
+        )
+        self.prev_button = tk.Button(self, text="\u2039", command=self.previous_page, **arrow)
+        self.strip = tk.Frame(self, background=palette["card"])
+        self.next_button = tk.Button(self, text="\u203a", command=self.next_page, **arrow)
+        self.prev_button.grid(row=0, column=0, sticky="ns")
+        self.strip.grid(row=0, column=1, sticky="ew", padx=2)
+        self.next_button.grid(row=0, column=2, sticky="ns")
+        self.grid_columnconfigure(1, weight=1)
+        for column in range(self.PAGE_SIZE):
+            self.strip.grid_columnconfigure(column, weight=1, uniform="tile")
+        self._show()
+
+    @property
+    def tiles(self) -> tuple[tk.Misc, ...]:
+        return tuple(self._tiles)
+
+    def set_tiles(self, tiles: Sequence[tk.Misc]) -> None:
+        """Show ``tiles`` in order, keeping the current page when it still exists."""
+        for tile in self._tiles:
+            if tile not in tiles and tile.winfo_exists():
+                tile.grid_remove()
+        self._tiles = list(tiles)
+        self.page_count = max(1, math.ceil(len(self._tiles) / self.PAGE_SIZE))
+        self.page = min(self.page, self.page_count - 1)
+        self._show()
+
+    def _page_tiles(self) -> list[tk.Misc]:
+        start = self.page * self.PAGE_SIZE
+        return self._tiles[start:start + self.PAGE_SIZE]
+
+    def visible_ids(self) -> tuple[str, ...]:
+        return tuple(tile.item_id for tile in self._page_tiles())
+
+    def next_page(self) -> None:
+        if self.page < self.page_count - 1:
+            self.page += 1
+            self._show()
+
+    def previous_page(self) -> None:
+        if self.page > 0:
+            self.page -= 1
+            self._show()
+
+    def show_item(self, item_id: str) -> tk.Misc:
+        """Page to ``item_id``'s tile and return it."""
+        index = next(i for i, tile in enumerate(self._tiles) if tile.item_id == item_id)
+        if index // self.PAGE_SIZE != self.page:
+            self.page = index // self.PAGE_SIZE
+            self._show()
+        return self._tiles[index]
+
+    def neighbour(self, item_id: str, step: int) -> tk.Misc | None:
+        """The tile ``step`` places from ``item_id``, paged into view; None past an end."""
+        index = next(i for i, tile in enumerate(self._tiles) if tile.item_id == item_id) + step
+        if not 0 <= index < len(self._tiles):
+            return None
+        return self.show_item(self._tiles[index].item_id)
+
+    def _show(self) -> None:
+        visible = self._page_tiles()
+        for tile in self._tiles:
+            if tile not in visible:
+                tile.grid_remove()
+        for column, tile in enumerate(visible):
+            tile.grid(row=0, column=column, sticky="nsew", padx=self.GAP // 2)
+        self.indicator.set(f"{self.page + 1} / {self.page_count}")
+        for button, enabled in ((self.prev_button, self.page > 0),
+                                (self.next_button, self.page < self.page_count - 1)):
+            button.configure(state="normal" if enabled else "disabled",
+                             cursor=BUTTON_CURSOR if enabled else "")
 
 
 class WardrobeView(tk.Frame):
+    SECTION_TITLES = {"hat": "HATS", "glasses": "GLASSES", "neck": "NECKWEAR",
+                      "back": "BACK", "ears": "EARS"}
+
     def __init__(
         self, parent: tk.Misc, *, assets_root: Path,
         slots: dict[str, tk.StringVar], unlocked: set[str],
-        on_change: Callable[[], None], on_achievement: Callable[[str], None],
+        on_change: Callable[[], None],
         palette: dict[str, str], fonts: dict,
-        responsive_width: Callable[[int], int] | None = None,
         on_content_change: Callable[[], None] | None = None,
         on_try_on: Callable[[dict[str, str] | None, str], None] | None = None,
         metrics: Callable[[], UsageMetrics] | None = None,
@@ -270,216 +442,78 @@ class WardrobeView(tk.Frame):
         self.slots = slots
         self.assets_root = assets_root
         self.fonts = fonts
-        self._responsive_width = responsive_width or (lambda width: width)
         self._on_content_change = on_content_change or (lambda: None)
         self._on_try_on = on_try_on or (lambda _outfit, _name: None)
         self._metrics = metrics
-        self.on_achievement = on_achievement
         self.on_change = on_change
         self.unlocked = set(unlocked)
         self._visible_items: tuple[Accessory, ...] = ()
         self._visible_ids: tuple[str, ...] = ()
         self._new_ids: set[str] = set()
         self.tiles: dict[str, AccessoryTile] = {}
-        self.none_tiles: dict[str, AccessoryTile] = {}
-        self.sections: dict[str, tk.Frame] = {}
-        self._section_counts: dict[str, tk.StringVar] = {}
-        self._section_grids: dict[str, tk.Frame] = {}
-        self._layout_key: tuple[object, ...] | None = None
+        self.carousels: dict[str, ItemCarousel] = {}
+        self.section_headings: dict[str, tk.Label] = {}
         self._try_on_tile: AccessoryTile | None = None
         self._restore_after_id: str | None = None
         self._preview_frame: ImageTk.PhotoImage | None = None
-        self.notice = tk.StringVar(master=self, value="")
-        self.filter = tk.StringVar(master=self, value="all")
         self.bind("<Destroy>", self._cancel_restore, add="+")
-
-        self.tray_shelf = RoundedPanel(
-            self, background=palette["background"], fill=palette["card"],
-            border=palette["border"], radius=18, padding=10,
-        )
-        self.tray_shelf.pack(fill="x")
-        tray_content = self.tray_shelf.content
-        self.tray_heading = tk.Frame(tray_content, background=palette["card"])
-        self.tray_heading.pack(fill="x", padx=20, pady=(17, 10))
-        tray_title = tk.Label(self.tray_heading, text="Accessory tray", font=fonts["section"],
-                              bg=palette["card"], fg=palette["ink"])
-        self.tray_count = tk.StringVar(master=self, value="")
-        tray_count = tk.Label(self.tray_heading, textvariable=self.tray_count, font=fonts["small"],
-                              bg=palette["card"], fg=palette["muted"])
-        self._bind_heading_layout(self.tray_heading, tray_title, tray_count)
-
-        self.notice_label = tk.Label(
-            tray_content, textvariable=self.notice, font=fonts["small"], anchor="w",
-            justify="left", bg=palette["peach"], fg=palette["accent_dark"], padx=12, pady=8,
-        )
-        self.notice_label.bind(
-            "<Configure>",
-            lambda event: self._rewrap(self.notice_label, event.width - 24),
-            add="+",
-        )
-
-        self.filter_bar = tk.Frame(tray_content, background=palette["card"])
-        self.filter_bar.pack(fill="x", padx=20, pady=(0, 12))
-        self.filter_buttons: dict[str, RoundedChoice] = {}
-        for key, label in FILTER_LABELS.items():
-            self.filter_buttons[key] = RoundedChoice(
-                self.filter_bar, text=label, variable=self.filter, value=key,
-                command=self._apply_filter, indicatoron=False, font=fonts["small"],
-                background=palette["card"], selectcolor=palette["accent"],
-                activebackground=palette["peach"], foreground=palette["ink"],
-                relief="flat", borderwidth=0, padx=12, pady=5,
-                highlightthickness=1, highlightcolor=palette["accent_dark"],
-                highlightbackground=palette["border"], takefocus=True, cursor=BUTTON_CURSOR,
-            )
-        self._filter_width = 0
-        self.filter_bar.bind("<Configure>", self._flow_filters, add="+")
-
-        self.choices_area = tk.Frame(tray_content, background=palette["card"])
-        self.choices_area.pack(fill="x", padx=15, pady=(0, 19))
-        self.choices_area.bind("<Configure>", lambda _event: self._layout_tiles(), add="+")
-        self._none_art = self._thumbnail()
         for slot in ACCESSORY_SLOTS:
             self._build_section(slot)
         self.update_unlocks(unlocked)
 
     # Layout ----------------------------------------------------------------
 
-    def _bind_heading_layout(self, header: tk.Frame, title: tk.Label, trailing: tk.Label) -> None:
-        """Keep a heading and its count on one line, stacking them when narrow."""
-        trailing_font = tkfont.Font(trailing, font=trailing.cget("font"))
-        header.grid_columnconfigure(0, weight=1)
-        title.configure(anchor="w", justify="left")
-        title.grid(row=0, column=0, sticky="ew")
-        trailing.grid(row=0, column=1, sticky="e", padx=(16, 0))
-        previous_mode = None
-
-        def arrange(_event: tk.Event) -> None:
-            nonlocal previous_mode
-            width = header.winfo_width()
-            if width <= 1:
-                return
-            trailing_width = trailing_font.measure(str(trailing.cget("text"))) + 4
-            title_width = tkfont.Font(title, font=title.cget("font")).measure(str(title.cget("text")))
-            stacked = self._responsive_width(width) < title_width + trailing_width + 16
-            if previous_mode != stacked:
-                previous_mode = stacked
-                title.grid_configure(columnspan=2 if stacked else 1)
-                trailing.grid_configure(
-                    row=1 if stacked else 0, column=0 if stacked else 1,
-                    columnspan=2 if stacked else 1, sticky="w" if stacked else "e",
-                    padx=0 if stacked else (16, 0), pady=(4, 0) if stacked else 0,
-                )
-            self._rewrap(title, width - 4 if stacked else width - trailing_width - 20)
-            self._rewrap(trailing, width - 4)
-
-        header.bind("<Configure>", arrange)
-        trailing.bind("<Configure>", arrange, add="+")
-
-    @staticmethod
-    def _rewrap(label: tk.Label, width: int) -> None:
-        # Wrapping changes height, which emits Configure again; reapplying the
-        # same width can keep Tk's geometry queue alive on macOS.
-        width = max(1, int(width))
-        if int(str(label.cget("wraplength"))) != width:
-            label.configure(wraplength=width)
-
-    def _flow_filters(self, event: tk.Event[tk.Misc] | None = None) -> None:
-        """Wrap the filter chips onto as many rows as the tray width needs."""
-        width = event.width if event is not None else self.filter_bar.winfo_width()
-        if width <= 1 or width == self._filter_width:
-            return
-        self._filter_width = width
-        flow_choices(self.filter_bar, list(self.filter_buttons.values()), width)
-
     def _build_section(self, slot: str) -> None:
+        """An uppercase heading with its page indicator, over a carousel panel."""
         palette, fonts = self.palette, self.fonts
-        section = tk.Frame(self.choices_area, background=palette["card"])
-        self.sections[slot] = section
-        header = tk.Frame(section, background=palette["card"])
-        header.pack(fill="x", padx=5, pady=(4, 10))
-        title = tk.Label(header, text=SECTION_LABELS[slot], font=fonts["section"],
-                         bg=palette["card"], fg=palette["ink"])
-        count = self._section_counts[slot] = tk.StringVar(master=self)
-        count_label = tk.Label(header, textvariable=count, font=fonts["small"],
-                               bg=palette["card"], fg=palette["muted"])
-        self._bind_heading_layout(header, title, count_label)
-        grid = self._section_grids[slot] = tk.Frame(section, background=palette["card"])
-        grid.pack(fill="x", pady=(0, 16))
-        self.none_tiles[slot] = AccessoryTile(
-            grid, item_id=None, slot=slot, name="None", blurb="Just the cat.", art=self._none_art,
-            palette=palette, fonts=fonts,
-            command=lambda slot=slot: self._choose_none(slot),
-            on_hover=self._hover_tile,
+        header = tk.Frame(self, background=palette["background"])
+        header.pack(fill="x", padx=4, pady=(2 if not self.carousels else 6, 3))
+        panel = RoundedPanel(
+            self, background=palette["background"], fill=palette["card"],
+            border=palette["border"], radius=12, insets=ItemCarousel.PANEL_INSETS,
         )
+        panel.pack(fill="x")
+        carousel = self.carousels[slot] = ItemCarousel(panel.content, palette=palette, fonts=fonts)
+        carousel.pack(fill="x")
+        # Tk has no letter-spacing; hair spaces open the caps up slightly.
+        heading = self.section_headings[slot] = tk.Label(
+            header, text="\u200a".join(self.SECTION_TITLES[slot]), font=fonts["tiny"],
+            background=palette["background"], foreground=palette["muted"],
+            anchor="w", borderwidth=0, padx=0, pady=0,
+        )
+        heading.pack(side="left")
+        tk.Label(
+            header, textvariable=carousel.indicator, font=fonts["tiny"],
+            background=palette["background"], foreground=FAINT,
+            borderwidth=0, padx=0, pady=0,
+        ).pack(side="right")
 
-    def _thumbnail(self, slot: str | None = None, item_id: str | None = None) -> Image.Image:
-        outfit = {slot: item_id} if slot and item_id else {}
-        with load_frame(self.assets_root, "white", "idle", AccessoryTile.THUMBNAIL, **outfit) as frame:
-            return frame.convert("RGBA").copy()
+    def _thumbnail(self, item_id: str) -> Image.Image:
+        """The item alone, whole, fitted to the tile's art square."""
+        return item_art(self.assets_root, item_id, AccessoryTile.THUMBNAIL)
 
     def _tile_for(self, item: Accessory) -> AccessoryTile:
         tile = self.tiles.get(item.id)
         if tile is None:
             tile = self.tiles[item.id] = AccessoryTile(
-                self._section_grids[item.slot], item_id=item.id, slot=item.slot,
-                name=item.name, blurb=ACCESSORY_BLURBS[item.id],
-                art=self._thumbnail(item.slot, item.id),
+                self.carousels[item.slot].strip, item=item, art=self._thumbnail(item.id),
                 palette=self.palette, fonts=self.fonts,
                 command=lambda item_id=item.id: self._activate_item(item_id),
                 on_hover=self._hover_tile,
             )
+            tile.bind("<Left>", lambda _event, item_id=item.id: self._step_focus(item_id, -1))
+            tile.bind("<Right>", lambda _event, item_id=item.id: self._step_focus(item_id, 1))
         return tile
 
-    def _tile_minimum(self) -> int:
-        line = self.fonts["control"].metrics("linespace")
-        return max(AccessoryTile.THUMBNAIL + 32, round(line * 6.5))
-
-    def _layout_tiles(self) -> None:
-        width = self.choices_area.winfo_width()
-        if width <= 1:
-            return
-        gap = 10
-        layout_width = self._responsive_width(width)
-        columns = max(1, min(5, (layout_width + gap) // (self._tile_minimum() + gap)))
-        # Every tile carries half the gap on each side so columns stay equal.
-        tile_width = max(1, width // columns - gap)
-        selected = self.filter.get()
-        shown = tuple(slot for slot in ACCESSORY_SLOTS
-                      if selected in ("all", slot) and self._slot_items(slot))
-        key = (columns, tile_width, shown, self._visible_ids)
-        if key == self._layout_key:
-            return
-        self._layout_key = key
-        for slot in ACCESSORY_SLOTS:
-            section = self.sections[slot]
-            if slot not in shown:
-                section.pack_forget()
-                continue
-            if not section.winfo_manager():
-                section.pack(fill="x", before=self._next_packed_section(slot))
-            grid = self._section_grids[slot]
-            tiles = [self.none_tiles[slot], *(self.tiles[item.id] for item in self._slot_items(slot))]
-            for column in range(5):
-                grid.grid_columnconfigure(
-                    column, weight=1 if column < columns else 0,
-                    uniform="tiles" if column < columns else "", minsize=0,
-                )
-            for index, tile in enumerate(tiles):
-                row, column = divmod(index, columns)
-                tile.fit_width(tile_width)
-                tile.grid(row=row, column=column, sticky="nsew",
-                          padx=gap // 2, pady=(0 if row == 0 else gap, 0))
-
-    def _next_packed_section(self, slot: str) -> tk.Misc | None:
-        later = ACCESSORY_SLOTS[ACCESSORY_SLOTS.index(slot) + 1:]
-        return next((self.sections[name] for name in later if self.sections[name].winfo_manager()), None)
+    def _step_focus(self, item_id: str, step: int) -> str:
+        """Arrow keys walk a slot's tiles, paging the carousel as they go."""
+        tile = self.carousels[ACCESSORY_BY_ID[item_id].slot].neighbour(item_id, step)
+        if tile is not None:
+            tile.focus_set()
+        return "break"
 
     def _slot_items(self, slot: str) -> tuple[Accessory, ...]:
         return tuple(item for item in self._visible_items if item.slot == slot)
-
-    def _apply_filter(self) -> None:
-        self._on_content_change()
-        self._layout_tiles()
 
     # State -----------------------------------------------------------------
 
@@ -489,7 +523,7 @@ class WardrobeView(tk.Frame):
         return progress(item, self._metrics()), item.target
 
     def refresh_progress(self) -> None:
-        """Redraw locked tiles' meters from the latest activity totals."""
+        """Refresh locked tiles' progress (and open tooltips) from the latest totals."""
         self._refresh_status()
 
     def _refresh_status(self) -> None:
@@ -500,30 +534,15 @@ class WardrobeView(tk.Frame):
             else:
                 equipped = self.slots[item.slot].get() == item.id
                 tile.set_state("equipped" if equipped else "unlocked", is_new=item.id in self._new_ids)
-        for slot, tile in self.none_tiles.items():
-            tile.set_state("equipped" if self.slots[slot].get() == "none" else "unlocked")
-        for slot in ACCESSORY_SLOTS:
-            items = self._slot_items(slot)
-            earned = sum(item.id in self.unlocked for item in items)
-            self._section_counts[slot].set(f"{earned} of {len(items)} unlocked")
-        earned_total = sum(item.id in self.unlocked for item in self._visible_items)
-        self.tray_count.set(f"{earned_total} of {len(self._visible_items)} unlocked")
 
     def _activate_item(self, item_id: str) -> None:
         if item_id not in self.unlocked:
+            # The tooltip says what unlocks it; a click only ends the try-on.
             self._end_try_on()
-            self.on_achievement(item_id)
             return
         item = ACCESSORY_BY_ID[item_id]
-        if self.slots[item.slot].get() == item_id:
-            return
-        self.slots[item.slot].set(item_id)
-        self._choose()
-
-    def _choose_none(self, slot: str) -> None:
-        if self.slots[slot].get() == "none":
-            return
-        self.slots[slot].set("none")
+        worn = self.slots[item.slot].get() == item_id
+        self.slots[item.slot].set("none" if worn else item_id)
         self._choose()
 
     def _choose(self) -> None:
@@ -552,9 +571,8 @@ class WardrobeView(tk.Frame):
             self._cancel_restore()
             self._try_on_tile = tile
             outfit = {slot: variable.get() for slot, variable in self.slots.items()}
-            outfit[tile.slot] = tile.item_id or "none"
-            label = "No " + FILTER_LABELS[tile.slot].lower() if tile.item_id is None else tile.name
-            self._on_try_on(outfit, label)
+            outfit[tile.slot] = tile.item_id
+            self._on_try_on(outfit, tile.name)
         elif tile is self._try_on_tile and self._restore_after_id is None:
             self._restore_after_id = self.after(TRY_ON_RESTORE_MS, self._end_try_on)
 
@@ -574,11 +592,8 @@ class WardrobeView(tk.Frame):
     # Public ----------------------------------------------------------------
 
     def focus_item(self, item_id: str) -> AccessoryTile:
-        item = ACCESSORY_BY_ID[item_id]
-        if self.filter.get() not in ("all", item.slot):
-            self.filter.set("all")
-            self._apply_filter()
-        tile = self.tiles[item_id]
+        """Page the item's carousel to it and give its tile keyboard focus."""
+        tile = self.carousels[ACCESSORY_BY_ID[item_id].slot].show_item(item_id)
         tile.focus_set()
         return tile
 
@@ -593,15 +608,14 @@ class WardrobeView(tk.Frame):
         visible_ids = tuple(item.id for item in visible)
         for item in visible:
             self._tile_for(item)
-        for item_id in [item_id for item_id in self.tiles if item_id not in visible_ids]:
+        hidden = [item_id for item_id in self.tiles if item_id not in visible_ids]
+        for slot, carousel in self.carousels.items():
+            carousel.set_tiles([self.tiles[item.id] for item in self._slot_items(slot)])
+        for item_id in hidden:
             self.tiles.pop(item_id).destroy()
         if visible_ids != self._visible_ids:
             self._on_content_change()
         self._visible_ids = visible_ids
         if newly_unlocked:
             self._new_ids.update(item.id for item in newly_unlocked)
-            self.notice.set("New in your tray: " + ", ".join(item.name for item in newly_unlocked))
-            if not self.notice_label.winfo_manager():
-                self.notice_label.pack(fill="x", padx=20, pady=(0, 12), before=self.filter_bar)
         self._refresh_status()
-        self._layout_tiles()

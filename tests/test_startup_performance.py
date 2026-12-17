@@ -17,8 +17,10 @@ class StartupPerformanceTests(unittest.TestCase):
         started = perf_counter()
         try:
             with ExitStack() as stack:
-                counters = [stack.enter_context(patch.object(module, "load_frame", wraps=module.load_frame))
-                            for module in (settings_window, wardrobe_view)]
+                # The wardrobe draws its tiles from item art, not cat frames.
+                counters = [stack.enter_context(patch.object(module, name, wraps=getattr(module, name)))
+                            for module, name in ((settings_window, "load_frame"),
+                                                 (wardrobe_view, "item_art"))]
                 shell_started = perf_counter()
                 view = SettingsWindow(root, AppSettings(), lambda value: None,
                     icon_path=str(Path(__file__).resolve().parents[1] / 'assets' / 'cat-type.png'))

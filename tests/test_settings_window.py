@@ -595,12 +595,8 @@ class CompactShellTests(unittest.TestCase):
         for name in ("page_heading", "save_status_label", "retry_button", "close_button",
                      "update_status_label", "check_for_updates_button"):
             self.assertFalse(hasattr(view, name), name)
-        # "Mix it up" is kept for Task 6 but is not shown in this shell.
-        self.assertFalse(view.mix_it_up_button.winfo_manager())
-        view.active_page.set("Wardrobe")
-        view._switch_page()
-        settle_settings_window(view)
-        self.assertFalse(view.mix_it_up_button.winfo_manager())
+        # "Mix it up" lives on the rail cat's stage now (see test_wardrobe_integration).
+        self.assertFalse(hasattr(view, "mix_it_up_button"))
 
     def test_footer_shows_update_link_and_version(self):
         on_check = Mock()
