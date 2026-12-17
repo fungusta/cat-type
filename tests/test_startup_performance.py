@@ -27,9 +27,9 @@ class StartupPerformanceTests(unittest.TestCase):
             self.assertFalse(hasattr(view, 'wardrobe'))
             self.assertFalse(hasattr(view, 'achievements'))
             self.assertFalse(hasattr(view, 'metrics_page'))
-            self.assertFalse(hasattr(view, 'preview_canvas'))
+            self.assertFalse(hasattr(view, 'cat_style_menu'))
             root.update()
-            self.assertTrue(hasattr(view, 'preview_canvas'))
+            self.assertTrue(hasattr(view, 'cat_style_menu'))
             view.active_page.set('Metrics')
             view._switch_page()
             first = view.metrics_page
@@ -131,7 +131,7 @@ class StartupReviewRegressionTests(unittest.TestCase):
         self.view.active_page.set('Wardrobe')
         self.view._switch_page()
         self.root.update()
-        self.assertFalse(hasattr(self.view, 'preview_canvas'))
+        self.assertFalse(hasattr(self.view, 'cat_style_menu'))
         self.assertTrue(self.view.rail_preview.itemcget(self.view._rail_preview_image, 'image'))
         self.assertIsNotNone(self.view.wardrobe._preview_frame)
 
@@ -180,7 +180,7 @@ class StartupReviewRegressionTests(unittest.TestCase):
         self.assertTrue(self.view.window.winfo_viewable())
         self.assertTrue(self.view.rail_preview.winfo_viewable())
         self.assertEqual(self.view.active_page.get(), 'Metrics')
-        self.assertFalse(hasattr(self.view, 'preview_canvas'))
+        self.assertFalse(hasattr(self.view, 'cat_style_menu'))
 
     def test_alternate_wardrobe_uses_available_pose_during_partial_hydration(self):
         self.view.active_page.set('Metrics')

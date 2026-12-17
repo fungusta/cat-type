@@ -55,7 +55,7 @@ class Toggle(tk.Frame):
         parent: tk.Misc,
         *,
         variable: tk.BooleanVar,
-        title: str,
+        title: str = "",
         description: str = "",
         background: str,
         accent: str,
@@ -85,7 +85,8 @@ class Toggle(tk.Frame):
             justify="left",
             anchor="w",
         )
-        title_label.pack(anchor="w")
+        if title:
+            title_label.pack(anchor="w")
         if description:
             description_label = tk.Label(
                 copy,
@@ -114,8 +115,10 @@ class Toggle(tk.Frame):
             highlightthickness=0,
             cursor=BUTTON_CURSOR,
         )
-        self.switch.pack(side="right", padx=(12, 0))
-        copy.pack(side="left", fill="x", expand=True)
+        # A bare switch (no copy) sits in a row that carries its own label.
+        self.switch.pack(side="right", padx=(12, 0) if title or description else 0)
+        if title or description:
+            copy.pack(side="left", fill="x", expand=True)
 
         def wrap_copy(event: tk.Event[tk.Misc]) -> None:
             width = max(1, event.width)
@@ -246,6 +249,9 @@ class CatScale(tk.Canvas):
         self.variable.trace_add("write", self._on_variable_changed)
         self.after_idle(self._draw)
 
+    def set_width(self, width: int) -> None:
+        self.configure(width=max(1, int(width)))
+
     def _fraction(self) -> float:
         span = self.maximum - self.minimum
         if span <= 0:
@@ -330,6 +336,177 @@ class CatScale(tk.Canvas):
         self.command(str(self.variable.get()))
 
 
+class InfoTip(tk.Label):
+    """An ⓘ beside a setting's label that explains the setting on hover."""
+
+    DELAY_MS = 400
+    WRAP = 280
+
+    def __init__(self, parent: tk.Misc, text: str, *, palette: dict[str, str], font: object) -> None:
+        super().__init__(
+            parent, text="ⓘ", font=font, background=str(parent.cget("background")),
+            foreground=palette["muted"], takefocus=True,
+            highlightthickness=0, borderwidth=0, padx=0, pady=0,
+        )
+        self.text = text
+        self._palette = palette
+        self._font = font
+        self._after_id: str | None = None
+        self.popup: tk.Toplevel | None = None
+        self.bind("<Enter>", self._schedule, add="+")
+        self.bind("<Leave>", self._hide, add="+")
+        self.bind("<FocusIn>", self._show, add="+")
+        self.bind("<FocusOut>", self._hide, add="+")
+        self.bind("<Destroy>", self._hide, add="+")
+
+    def _schedule(self, _event: tk.Event[tk.Misc] | None = None) -> None:
+        self._cancel()
+        self._after_id = self.after(self.DELAY_MS, self._show)
+
+    def _cancel(self) -> None:
+        if self._after_id is not None:
+            try:
+                self.after_cancel(self._after_id)
+            except tk.TclError:
+                pass
+            self._after_id = None
+
+    def _show(self, _event: tk.Event[tk.Misc] | None = None) -> None:
+        self._after_id = None
+        if self.popup is not None or not self.winfo_exists():
+            return
+        popup = tk.Toplevel(self)
+        popup.overrideredirect(True)
+        popup.configure(background=self._palette["border"])
+        try:
+            popup.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        tk.Label(
+            popup, text=self.text, font=self._font, justify="left", anchor="w",
+            wraplength=self.WRAP, background=self._palette["card"],
+            foreground=self._palette["ink"], padx=10, pady=7,
+        ).pack(padx=1, pady=1)
+        popup.update_idletasks()
+        x = self.winfo_rootx() - 8
+        y = self.winfo_rooty() + self.winfo_height() + 6
+        x = max(4, min(x, self.winfo_screenwidth() - popup.winfo_reqwidth() - 4))
+        if y + popup.winfo_reqheight() > self.winfo_screenheight() - 4:
+            y = max(4, self.winfo_rooty() - popup.winfo_reqheight() - 6)
+        popup.geometry(f"+{x}+{y}")
+        self.popup = popup
+
+    def _hide(self, _event: tk.Event[tk.Misc] | None = None) -> None:
+        self._cancel()
+        if self.popup is not None:
+            try:
+                self.popup.destroy()
+            except tk.TclError:
+                pass
+            self.popup = None
+
+
+class SelectBox(tk.Canvas):
+    """A flat dropdown face that opens a menu of ``values`` for ``variable``."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        *,
+        variable: tk.StringVar,
+        values: tuple[str, ...],
+        palette: dict[str, str],
+        font: object,
+        width: int,
+        height: int,
+    ) -> None:
+        super().__init__(
+            parent, width=width, height=height, background=str(parent.cget("background")),
+            highlightthickness=0, borderwidth=0, takefocus=True, cursor=BUTTON_CURSOR,
+        )
+        self.variable = variable
+        self.values = tuple(values)
+        self._palette = palette
+        self._font = font
+        self._focused = False
+        self._size = (width, height)
+        self.bind("<ButtonRelease-1>", lambda _event: self.open_menu())
+        for sequence in ("<Return>", "<space>", "<Down>"):
+            self.bind(sequence, lambda _event: (self.open_menu(), "break")[1])
+        self.bind("<FocusIn>", lambda _event: self._set_focus(True), add="+")
+        self.bind("<FocusOut>", lambda _event: self._set_focus(False), add="+")
+        self._trace = variable.trace_add("write", lambda *_args: self._draw())
+        self.bind("<Destroy>", self._forget_trace, add="+")
+        self._draw()
+
+    def _forget_trace(self, event: tk.Event[tk.Misc]) -> None:
+        if event.widget is self:
+            try:
+                self.variable.trace_remove("write", self._trace)
+            except tk.TclError:
+                pass
+
+    def _set_focus(self, focused: bool) -> None:
+        self._focused = focused
+        self._draw()
+
+    def set_width(self, width: int) -> None:
+        self._size = (max(1, int(width)), self._size[1])
+        super().configure(width=self._size[0])
+        self._draw()
+
+    def set(self, value: str) -> None:
+        self.variable.set(value)
+
+    def get(self) -> str:
+        return self.variable.get()
+
+    def cget(self, key: str) -> object:
+        if key == "values":
+            return self.values
+        if key == "text":
+            return self.variable.get()
+        return super().cget(key)
+
+    def open_menu(self) -> None:
+        palette = self._palette
+        menu = tk.Menu(
+            self, tearoff=False, background=palette["card"], foreground=palette["ink"],
+            activebackground=palette["peach"], activeforeground=palette["ink"], font=self._font,
+        )
+        for value in self.values:
+            menu.add_radiobutton(label=value, variable=self.variable, value=value)
+        try:
+            menu.tk_popup(self.winfo_rootx(), self.winfo_rooty() + self.winfo_height())
+        finally:
+            menu.grab_release()
+
+    def _draw(self) -> None:
+        self.delete("all")
+        width, height = self._size
+        scale = 4
+        image = Image.new("RGB", (width * scale, height * scale), str(self.cget("background")))
+        ImageDraw.Draw(image).rounded_rectangle(
+            (0, 0, width * scale - 1, height * scale - 1), radius=8 * scale,
+            fill=self._palette["blush"],
+            outline=self._palette["ink"] if self._focused else self._palette["border"],
+            width=(2 if self._focused else 1) * scale,
+        )
+        image = image.resize((width, height), getattr(Image, "Resampling", Image).LANCZOS)
+        self._face = ImageTk.PhotoImage(image, master=self)
+        self.create_image(0, 0, anchor="nw", image=self._face)
+        face = tkfont.Font(self, font=self._font)
+        chevron = face.measure("▾") + 10
+        text = self.variable.get()
+        # Keep long labels on the face rather than under the chevron.
+        while len(text) > 1 and face.measure(text) > width - 10 - chevron:
+            text = text[:-2] + "…"
+        self.create_text(10, height // 2, anchor="w", text=text,
+                         fill=self._palette["ink"], font=self._font)
+        self.create_text(width - 10, height // 2, anchor="e", text="▾",
+                         fill=self._palette["muted"], font=self._font)
+
+
 
 
 class SettingsWindow:
@@ -390,7 +567,6 @@ class SettingsWindow:
             input_monitoring_request_attempted
         )
         self._on_request_input_monitoring = on_request_input_monitoring
-        self._privacy_details_visible = False
         self._saving = False
         self._save_failed = False
         self._save_after_id: str | None = None
@@ -939,8 +1115,9 @@ class SettingsWindow:
         self.columns = tk.Frame(self.page_host, background=self.BACKGROUND)
         self.columns.pack(fill="x")
         self.columns.grid_columnconfigure(0, weight=1)
-        self.settings_shelves: list[tk.Misc] = []
-        self.settings_shelf_titles: list[str] = []
+        self.settings_rows: list[tk.Frame] = []
+        self.settings_section_titles: list[str] = []
+        self._settings_built = False
 
         self._page_views: dict[str, tk.Misc] = {"Settings": self.columns}
         self._page_factories: dict[str, Callable[[], tk.Misc]] = {
@@ -969,14 +1146,12 @@ class SettingsWindow:
         self._shelves_after_id = None
         if self.active_page.get() != "Settings":
             return
-        if not hasattr(self, "_shelf_builders"):
-            self._shelf_builders = [self._build_appearance_card, self._build_behavior_card]
-        if self._shelf_builders:
-            self._shelf_builders.pop(0)(self.columns)
+        if not self._settings_built:
+            self._settings_built = True
+            self._build_settings_sections(self.columns)
             self._invalidate_scrollbar_reflow()
             self._display_preview()
-        callback = self._build_settings_shelves if self._shelf_builders else self._fit_hydrated_content
-        self._shelves_after_id = self.window.after(0, callback)
+        self._shelves_after_id = self.window.after(0, self._fit_hydrated_content)
 
     def _fit_hydrated_content(self) -> None:
         self._shelves_after_id = None
@@ -1221,7 +1396,7 @@ class SettingsWindow:
         if selected != "Settings":
             self._startup_fit_remaining = 0
         elif (self._startup_hydration_started and self._shelves_after_id is None
-              and getattr(self, "_shelf_builders", None) != []):
+              and not self._settings_built):
             self._shelves_after_id = self.window.after_idle(self._build_settings_shelves)
         self._refresh_page_buttons()
         for page in self._page_views.values():
@@ -1239,141 +1414,6 @@ class SettingsWindow:
 
     def _mix_wardrobe(self) -> None:
         self.wardrobe.mix_it_up()
-
-    def _open_placement_menu(self) -> None:
-        menu = tk.Menu(
-            self.window,
-            tearoff=False,
-            background=self.CARD,
-            foreground=self.INK,
-            activebackground=self.PEACH,
-            activeforeground=self.INK,
-            font=self.fonts["body"],
-        )
-        for label in PLACEMENT_LABELS:
-            menu.add_radiobutton(
-                label=label,
-                variable=self.placement,
-                value=label,
-            )
-        try:
-            menu.tk_popup(
-                self.placement_control.winfo_rootx(),
-                self.placement_control.winfo_rooty()
-                + self.placement_control.winfo_height(),
-            )
-        finally:
-            menu.grab_release()
-
-    def _build_companion_card(self, parent: tk.Frame) -> None:
-        card, content = self._card(parent, "Companion")
-        self.enabled_toggle = Toggle(
-            content,
-            variable=self.enabled,
-            title="Show my cat while I type",
-            background=self.CARD,
-            accent=self.ACCENT,
-            ink=self.INK,
-            title_font=self.fonts["control"],
-        )
-        self.enabled_toggle.pack(fill="x")
-        counter = tk.Frame(content, background=self.BLUSH)
-        counter.pack(fill="x", pady=(14, 0))
-        self.keystroke_count_title = tk.Label(
-            counter,
-            text="All-time keystrokes",
-            background=self.BLUSH,
-            foreground=self.MUTED,
-            font=self.fonts["small"],
-        )
-        self.keystroke_count_title.pack(
-            side="left",
-            padx=(12, 6),
-            pady=10,
-        )
-        tk.Label(
-            counter,
-            textvariable=self.keystroke_count_text,
-            background=self.BLUSH,
-            foreground=self.ACCENT_DARK,
-            font=self.fonts["section"],
-        ).pack(side="right", padx=(6, 12), pady=8)
-        self._divider(content).pack(fill="x", pady=13)
-        self.launch_at_startup_toggle = Toggle(
-            content,
-            variable=self.launch_at_startup,
-            title="Start Cat Type when I sign in",
-            background=self.CARD,
-            accent=self.ACCENT,
-            ink=self.INK,
-            title_font=self.fonts["control"],
-        )
-        self.launch_at_startup_toggle.pack(fill="x")
-        if self._requires_input_monitoring:
-            privacy = tk.Frame(content, background=self.CARD)
-            privacy.pack(fill="x")
-            self.privacy_details_button = RoundedAction(
-                privacy,
-                text="Privacy details",
-                command=self._toggle_privacy_details,
-                style=self.secondary_button_style,
-            )
-            self.privacy_details_button.pack(anchor="w")
-            self.privacy_explanation = tk.Label(
-                privacy,
-                text=(
-                    "Privacy: Cat Type observes key-press events and primary "
-                    "mouse clicks only to animate and position the cat and count "
-                    "aggregate activity. It keeps only the latest click position "
-                    "for up to eight seconds. It never stores key names, typed "
-                    "text, app names, or window titles, and it never sends usage "
-                    "data."
-                ),
-                background=self.CARD,
-                foreground=self.MUTED,
-                font=self.fonts["small"],
-                justify="left",
-                wraplength=330,
-            )
-            permission = tk.Frame(content, background=self.BLUSH)
-            permission.pack(fill="x", pady=(12, 0))
-            tk.Label(
-                permission,
-                textvariable=self.input_monitoring_status_text,
-                background=self.BLUSH,
-                foreground=self.INK,
-                font=self.fonts["small"],
-                justify="left",
-                wraplength=330,
-            ).pack(fill="x", padx=12, pady=(10, 4))
-            self.input_monitoring_button = RoundedAction(
-                permission,
-                command=self._handle_input_monitoring_action,
-                style=self.primary_button_style,
-            )
-            self.input_monitoring_button.pack(
-                anchor="e",
-                padx=12,
-                pady=(4, 10),
-            )
-            self.set_input_monitoring_status(
-                self._input_monitoring_granted,
-                request_attempted=self._input_monitoring_request_attempted,
-            )
-        card.pack(fill="x", pady=(0, 14))
-
-    def _toggle_privacy_details(self) -> None:
-        self._invalidate_scrollbar_reflow()
-        self._privacy_details_visible = not self._privacy_details_visible
-        if self._privacy_details_visible:
-            self.privacy_explanation.pack(fill="x", pady=(8, 0))
-            self.privacy_details_button.configure(text="Hide privacy details")
-        else:
-            self.privacy_explanation.pack_forget()
-            self.privacy_details_button.configure(text="Privacy details")
-        if self._scroll_sync_after_id is not None:
-            self.window.after_cancel(self._scroll_sync_after_id)
-        self._scroll_sync_after_id = self.window.after_idle(self._sync_scrollbar_visibility)
 
     def _handle_input_monitoring_action(self) -> None:
         if self._input_monitoring_granted:
@@ -1393,29 +1433,30 @@ class SettingsWindow:
         if not hasattr(self, "input_monitoring_button"):
             return
         if granted:
-            self.input_monitoring_status_text.set(
-                "Input Monitoring is on. Your cat can see you type."
-            )
-            self.input_monitoring_button.configure(
-                text="Input Monitoring On",
-                state="disabled",
-                style=self.secondary_button_style,
-            )
+            # Only the green badge remains once the permission is on.
+            self.input_monitoring_status_text.set("On")
+            self.input_monitoring_button.pack_forget()
+            self.input_monitoring_hint.pack_forget()
+            self.input_monitoring_badge.pack(side="right")
             return
-        self.input_monitoring_status_text.set(
+        hint = (
             "Waiting for Cat Type to be switched on in System Settings."
             if request_attempted
-            else "Your cat needs Input Monitoring to notice your typing."
+            else "Your cat needs this to notice your typing."
         )
+        self.input_monitoring_status_text.set(hint)
+        self.input_monitoring_hint.configure(text=hint)
+        self.input_monitoring_hint.pack(anchor="w", fill="x", pady=(2, 0))
+        self.input_monitoring_badge.pack_forget()
         self.input_monitoring_button.configure(
-            text="Show Setup Steps" if request_attempted else "Set Up Input Monitoring…",
+            text="Show Setup Steps" if request_attempted else "Set Up…",
             state=(
                 "normal"
                 if self._on_request_input_monitoring is not None
                 else "disabled"
             ),
-            style=self.primary_button_style,
         )
+        self.input_monitoring_button.pack(side="right")
 
     def _build_metrics_page(self, parent: tk.Frame) -> None:
         self.metrics_page = tk.Frame(parent, background=self.BACKGROUND)
@@ -2443,334 +2484,282 @@ class SettingsWindow:
         ):
             self._draw_metrics()
 
-    def _build_appearance_card(self, parent: tk.Frame) -> None:
-        self.cat_style_card, self.cat_style_content = self._card(
-            parent,
-            "Companion",
-        )
-        self.settings_shelves.append(self.cat_style_card)
-        self.settings_shelf_titles.append("Companion")
-        content = self.cat_style_content
-        # Keep the preview canvas as the rendering target for the animated cat,
-        # but let the persistent rail own the visible preview in the studio
-        # layout.
-        self.preview_canvas = tk.Canvas(
-            content,
-            width=250,
-            height=166,
-            background=self.PEACH,
-            highlightthickness=0,
-        )
-        self.preview_canvas.create_oval(
-            24,
-            132,
-            228,
-            160,
-            fill="#E7D78B",
-            outline="",
-        )
-        self.preview_canvas.create_text(
-            218,
-            24,
-            text="✦",
-            fill=self.ACCENT_DARK,
-            font=self.fonts["symbol"],
-        )
-        self.preview_canvas.create_text(
-            31,
-            45,
-            text="✦",
-            fill="#D9BE4E",
-            font=self.fonts["symbol"],
-        )
-        self._preview_image = self.preview_canvas.create_image(126, 84)
-        _, choices = self._setting_row(
-            content,
-            "Cat style",
-            "Choose the look that follows your outfit.",
-            first=True,
-        )
-        self.cat_style_control = choices
-        self.cat_style_buttons: dict[str, tk.Radiobutton] = {}
-        columns = 2
-        # Equal faces keep the style grid an even block instead of a ragged list.
-        choice_width = max(
-            self.fonts["control"].measure(label) for label in CAT_STYLE_LABELS
-        ) + (8 * 2) + 8
-        for index, label in enumerate(CAT_STYLE_LABELS):
-            button = RoundedChoice(
-                choices,
-                text=label,
-                variable=self.cat_style,
-                value=label,
-                indicatoron=False,
-                relief="flat",
-                borderwidth=0,
-                highlightthickness=2,
-                highlightbackground=self.BORDER,
-                highlightcolor=self.ACCENT,
-                background=self.BLUSH,
-                selectcolor=self.PEACH,
-                activebackground=self.PEACH,
-                activeforeground=self.INK,
-                foreground=self.INK,
-                font=self.fonts["control"],
-                padx=8,
-                pady=8,
-                cursor=BUTTON_CURSOR,
-                min_width=choice_width,
-            )
-            button.grid(
-                row=index // columns,
-                column=index % columns,
-                sticky="ew",
-                padx=(0 if index % columns == 0 else 4, 0),
-                pady=(0 if index < columns else 4, 0),
-            )
-            choices.grid_columnconfigure(index % columns, weight=1)
-            self.cat_style_buttons[label] = button
+    ROW_HEIGHT = 44
+    ROW_PADX = 14
+    PANEL_RADIUS = 12
+    # RoundedPanel draws its face 2px in from the canvas sides, 1px from the
+    # top and 4px from the bottom (room for its shadow). Content inset 6px
+    # keeps the rows' square corners inside the 12px rounded border; the
+    # first and last rows give back the white gap this leaves inside the
+    # border, so every row still reads as a 44px cell.
+    PANEL_PADDING = 6
+    PANEL_TOP_GAP = PANEL_PADDING - 2
+    PANEL_BOTTOM_GAP = PANEL_PADDING - 4
+    PANEL_SIDE_GAP = PANEL_PADDING - 3
+    SELECT_SIZE = (190, 30)
+    SELECT_MIN_WIDTH = 110
+    SLIDER_WIDTH = 150
+    SLIDER_MIN_WIDTH = 80
+    PRIVACY_TEXT = (
+        "Privacy: Cat Type observes key-press events and primary "
+        "mouse clicks only to animate and position the cat and count "
+        "aggregate activity. It keeps only the latest click position "
+        "for up to eight seconds. It never stores key names, typed "
+        "text, app names, or window titles, and it never sends usage "
+        "data."
+    )
 
-        choice_columns = 2
+    def _ui_scale(self) -> float:
+        """Tk's pixels-per-point relative to 96 DPI, never below 1."""
+        try:
+            points = float(self.window.tk.call("tk", "scaling"))
+        except (tk.TclError, ValueError):
+            return 1.0
+        return max(1.0, points * 72 / 96)
 
-        def reflow_choices(_event: tk.Event[tk.Misc]) -> None:
-            nonlocal choice_columns
-            buttons = list(self.cat_style_buttons.values())
-            two_column_width = (
-                max(button._natural_size[0] for button in buttons[::2])
-                + max(button._natural_size[0] for button in buttons[1::2]) + 8
-            )
-            available = max(1, content.winfo_width())
-            count = 2 if available >= two_column_width else 1
-            for index, button in enumerate(buttons):
-                button.fit_width(
-                    max(1, available - 4) if count == 1 else button._natural_size[0]
-                )
-                if count != choice_columns:
-                    button.grid_configure(
-                        row=index // count, column=index % count,
-                        padx=(4 if count == 2 and index % 2 else 0, 0),
-                        pady=(0 if index < count else 4, 0),
-                    )
-            if count != choice_columns:
-                choices.grid_columnconfigure(1, weight=1 if count == 2 else 0)
-                choice_columns = count
+    def _scaled(self, pixels: int) -> int:
+        return round(pixels * self._ui_scale())
 
-        content.bind("<Configure>", reflow_choices, add="+")
-        self.cat_style.trace_add(
-            "write",
-            lambda *_args: self._refresh_cat_style_buttons(),
-        )
-        self._refresh_cat_style_buttons()
+    def _section(self, parent: tk.Misc, title: str) -> tk.Frame:
+        """Pack a quiet uppercase heading and a white rounded panel under it.
 
-        _, placement_controls = self._setting_row(
-            content,
-            "Favorite spot",
-            "Where your typing companion settles in.",
+        Returns the panel's content frame, which rows are packed into.
+        """
+        heading = title.upper()
+        first = not any(child.winfo_manager() for child in parent.winfo_children())
+        # Tk has no letter-spacing; hair spaces open the caps up slightly.
+        tk.Label(
+            parent, text="\u200a".join(heading), background=self.BACKGROUND,
+            foreground=self.MUTED, font=self.fonts["tiny"], anchor="w",
+            borderwidth=0, padx=0, pady=0,
+        ).pack(fill="x", padx=4, pady=(2 if first else 12, 6))
+        panel = RoundedPanel(
+            parent, background=self.BACKGROUND, fill=self.CARD, border=self.BORDER,
+            radius=self.PANEL_RADIUS, padding=self.PANEL_PADDING,
         )
-        placement_control = RoundedAction(
-            placement_controls,
-            text=self.placement.get(),
-            command=self._open_placement_menu,
-            style=self.secondary_button_style,
-            cursor=BUTTON_CURSOR,
-            takefocus=True,
-        )
-        placement_control.pack(side="right")
-        self.placement_control = placement_control
-        content.bind(
-            "<Configure>",
-            lambda event: placement_control.fit_width(event.width),
-            add="+",
-        )
-        self.placement.trace_add(
-            "write",
-            lambda *_args: self.placement_control.configure(
-                text=self.placement.get()
-            ),
-        )
-        self._slider(
-            content,
-            "Preview scale",
-            self.size_percent,
-            60,
-            175,
-            lambda value: f"{round(float(value))}%",
-            helper="Set how large your cat looks.",
-            shelf_row=True,
-        )
-        self._slider(
-            content,
-            "Hang around",
-            self.hold_seconds,
-            0.5,
-            5.0,
-            lambda value: f"{float(value):.1f}s",
-            helper="How long the cat stays after typing.",
-            shelf_row=True,
-        )
-        self._slider(
-            content,
-            "Soft fade",
-            self.fade_seconds,
-            0.0,
-            1.5,
-            lambda value: f"{float(value):.1f}s",
-            helper="Let the cat fade away gently.",
-            shelf_row=True,
-        )
-        self.cat_style_card.pack(fill="x", pady=(0, 14))
+        panel.pack(fill="x")
+        return panel.content
 
-    def _build_behavior_card(self, parent: tk.Frame) -> None:
-        card, content = self._card(parent, "Behavior")
-        self.enabled_toggle = Toggle(
-            content,
-            variable=self.enabled,
-            title="Show my cat while I type",
-            description="Keep the companion visible as you work.",
-            background=self.CARD,
-            accent=self.ACCENT,
-            ink=self.INK,
-            title_font=self.fonts["control"],
-            description_font=self.fonts["small"],
+    def _row_frame(self, panel: tk.Frame) -> tk.Frame:
+        if panel.winfo_children():
+            self._divider(panel).pack(fill="x")
+        row = tk.Frame(panel, background=self.CARD)
+        row.pack(fill="x")
+        return row
+
+    def _row_label(self, parent: tk.Misc, label: str, tip: str | None) -> tk.Frame:
+        copy = tk.Frame(parent, background=self.CARD)
+        tk.Label(copy, text=label, background=self.CARD, foreground=self.INK,
+                 font=self.fonts["body"], borderwidth=0, padx=0, pady=0).pack(side="left")
+        if tip:
+            InfoTip(copy, tip, palette=self._reward_palette(),
+                    font=self.fonts["small"]).pack(side="left", padx=(6, 0))
+        return copy
+
+    def _row(self, panel: tk.Frame, label: str, tip: str | None = None) -> tk.Frame:
+        """Pack a fixed-height labelled row; return its right-aligned control frame."""
+        row = self._row_frame(panel)
+        row.configure(height=self._scaled(self.ROW_HEIGHT))
+        row.pack_propagate(False)
+        controls = tk.Frame(row, background=self.CARD)
+        copy = self._row_label(row, label, tip)
+        row._cat_parts = (copy, controls)  # type: ignore[attr-defined]
+        row._cat_layout = None  # type: ignore[attr-defined]
+        self.settings_rows.append(row)
+        row.bind("<Configure>", lambda _event: self._layout_row(row), add="+")
+        self._layout_row(row)
+        return controls
+
+    def _row_cell_gaps(self, row: tk.Frame) -> tuple[int, int]:
+        """The panel's inner gap above and below ``row`` that its cell absorbs."""
+        siblings = row.master.winfo_children()
+        return (self.PANEL_TOP_GAP if siblings[0] is row else 0,
+                self.PANEL_BOTTOM_GAP if siblings[-1] is row else 0)
+
+    @staticmethod
+    def _packed_width(widgets: list[tk.Misc]) -> int:
+        total = 0
+        for widget in widgets:
+            padx = widget.pack_info().get("padx", 0) if widget.winfo_manager() == "pack" else 0
+            pads = padx if isinstance(padx, tuple) else (padx, padx)
+            total += widget.winfo_reqwidth() + sum(int(pad) for pad in pads)
+        return total
+
+    def _layout_row(self, row: tk.Frame) -> None:
+        """Keep a row's label and controls side by side while they fit.
+
+        A slider or dropdown gives up width first; when even its minimum
+        does not fit (large text in a narrow window), the controls drop
+        below the label so neither is clipped.
+        """
+        copy, controls = row._cat_parts  # type: ignore[attr-defined]
+        padx = self._scaled(self.ROW_PADX) - self.PANEL_SIDE_GAP
+        top, bottom = self._row_cell_gaps(row)
+        width = row.winfo_width()
+        flex = getattr(controls, "_cat_flex", None)
+        children = controls.winfo_children()
+        fixed = self._packed_width([child for child in children if flex is None or child is not flex[0]])
+        text = copy.winfo_children()[0]
+        tip_width = sum(child.winfo_reqwidth() + 6 for child in copy.winfo_children()[1:])
+        # Measured unwrapped, so wrapping a stacked label cannot flip the layout back.
+        label_width = int(text.tk.call("font", "measure", text.cget("font"), text.cget("text"))) + tip_width
+        stacked = False
+        if width > 1:
+            room = width - padx * 2 - 8 - label_width - fixed
+            stacked = room < (flex[2] if flex else 0)
+            if flex is not None:
+                widget, base, minimum = flex
+                available = width - padx * 2 - fixed if stacked else room
+                target = max(1, min(base, max(minimum, available)))
+                if int(widget.cget("width")) != target:
+                    widget.set_width(target)
+        wrap = max(1, width - padx * 2 - tip_width) if stacked else 0
+        if int(float(str(text.cget("wraplength")))) != wrap:
+            text.configure(wraplength=wrap, justify="left")
+        layout = (stacked, top, bottom)
+        if layout != row._cat_layout:  # type: ignore[attr-defined]
+            row._cat_layout = layout  # type: ignore[attr-defined]
+            copy.pack_forget()
+            controls.pack_forget()
+            if stacked:
+                row.pack_propagate(True)
+                copy.pack(side="top", anchor="w", padx=padx, pady=(max(0, 8 - top), 4))
+                controls.pack(side="top", anchor="e", padx=padx, pady=(0, max(0, 8 - bottom)))
+            else:
+                row.pack_propagate(False)
+                # Centre on the whole 44px cell, gaps inside the border included.
+                controls.pack(side="right", padx=(8, padx), pady=(bottom, top))
+                copy.pack(side="left", padx=(padx, 0), pady=(bottom, top))
+        if not stacked:
+            needed = max(copy.winfo_reqheight(), controls.winfo_reqheight())
+            height = max(self._scaled(self.ROW_HEIGHT) - top - bottom, needed + top + bottom + 2)
+            if int(row.cget("height")) != height:
+                row.configure(height=height)
+
+    def _fit_rows(self) -> None:
+        """Lay rows out again now that each panel's first and last rows are known."""
+        for row in self.settings_rows:
+            self._layout_row(row)
+
+    def _toggle_control(self, controls: tk.Frame, variable: tk.BooleanVar) -> Toggle:
+        toggle = Toggle(controls, variable=variable, background=self.CARD, accent=self.ACCENT,
+                        ink=self.INK, title_font=self.fonts["control"])
+        toggle.pack(side="right")
+        return toggle
+
+    def _select_control(self, controls: tk.Frame, variable: tk.StringVar,
+                        values: tuple[str, ...]) -> SelectBox:
+        palette = {**self._reward_palette(), "blush": self.BLUSH}
+        font = self.fonts["body"]
+        # 190px, or wider when large text needs it for the longest choice.
+        needed = max(font.measure(value) for value in values) + font.measure("▾") + 34
+        width = max(self.SELECT_SIZE[0], needed)
+        height = max(self._scaled(self.SELECT_SIZE[1]), font.metrics("linespace") + 10)
+        select = SelectBox(controls, variable=variable, values=values, palette=palette,
+                           font=font, width=width, height=height)
+        select.pack(side="right")
+        controls._cat_flex = (select, width, min(width, self.SELECT_MIN_WIDTH))  # type: ignore[attr-defined]
+        return select
+
+    def _slider(
+        self,
+        controls: tk.Frame,
+        variable: tk.Variable,
+        minimum: float,
+        maximum: float,
+        formatter: Callable[[str], str],
+    ) -> CatScale:
+        value_label = tk.Label(
+            controls, text="", width=5, anchor="e", background=self.CARD,
+            foreground=self.MUTED, font=self.fonts["body"], borderwidth=0, padx=0, pady=0,
         )
-        self.enabled_toggle.pack(fill="x")
-        self._divider(content, color="#F1ECE7").pack(fill="x", pady=10)
-        self.animations_toggle = Toggle(
-            content,
-            variable=self.animations,
-            title="Animate my cat",
-            description="Blinks, stomps, and item effects like dragon fire.",
-            background=self.CARD,
-            accent=self.ACCENT,
-            ink=self.INK,
-            title_font=self.fonts["control"],
-            description_font=self.fonts["small"],
+        value_label.pack(side="right")
+        scale = CatScale(
+            controls, variable=variable, minimum=minimum, maximum=maximum,
+            command=lambda value: value_label.configure(text=formatter(value)),
+            background=self.CARD, trough=self.TRACK, accent=self.ACCENT,
+            accent_dark=self.ACCENT_DARK,
         )
-        self.animations_toggle.pack(fill="x")
-        self._divider(content, color="#F1ECE7").pack(fill="x", pady=10)
-        self.launch_at_startup_toggle = Toggle(
-            content,
-            variable=self.launch_at_startup,
-            title="Start Cat Type when I sign in",
-            description="Have the companion ready when your day starts.",
-            background=self.CARD,
-            accent=self.ACCENT,
-            ink=self.INK,
-            title_font=self.fonts["control"],
-            description_font=self.fonts["small"],
-        )
-        self.launch_at_startup_toggle.pack(fill="x")
+        scale.configure(width=self.SLIDER_WIDTH)
+        scale.pack(side="right", padx=(0, 8))
+        value_label.configure(text=formatter(str(variable.get())))
+        controls._cat_flex = (scale, self.SLIDER_WIDTH, self.SLIDER_MIN_WIDTH)  # type: ignore[attr-defined]
+        return scale
+
+    def _build_settings_sections(self, parent: tk.Frame) -> None:
+        def section(title: str) -> tk.Frame:
+            self.settings_section_titles.append(title)
+            return self._section(parent, title)
+
+        companion = section("COMPANION")
+        self.enabled_toggle = self._toggle_control(
+            self._row(companion, "Show my cat while I type",
+                      "Keep the companion visible as you work."), self.enabled)
+        self.animations_toggle = self._toggle_control(
+            self._row(companion, "Animate my cat",
+                      "Blinks, stomps, and item effects like dragon fire."), self.animations)
+        self.launch_at_startup_toggle = self._toggle_control(
+            self._row(companion, "Start Cat Type when I sign in",
+                      "Have the companion ready when your day starts."), self.launch_at_startup)
         if self._requires_input_monitoring:
-            privacy = tk.Frame(content, background=self.CARD)
-            privacy.pack(fill="x", pady=(10, 0))
-            self.privacy_details_button = RoundedAction(
-                privacy,
-                text="Privacy details",
-                command=self._toggle_privacy_details,
-                style=self.secondary_button_style,
-            )
-            self.privacy_details_button.pack(anchor="w")
-            self.privacy_explanation = tk.Label(
-                privacy,
-                text=(
-                    "Privacy: Cat Type observes key-press events and primary "
-                    "mouse clicks only to animate and position the cat and count "
-                    "aggregate activity. It keeps only the latest click position "
-                    "for up to eight seconds. It never stores key names, typed "
-                    "text, app names, or window titles, and it never sends usage "
-                    "data."
-                ),
-                background=self.CARD,
-                foreground=self.MUTED,
-                font=self.fonts["small"],
-                justify="left",
-                wraplength=330,
-            )
-            permission = tk.Frame(content, background=self.BLUSH)
-            permission.pack(fill="x", pady=(12, 0))
-            permission_status = tk.Label(
-                permission,
-                textvariable=self.input_monitoring_status_text,
-                background=self.BLUSH,
-                foreground=self.INK,
-                font=self.fonts["small"],
-                justify="left",
-                wraplength=330,
-            )
-            permission_status.pack(fill="x", padx=12, pady=(10, 4))
-            self.input_monitoring_button = RoundedAction(
-                permission,
-                command=self._handle_input_monitoring_action,
-                style=self.primary_button_style,
-            )
-            self.input_monitoring_button.pack(anchor="e", padx=12, pady=(4, 10))
+            self._build_input_monitoring_row(companion)
 
-            def fit_privacy(event: tk.Event[tk.Misc]) -> None:
-                self.privacy_details_button.fit_width(event.width)
-                wrap = max(1, event.width - 4)
-                if abs(int(float(str(self.privacy_explanation.cget("wraplength")))) - wrap) > 1:
-                    self.privacy_explanation.configure(wraplength=wrap)
+        appearance = section("APPEARANCE")
+        self.cat_style_menu = self._select_control(
+            self._row(appearance, "Cat style", "Choose the look that follows your outfit."),
+            self.cat_style, tuple(CAT_STYLE_LABELS))
+        self.placement_control = self._select_control(
+            self._row(appearance, "Favorite spot", "Where your typing companion settles in."),
+            self.placement, tuple(PLACEMENT_LABELS))
+        self.size_scale = self._slider(
+            self._row(appearance, "Cat size", "Set how large your cat looks."),
+            self.size_percent, 60, 175, lambda value: f"{round(float(value))}%")
 
-            def fit_permission(event: tk.Event[tk.Misc]) -> None:
-                width = max(1, event.width - 24)
-                self.input_monitoring_button.fit_width(width)
-                wrap = max(1, width - 4)
-                if abs(int(float(str(permission_status.cget("wraplength")))) - wrap) > 1:
-                    permission_status.configure(wraplength=wrap)
+        timing = section("TIMING")
+        self.hold_scale = self._slider(
+            self._row(timing, "Hang around", "How long the cat stays after typing."),
+            self.hold_seconds, 0.5, 5.0, lambda value: f"{float(value):.1f}s")
+        self.fade_scale = self._slider(
+            self._row(timing, "Soft fade", "Let the cat fade away gently."),
+            self.fade_seconds, 0.0, 1.5, lambda value: f"{float(value):.1f}s")
+        self._fit_rows()
 
-            privacy.bind("<Configure>", fit_privacy)
-            permission.bind("<Configure>", fit_permission)
-            self.set_input_monitoring_status(
-                self._input_monitoring_granted,
-                request_attempted=self._input_monitoring_request_attempted,
-            )
-        card.pack(fill="x", pady=(0, 14))
-        self.settings_shelves.append(card)
-        self.settings_shelf_titles.append("Behavior")
-
-    def _refresh_cat_style_buttons(self) -> None:
-        selected = self.cat_style.get()
-        for label, button in self.cat_style_buttons.items():
-            is_selected = label == selected
-            button.configure(
-                background=self.ACCENT if is_selected else self.CARD,
-                selectcolor=self.ACCENT if is_selected else self.CARD,
-                foreground=self.INK,
-                highlightbackground=self.FOCUS if is_selected else self.BORDER,
-            )
-
-    def _build_size_card(self, parent: tk.Frame) -> None:
-        card, content = self._card(parent, "Cat size")
-        self._slider(
-            content,
-            "Preview scale",
-            self.size_percent,
-            60,
-            175,
-            lambda value: f"{round(float(value))}%",
+    def _build_input_monitoring_row(self, panel: tk.Frame) -> None:
+        """A taller row: label and hint on the left, Set Up… or On on the right."""
+        row = self._row_frame(panel)
+        padx = self._scaled(self.ROW_PADX) - self.PANEL_SIDE_GAP
+        controls = tk.Frame(row, background=self.CARD)
+        controls.pack(side="right", padx=(8, padx))
+        copy = tk.Frame(row, background=self.CARD)
+        # 8px above and below the copy, counting the panel's own inner gap
+        # when this row closes the panel.
+        copy.pack(side="left", fill="x", expand=True, padx=(padx, 0),
+                  pady=(8, 8 - self.PANEL_BOTTOM_GAP))
+        self._row_label(copy, "Input Monitoring", self.PRIVACY_TEXT).pack(anchor="w")
+        self.input_monitoring_hint = tk.Label(
+            copy, text="", background=self.CARD, foreground=self.MUTED,
+            font=self.fonts["small"], justify="left", anchor="w",
+            borderwidth=0, padx=0, pady=0,
         )
-        card.pack(fill="x", pady=(0, 14))
+        self.input_monitoring_button = RoundedAction(
+            controls, text="Set Up…", command=self._handle_input_monitoring_action,
+            style=self.primary_button_style,
+        )
+        self.input_monitoring_badge = RoundedBadge(
+            controls, text="On", font=self.fonts["control"],
+            fill="#E4F3E4", foreground="#2F6B33",
+        )
 
-    def _build_timing_card(self, parent: tk.Frame) -> None:
-        card, content = self._card(parent, "Timing")
-        self._slider(
-            content,
-            "Hang around",
-            self.hold_seconds,
-            0.5,
-            5.0,
-            lambda value: f"{float(value):.1f}s",
+        def wrap_hint(event: tk.Event[tk.Misc]) -> None:
+            wrap = max(1, event.width - 4)
+            if abs(int(float(str(self.input_monitoring_hint.cget("wraplength")))) - wrap) > 1:
+                self.input_monitoring_hint.configure(wraplength=wrap)
+
+        copy.bind("<Configure>", wrap_hint, add="+")
+        self.set_input_monitoring_status(
+            self._input_monitoring_granted,
+            request_attempted=self._input_monitoring_request_attempted,
         )
-        self._slider(
-            content,
-            "Soft fade",
-            self.fade_seconds,
-            0.0,
-            1.5,
-            lambda value: f"{float(value):.1f}s",
-            top_padding=18,
-        )
-        card.pack(fill="x", pady=(0, 14))
 
     def _build_footer(self, body: tk.Frame) -> tk.Frame:
         footer = tk.Frame(body, background=self.BACKGROUND)
@@ -2911,134 +2900,6 @@ class SettingsWindow:
     def _divider(self, parent: tk.Misc, *, color: str | None = None) -> tk.Frame:
         return tk.Frame(parent, background=color or self.BORDER, height=1)
 
-    def _field_label(self, parent: tk.Misc, text: str) -> tk.Label:
-        return tk.Label(
-            parent,
-            text=text,
-            background=self.CARD,
-            foreground=self.INK,
-            font=self.fonts["control"],
-        )
-
-    def _setting_copy(
-        self,
-        parent: tk.Misc,
-        label: str,
-        helper: str,
-    ) -> tk.Frame:
-        copy = tk.Frame(parent, background=self.CARD)
-        self._field_label(copy, label).pack(anchor="w")
-        tk.Label(
-            copy,
-            text=helper,
-            background=self.CARD,
-            foreground=self.MUTED,
-            font=self.fonts["small"],
-            justify="left",
-            anchor="w",
-            wraplength=220,
-        ).pack(anchor="w", pady=(2, 0))
-        return copy
-
-    def _setting_row(
-        self,
-        parent: tk.Misc,
-        label: str,
-        helper: str,
-        *,
-        first: bool = False,
-    ) -> tuple[tk.Frame, tk.Frame]:
-        if not first:
-            self._divider(parent, color="#F1ECE7").pack(fill="x", pady=10)
-        row = tk.Frame(parent, background=self.CARD)
-        row.pack(fill="x")
-        copy = self._setting_copy(row, label, helper)
-        controls = tk.Frame(row, background=self.CARD)
-        row.grid_columnconfigure(0, weight=1)
-        copy.grid(row=0, column=0, sticky="w")
-        controls.grid(row=0, column=1, sticky="e", padx=(16, 0))
-
-        def reflow(_event: tk.Event[tk.Misc]) -> None:
-            wrap = max(1, min(220, row.winfo_width() - 4))
-            for label_widget in copy.winfo_children():
-                current_wrap = int(float(str(label_widget.cget("wraplength"))))
-                if abs(current_wrap - wrap) > 1:
-                    label_widget.configure(wraplength=wrap)
-            stacked = row.winfo_width() < (
-                copy.winfo_reqwidth() + controls.winfo_reqwidth() + 16
-            )
-            position = (1, 0) if stacked else (0, 1)
-            current = controls.grid_info()
-            if (int(current["row"]), int(current["column"])) != position:
-                controls.grid_configure(
-                    row=position[0], column=position[1],
-                    sticky="w" if stacked else "e",
-                    padx=0 if stacked else (16, 0),
-                    pady=(8, 0) if stacked else 0,
-                )
-
-        row.bind("<Configure>", reflow)
-        controls.bind("<Configure>", reflow)
-        return row, controls
-
-    def _slider(
-        self,
-        parent: tk.Misc,
-        label: str,
-        variable: tk.Variable,
-        minimum: float,
-        maximum: float,
-        formatter: Callable[[str], str],
-        top_padding: int = 0,
-        helper: str | None = None,
-        shelf_row: bool = False,
-    ) -> None:
-        if shelf_row:
-            row, controls = self._setting_row(parent, label, helper or "")
-        else:
-            row = tk.Frame(parent, background=self.CARD)
-            row.pack(fill="x", pady=(top_padding, 0))
-            controls = row
-        if helper and not shelf_row:
-            self._setting_copy(row, label, helper).pack(
-                side="left",
-                fill="x",
-                expand=True,
-            )
-        elif not shelf_row:
-            self._field_label(row, label).pack(side="left")
-        value_label = RoundedBadge(
-            controls,
-            text="",
-            font=self.fonts["control"],
-            fill=self.CHIP,
-        )
-        value_label.pack(side="right")
-        if not hasattr(self, "_slider_value_badges"):
-            self._slider_value_badges: list[RoundedBadge] = []
-        self._slider_value_badges.append(value_label)
-
-        def update(value: str) -> None:
-            value_label.configure(text=formatter(value))
-
-        scale = CatScale(
-            controls if shelf_row else parent,
-            variable=variable,
-            minimum=minimum,
-            maximum=maximum,
-            command=update,
-            background=self.CARD,
-            trough=self.TRACK,
-            accent=self.ACCENT,
-            accent_dark=self.ACCENT_DARK,
-        )
-        if shelf_row:
-            scale.configure(width=130)
-            scale.pack(side="right", padx=(0, 10))
-        else:
-            scale.pack(fill="x", pady=(9, 0))
-        update(str(variable.get()))
-
     def _on_content_configure(
         self,
         _event: tk.Event[tk.Misc],
@@ -3047,7 +2908,7 @@ class SettingsWindow:
         if bounds is not None:
             self.scroll_canvas.configure(scrollregion=bounds)
         self._sync_scrollbar_visibility()
-        if self._startup_fit_remaining and hasattr(self, "_shelf_builders") and not self._shelf_builders:
+        if self._startup_fit_remaining and getattr(self, "_settings_built", False):
             self._startup_fit_remaining -= 1
             self._fit_hydrated_content()
 
@@ -3306,8 +3167,6 @@ class SettingsWindow:
             frames = self._preview_frames[self._preview_variant]
         frame = frames.get(pose, frames.get("idle"))
         if frame is not None:
-            if hasattr(self, "preview_canvas"):
-                self.preview_canvas.itemconfigure(self._preview_image, image=frame)
             if hasattr(self, "wardrobe"):
                 self.wardrobe.set_preview(frame)
         rail_frames = self._rail_preview_frames.get(self._preview_variant, {})
