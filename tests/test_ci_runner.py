@@ -218,8 +218,37 @@ class ModuleIsolationTests(unittest.TestCase):
         result, output = self.run_main({
             'test_meet_a': rendezvous.format(me='a', other='b'),
             'test_meet_b': rendezvous.format(me='b', other='a'),
-        }, workers=2)
+        }, workers=3)
         self.assertEqual(result, 0, output)
+
+    def test_window_modules_take_turns(self):
+        # Windows in parallel processes steal keyboard focus from each other
+        # and crashed Tk on a shared Xvfb display, so GUI modules run singly.
+        overlap_check = (
+            'import os, pathlib, time, tkinter, unittest\n'
+            'class Turn(unittest.TestCase):\n'
+            ' def test_turn(self):\n'
+            '  here = pathlib.Path(os.environ["PYTHONPATH"])\n'
+            '  (here / "{me}.running").touch()\n'
+            '  try:\n'
+            '   deadline = time.monotonic() + 1.5\n'
+            '   while time.monotonic() < deadline:\n'
+            '    self.assertFalse((here / "{other}.running").exists(), "window modules overlapped")\n'
+            '    time.sleep(.02)\n'
+            '  finally:\n'
+            '   (here / "{me}.running").unlink()\n'
+        )
+        result, output = self.run_main({
+            'test_window_a': overlap_check.format(me='a', other='b'),
+            'test_window_b': overlap_check.format(me='b', other='a'),
+        }, workers=4)
+        self.assertEqual(result, 0, output)
+
+    def test_gui_detection_reads_the_module_source(self):
+        self.assertTrue(run_ci_tests._uses_gui('tests.test_wardrobe'))
+        self.assertTrue(run_ci_tests._uses_gui('tests.test_macos_secure_input'))
+        self.assertFalse(run_ci_tests._uses_gui('tests.test_download_report'))
+        self.assertFalse(run_ci_tests._uses_gui('tests.test_no_such_module'))
 
     def test_a_hung_module_is_named_and_does_not_sink_the_others(self):
         result, output = self.run_main({

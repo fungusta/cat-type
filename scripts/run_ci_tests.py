@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import io
 import os
+from pathlib import Path
 import queue
 import re
 import signal
@@ -306,6 +307,32 @@ def _failure_details(output: str) -> list[str]:
     return failures
 
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+# Source that opens windows, directly or through the app's own modules.
+_GUI_SOURCE = re.compile(
+    r"tkinter|\bTk\(|Toplevel|focus_|"
+    r"^\s*(?:from|import)\s+(?:cat_type|achievements_view|wardrobe_view|"
+    r"settings_window|window_chrome|ui_surfaces|permission_guide|update_prompt)\b",
+    re.MULTILINE,
+)
+
+
+def _module_source(module: str) -> str | None:
+    relative = Path(*module.split(".")).with_suffix(".py")
+    roots = [PROJECT_ROOT, *filter(None, os.environ.get("PYTHONPATH", "").split(os.pathsep))]
+    for root in roots:
+        path = Path(root) / relative
+        if path.is_file():
+            return path.read_text(encoding="utf-8", errors="replace")
+    return None
+
+
+def _uses_gui(module: str) -> bool:
+    """Whether a test module may open windows, so must not share the screen."""
+    source = _module_source(module)
+    return source is not None and bool(_GUI_SOURCE.search(source))
+
+
 def _worker_count() -> int:
     configured = os.environ.get("CI_TEST_WORKERS", "").strip()
     if configured:
@@ -359,10 +386,23 @@ def main() -> int:
                     )
         return module, returncode, elapsed
 
+    # Window modules take turns in one lane: in parallel their windows steal
+    # keyboard focus from each other, and Tk crashed on a shared Xvfb display.
+    # Everything else shares the remaining lanes alongside them.
+    gui = [module for module in modules if _uses_gui(module)]
+    other = [module for module in modules if module not in gui]
     workers = _worker_count()
-    print(f"Running {len(modules)} test modules, {workers} at a time", flush=True)
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(run_module, modules))
+    print(
+        f"Running {len(modules)} test modules: {len(gui)} with windows one at "
+        f"a time, the rest {max(1, workers - 1)} at a time",
+        flush=True,
+    )
+    with ThreadPoolExecutor(max_workers=1) as gui_pool, ThreadPoolExecutor(
+        max_workers=max(1, workers - 1)
+    ) as other_pool:
+        futures = {module: gui_pool.submit(run_module, module) for module in gui}
+        futures.update({module: other_pool.submit(run_module, module) for module in other})
+        results = [futures[module].result() for module in modules]
 
     print("Slowest test modules:", flush=True)
     for module, _, elapsed in sorted(results, key=lambda result: -result[2])[:8]:
