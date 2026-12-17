@@ -13,10 +13,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
 from app_version import APP_VERSION, IS_BETA_BUILD
+from auto_update import UpdateUiState
 from cat_settings import CAT_VARIANTS, AppSettings, SettingsStore
 from settings_window import CatScale, SettingsWindow
 from usage_metrics import UsageMetrics
-from ui_surfaces import RoundedAction, RoundedBadge, pill_border, soft_pill_radius
+from ui_surfaces import BUTTON_ACCENT, RoundedAction, RoundedBadge, pill_border, soft_pill_radius
 
 
 class SettingsWindowSizingTests(unittest.TestCase):
@@ -1733,6 +1734,49 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         macos_window.window.update_idletasks()
 
         self.assertEqual(macos_window.privacy_explanation.winfo_manager(), "")
+
+    def test_update_state_drives_button_label_style_and_state(self) -> None:
+        cases = [
+            (UpdateUiState("idle", "Cat Type is up to date."), "Check for updates", "normal", False),
+            (UpdateUiState("checking", "Checking for updates…"), "Check for updates", "disabled", False),
+            (UpdateUiState("available", "Cat Type 1.1.0 is available.", "1.1.0"), "Update to 1.1.0", "normal", True),
+            (UpdateUiState("downloading", "Downloading update… 42%", "1.1.0"), "Updating…", "disabled", False),
+            (UpdateUiState("ready", "Cat Type 1.1.0 is ready. Restart to finish updating.", "1.1.0"), "Restart to update", "normal", True),
+            (UpdateUiState("idle", "Cat Type is up to date."), "Check for updates", "normal", False),
+        ]
+        button = self.settings_window.check_for_updates_button
+        for state, label, enabled, accent in cases:
+            with self.subTest(phase=state.phase, label=label):
+                self.settings_window.set_update_state(state)
+
+                self.assertEqual(self.settings_window.update_status_text.get(), state.status)
+                self.assertEqual(button.cget("text"), label)
+                self.assertEqual(str(button.cget("state")), enabled)
+                self.assertEqual(button._fill == BUTTON_ACCENT, accent)
+
+        self.settings_window.set_update_state(
+            UpdateUiState("available", "Cat Type 1.1.0 is available.", "1.1.0")
+        )
+        button.invoke()
+        self.on_check_for_updates.assert_called_once_with()
+
+    def test_update_state_given_at_construction_is_shown(self) -> None:
+        view = SettingsWindow(
+            self.root,
+            AppSettings(),
+            Mock(),
+            on_check_for_updates=Mock(),
+            update_state=UpdateUiState(
+                "ready", "Cat Type 1.1.0 is ready. Restart to finish updating.", "1.1.0"
+            ),
+        )
+        self.addCleanup(view.close)
+
+        self.assertEqual(view.check_for_updates_button.cget("text"), "Restart to update")
+        self.assertEqual(
+            view.update_status_text.get(),
+            "Cat Type 1.1.0 is ready. Restart to finish updating.",
+        )
 
     def test_update_status_changes_live_and_disables_button_while_checking(
         self,

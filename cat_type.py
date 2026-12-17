@@ -2265,10 +2265,7 @@ class CatTypeApp:
             settings_window is not None
             and settings_window.window.winfo_exists()
         ):
-            settings_window.set_update_status(
-                state.status,
-                checking=state.phase in {"checking", "downloading"},
-            )
+            settings_window.set_update_state(state)
         tray_icon = getattr(self, "_tray_icon", None)
         if tray_icon is not None:
             try:
@@ -3553,6 +3550,7 @@ class CatTypeApp:
                 "_update_status",
                 "Ready to check for updates.",
             ),
+            update_state=getattr(self, "update_ui_state", None),
             on_close=self._return_to_macos_background_policy,
             requires_input_monitoring=requires_input_monitoring,
             input_monitoring_granted=input_monitoring_granted,
@@ -3569,11 +3567,6 @@ class CatTypeApp:
         )
         getattr(self, "_unseen_achievements", set()).clear()
         self._update_tray_monitoring_status()
-        if getattr(self, "_update_worker_active", False):
-            self._settings_window.set_update_status(
-                self._update_status,
-                checking=True,
-            )
 
     def _return_to_macos_background_policy(self) -> None:
         guide = getattr(self, "_permission_guide", None)

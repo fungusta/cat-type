@@ -289,14 +289,14 @@ class UpdateControllerTests(unittest.TestCase):
 
         app.check_for_updates(manual=True)
 
-        settings.set_update_status.assert_called_once_with(
-            "Checking for updates…", checking=True
+        settings.set_update_state.assert_called_once_with(
+            UpdateUiState("checking", "Checking for updates…")
         )
-        settings.set_update_status.reset_mock()
+        settings.set_update_state.reset_mock()
         app._drain_update_events()
 
-        settings.set_update_status.assert_called_with(
-            "Cat Type is up to date.", checking=False
+        settings.set_update_state.assert_called_with(
+            UpdateUiState("idle", "Cat Type is up to date.")
         )
 
     def test_state_changes_refresh_the_tray_menu(self) -> None:
@@ -490,7 +490,7 @@ class UpdateFlowTests(unittest.TestCase):
             app.download_update()
             app._drain_update_events()
 
-        statuses = [call.args[0] for call in settings.set_update_status.call_args_list]
+        statuses = [call.args[0].status for call in settings.set_update_state.call_args_list]
         self.assertEqual(
             statuses,
             [

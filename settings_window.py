@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw, ImageTk
 
 from app_version import APP_VERSION, IS_BETA_BUILD
 from achievements_view import AchievementsView
+from auto_update import UpdateUiState
 from cat_artwork import load_frame
 from cat_settings import CAT_VARIANTS, AppSettings
 from usage_metrics import UsageMetrics
@@ -374,6 +375,7 @@ class SettingsWindow:
         on_check_for_updates: Callable[[], None] | None = None,
         on_open_release_page: Callable[[], None] | None = None,
         update_status: str = "",
+        update_state: UpdateUiState | None = None,
         on_close: Callable[[], None] | None = None,
         requires_input_monitoring: bool = False,
         input_monitoring_granted: bool | None = None,
@@ -479,7 +481,11 @@ class SettingsWindow:
         self._metrics_partial_index: int | None = None
         self._metrics_plot_bounds = (0, 0, 0, 0)
         self._update_checking = False
-        self.update_status_text = tk.StringVar(value=update_status)
+        # Applied to the Updates card when it is built.
+        self._update_state: UpdateUiState | None = update_state
+        self.update_status_text = tk.StringVar(
+            value=update_status if update_state is None else update_state.status
+        )
         self.input_monitoring_status_text = tk.StringVar(value="")
         self.save_status = tk.StringVar(value="")
 
@@ -3059,7 +3065,10 @@ class SettingsWindow:
             takefocus=True,
         )
         self.check_for_updates_button.grid(row=0, column=0, sticky="w")
-        self.set_update_status(self.update_status_text.get(), self._update_checking)
+        if self._update_state is not None:
+            self.set_update_state(self._update_state)
+        else:
+            self.set_update_status(self.update_status_text.get(), self._update_checking)
         self.open_release_page_button = RoundedAction(
             update_actions,
             text="Open release page",
@@ -3888,6 +3897,32 @@ class SettingsWindow:
         if not newly_unlocked:
             return
         self.update_achievements(self.unlocked_accessories, newly_unlocked)
+
+    def set_update_state(self, state: UpdateUiState) -> None:
+        """Show the update phase: Check for updates, Update or Restart."""
+        self._update_state = state
+        self.set_update_status(
+            state.status, checking=state.phase in {"checking", "downloading"}
+        )
+        button = getattr(self, "check_for_updates_button", None)
+        if button is None:
+            return
+        if state.phase == "available":
+            label = f"Update to {state.version}"
+        elif state.phase == "downloading":
+            label = "Updating…"
+        elif state.phase == "ready":
+            label = "Restart to update"
+        else:
+            label = "Check for updates"
+        button.configure(
+            text=label,
+            style=(
+                self.primary_button_style
+                if state.phase in {"available", "ready"}
+                else self.secondary_button_style
+            ),
+        )
 
     def set_update_status(self, text: str, checking: bool = False) -> None:
         self._invalidate_scrollbar_reflow()
