@@ -148,9 +148,9 @@ class StartupReviewRegressionTests(unittest.TestCase):
     def test_update_checking_state_survives_deferred_controls(self):
         self.view.set_update_status('Checking...', checking=True)
         self.root.update()
-        self.assertEqual(self.view.check_for_updates_button.cget('state'), 'disabled')
+        self.assertEqual(self.view.footer_update_link.cget('state'), 'disabled')
         self.view.set_update_status('Ready', checking=False)
-        self.assertEqual(self.view.check_for_updates_button.cget('state'), 'normal')
+        self.assertEqual(self.view.footer_update_link.cget('state'), 'normal')
 
     def test_outfit_refresh_renders_each_variant_pose_only_once(self):
         self.root.update()

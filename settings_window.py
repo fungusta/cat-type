@@ -28,7 +28,6 @@ from ui_surfaces import (
     Tween,
     badge_image,
     blend,
-    pill_border,
 )
 from window_chrome import ThemedTitleBar, NativeWindowChrome
 
@@ -349,9 +348,9 @@ class SettingsWindow:
     SCROLL_THUMB = "#D8CFC6"
     TRACK = "#ECE5DE"
     CHIP = "#F5F0EA"
-    PREFERRED_WIDTH = 920
-    PREFERRED_HEIGHT = 800
-    MIN_WIDTH = 700
+    PREFERRED_WIDTH = 720
+    PREFERRED_HEIGHT = 600
+    MIN_WIDTH = 640
     MIN_HEIGHT = 480
     SCREEN_HORIZONTAL_MARGIN = 40
     SCREEN_VERTICAL_MARGIN = 80
@@ -947,46 +946,6 @@ class SettingsWindow:
         self.page_switcher.content.bind("<Configure>", self._fit_rail_stage, add="+")
 
         self.columns = tk.Frame(self.page_host, background=self.BACKGROUND)
-        self.page_heading = tk.Frame(self.page_host, background=self.BACKGROUND)
-        self.page_heading.pack(fill="x", pady=(0, 12))
-        self.page_heading_text = tk.StringVar(value=self.active_page.get())
-        self.page_heading_label = tk.Label(
-            self.page_heading,
-            textvariable=self.page_heading_text,
-            background=self.BACKGROUND,
-            foreground=self.INK,
-            font=self.fonts["display_compact"],
-            anchor="w",
-            justify="left",
-        )
-        self.page_heading_label.grid(row=0, column=0, sticky="w")
-        self.page_heading.grid_columnconfigure(0, weight=1)
-        self.page_heading_actions = tk.Frame(self.page_heading, background=self.BACKGROUND)
-        self.page_heading_actions.grid_columnconfigure(0, weight=1)
-        self.page_heading.bind("<Configure>", self._reflow_page_heading)
-        self.save_status_surface = RoundedPanel(
-            self.page_heading_actions,
-            background=self.BACKGROUND,
-            fill=self.ACCENT,
-            border=pill_border(self.ACCENT),
-            # The label is a plain rectangle on the face: a softer corner and
-            # an 8px inset keep its corners inside the curve, so the pill
-            # edge stays smooth instead of showing the label's square corners.
-            radius=10,
-            padding=8,
-        )
-        self.save_status_label = tk.Label(
-            self.save_status_surface.content,
-            textvariable=self.save_status,
-            background=self.ACCENT,
-            foreground=self.INK,
-            font=self.fonts["control"],
-            anchor="center",
-            justify="center",
-        )
-        self.save_status_label.pack(fill="both", expand=True)
-        self.save_status.trace_add("write", self._refresh_save_status_surface)
-        self._refresh_save_status_surface()
         self.columns.pack(fill="x")
         self.columns.grid_columnconfigure(0, weight=1)
         self.settings_shelves: list[tk.Misc] = []
@@ -998,15 +957,15 @@ class SettingsWindow:
             "Wardrobe": self._create_wardrobe_page,
             "Achievements": self._create_achievements_page,
         }
+        # Kept unshown until the Wardrobe gives "Mix it up" a home of its own.
         self.mix_it_up_button = RoundedAction(
-            self.page_heading_actions,
+            self.page_host,
             text="Mix it up",
             command=self._mix_wardrobe,
             style=self.primary_button_style,
             cursor=BUTTON_CURSOR,
             takefocus=True,
         )
-        self._refresh_page_heading_actions()
         self._refresh_usage_metrics()
 
     def _start_hydration(self, _event: tk.Event[tk.Misc]) -> None:
@@ -1021,7 +980,7 @@ class SettingsWindow:
         if self.active_page.get() != "Settings":
             return
         if not hasattr(self, "_shelf_builders"):
-            self._shelf_builders = [self._build_appearance_card, self._build_behavior_card, self._build_updates_card]
+            self._shelf_builders = [self._build_appearance_card, self._build_behavior_card]
         if self._shelf_builders:
             self._shelf_builders.pop(0)(self.columns)
             self._invalidate_scrollbar_reflow()
@@ -1392,11 +1351,8 @@ class SettingsWindow:
         if selected != "Settings":
             self._startup_fit_remaining = 0
         elif (self._startup_hydration_started and self._shelves_after_id is None
-              and not hasattr(self, "check_for_updates_button")):
+              and getattr(self, "_shelf_builders", None) != []):
             self._shelves_after_id = self.window.after_idle(self._build_settings_shelves)
-        if hasattr(self, "page_heading_text"):
-            self.page_heading_text.set(selected)
-        self._refresh_page_heading_actions()
         if selected == "Achievements":
             self._achievements_unread = False
             self._new_achievement_ids.clear()
@@ -1444,64 +1400,6 @@ class SettingsWindow:
             )
         finally:
             menu.grab_release()
-
-    def _refresh_page_heading_actions(self) -> None:
-        if not hasattr(self, "mix_it_up_button"):
-            return
-        if self.active_page.get() == "Wardrobe":
-            if not self.mix_it_up_button.winfo_manager():
-                self.mix_it_up_button.grid(row=0, column=0, sticky="w")
-        else:
-            self.mix_it_up_button.grid_remove()
-        self._reflow_page_heading()
-
-    def _reflow_page_heading(self, _event: tk.Event[tk.Misc] | None = None) -> None:
-        width = self.page_heading.winfo_width()
-        title = self.page_heading_text.get()
-        status = self.save_status.get()
-        has_mix = self.active_page.get() == "Wardrobe" and hasattr(self, "mix_it_up_button")
-        layout = (width, title, status, has_mix)
-        if width <= 1 or layout == getattr(self, "_page_heading_layout", None):
-            return
-        self._page_heading_layout = layout
-        title_width = self.fonts["display_compact"].measure(title) + 4
-        mix_width = 0
-        if has_mix:
-            button = self.mix_it_up_button
-            mix_width = max(68, tkfont.Font(button, font=button._font).measure(button.cget("text")) + 24)
-            button.fit_width(width)
-        status_width = 0
-        if status:
-            padding = self.save_status_surface._padding * 2 + 14
-            natural_width = self.fonts["control"].measure(status) + 4 + padding
-            status_width = min(width, natural_width)
-            # Wrap only when the heading is narrower than the message; a wrap
-            # length below the text's own width splits even "Saved!".
-            wrap = 0 if natural_width <= width else max(1, status_width - padding - 4)
-            self.save_status_label.configure(wraplength=wrap)
-            self.save_status_surface.configure(width=status_width)
-            self.save_status_surface.grid(row=0, column=1, sticky="e")
-        action_width = mix_width + status_width + (12 if has_mix and status else 0)
-        stacked = title_width + action_width + 16 > width
-        self.page_heading_label.configure(wraplength=max(1, width - 8 if stacked else width - action_width - 20))
-        self.page_heading_label.grid_configure(columnspan=2 if stacked else 1)
-        if not action_width:
-            self.page_heading_actions.grid_remove()
-        else:
-            self.page_heading_actions.grid(
-                row=1 if stacked else 0, column=0 if stacked else 1,
-                columnspan=2 if stacked else 1, sticky="ew" if stacked else "e",
-                padx=0 if stacked else (16, 0), pady=(8, 0) if stacked else 0,
-            )
-            separate_status = bool(has_mix and status and action_width > width)
-            if status:
-                self.save_status_surface.grid_configure(
-                    row=1 if separate_status else 0, column=0 if separate_status else 1,
-                    columnspan=2 if separate_status else 1,
-                    sticky="w" if separate_status else "e",
-                    padx=0 if separate_status or not has_mix else (12, 0),
-                    pady=(8, 0) if separate_status else 0,
-                )
 
     def _show_achievement(self, accessory_id: str) -> None:
         self.active_page.set("Achievements")
@@ -3046,75 +2944,6 @@ class SettingsWindow:
         )
         card.pack(fill="x", pady=(0, 14))
 
-    def _build_updates_card(self, parent: tk.Frame) -> None:
-        card, content = self._card(parent, "Updates")
-        self.update_version_label = tk.Label(
-            content,
-            text=f"Version {APP_VERSION}" + (" · Beta" if IS_BETA_BUILD else ""),
-            background=self.CARD,
-            foreground=self.INK,
-            font=self.fonts["control"],
-        )
-        self.update_version_label.pack(anchor="w")
-        self.update_status_label = tk.Label(
-            content,
-            textvariable=self.update_status_text,
-            background=self.CARD,
-            foreground=self.MUTED,
-            font=self.fonts["small"],
-            justify="left",
-            anchor="w",
-            wraplength=1,
-        )
-        self.update_status_label.pack(anchor="w", fill="x", pady=(5, 10))
-        content.bind("<Configure>", self._on_update_card_configure, add="+")
-        update_actions = tk.Frame(content, background=self.CARD)
-        update_actions.pack(fill="x")
-        self.check_for_updates_button = RoundedAction(
-            update_actions,
-            text="Check for updates",
-            command=self._on_check_for_updates,
-            state="normal" if self._on_check_for_updates else "disabled",
-            style=self.secondary_button_style,
-            cursor="arrow",
-            takefocus=True,
-        )
-        self.check_for_updates_button.grid(row=0, column=0, sticky="w")
-        self.set_update_status(self.update_status_text.get(), self._update_checking)
-        self.open_release_page_button = RoundedAction(
-            update_actions,
-            text="Open release page",
-            command=self._on_open_release_page,
-            state="normal" if self._on_open_release_page else "disabled",
-            style=self.secondary_button_style,
-            cursor="arrow",
-            takefocus=True,
-        )
-        self.open_release_page_button.grid(row=0, column=1, sticky="w", padx=(8, 0))
-
-        def reflow_update_actions(event: tk.Event[tk.Misc]) -> None:
-            buttons = (self.check_for_updates_button, self.open_release_page_button)
-            natural_widths = [
-                max(68, tkfont.Font(button, font=button._font).measure(button.cget("text")) + 24)
-                for button in buttons
-            ]
-            stacked = sum(natural_widths) + 8 > event.width
-            for button in buttons:
-                button.fit_width(event.width)
-            position = (1, 0) if stacked else (0, 1)
-            current = self.open_release_page_button.grid_info()
-            if (int(current["row"]), int(current["column"])) != position:
-                self.open_release_page_button.grid_configure(
-                    row=position[0], column=position[1],
-                    padx=0 if stacked else (8, 0),
-                    pady=(8, 0) if stacked else 0,
-                )
-
-        content.bind("<Configure>", reflow_update_actions, add="+")
-        card.pack(fill="x", pady=(0, 14))
-        self.settings_shelves.append(card)
-        self.settings_shelf_titles.append("Updates")
-
     def _build_footer(self, body: tk.Frame) -> tk.Frame:
         footer = tk.Frame(body, background=self.BACKGROUND)
         footer.pack(
@@ -3123,42 +2952,89 @@ class SettingsWindow:
             padx=28,
             pady=self.FOOTER_VERTICAL_PADDING,
         )
-        self.footer_buttons = tk.Frame(
+        # Packed right to left: the release link (when offered) sits at the
+        # far right, then the version, then the update check.
+        self.footer_release_link = RoundedAction(
             footer,
+            text="Open release page",
+            command=self._on_open_release_page,
+            link=True,
+            link_color=self.ACCENT_DARK,
+            font=self.fonts["small"],
+            cursor=BUTTON_CURSOR,
+            takefocus=True,
+        )
+        self.footer_version_label = tk.Label(
+            footer,
+            text=f"· v{APP_VERSION}" + (" · Beta" if IS_BETA_BUILD else ""),
             background=self.BACKGROUND,
+            foreground=self.MUTED,
+            font=self.fonts["small"],
         )
-        self.footer_buttons.pack(side="right")
-        self.retry_button = RoundedAction(
-            self.footer_buttons,
-            text="Retry",
-            command=self._retry_save,
-            state="disabled",
-            style=self.secondary_button_style,
-            cursor="arrow",
+        self.footer_version_label.pack(side="right")
+        self.footer_update_link = RoundedAction(
+            footer,
+            text="Check for updates",
+            command=self._on_check_for_updates,
+            link=True,
+            link_color=self.ACCENT_DARK,
+            font=self.fonts["small"],
+            cursor=BUTTON_CURSOR,
             takefocus=True,
         )
-        self.close_button = RoundedAction(
-            self.footer_buttons,
-            text="Close",
-            command=self.close,
-            style=self.primary_button_style,
-            cursor="arrow",
-            takefocus=True,
-        )
-        self.close_button.pack(side="left")
+        self.footer_update_link.pack(side="right", padx=(0, 4))
+        footer.bind("<Configure>", self._fit_footer_links, add="+")
+        self._refresh_update_footer()
         return footer
 
-    def _retry_save(self) -> None:
-        self._save()
+    def _fit_footer_links(self, _event: tk.Event[tk.Misc] | None = None) -> None:
+        footer = self.footer_update_link.master
+        width = footer.winfo_width()
+        if width <= 1:
+            return
+        used = self.footer_version_label.winfo_reqwidth() + 4
+        if self.footer_release_link.winfo_manager():
+            self.footer_release_link.fit_width(width // 2)
+            used += self.footer_release_link.winfo_reqwidth() + 4
+        self.footer_update_link.fit_width(max(1, width - used))
 
-    def _set_retry_visible(self, visible: bool) -> None:
-        if visible:
-            if not self.retry_button.winfo_manager():
-                self.retry_button.pack(side="left", padx=(0, 8))
-            self.retry_button.configure(state="normal")
-        else:
-            self.retry_button.pack_forget()
-            self.retry_button.configure(state="disabled")
+    # A status that names a newer version (or where to download it) offers
+    # a release; the footer then links to the release page.
+    _RELEASE_STATUS_MARKERS = ("is available", "Download it from")
+    FOOTER_STATUS_MAX_CHARS = 48
+
+    @classmethod
+    def _footer_update_text(cls, status: str) -> str:
+        status = " ".join(status.split())
+        if not status or status.startswith("Ready to check"):
+            return "Check for updates"
+        sentence = status.split(". ", 1)[0]
+        if sentence != status:
+            sentence += "."
+        if len(sentence) > cls.FOOTER_STATUS_MAX_CHARS:
+            sentence = sentence[: cls.FOOTER_STATUS_MAX_CHARS - 1].rstrip() + "…"
+        return sentence
+
+    def _refresh_update_footer(self) -> None:
+        if not hasattr(self, "footer_update_link"):
+            return
+        status = self.update_status_text.get()
+        checking = self._update_checking
+        self.footer_update_link.configure(
+            text=self._footer_update_text(status),
+            state="disabled" if checking or self._on_check_for_updates is None else "normal",
+        )
+        offers_release = (
+            not checking
+            and self._on_open_release_page is not None
+            and any(marker in status for marker in self._RELEASE_STATUS_MARKERS)
+        )
+        if offers_release and not self.footer_release_link.winfo_manager():
+            self.footer_release_link.pack(side="right", padx=(4, 0),
+                                          before=self.footer_version_label)
+        elif not offers_release and self.footer_release_link.winfo_manager():
+            self.footer_release_link.pack_forget()
+        self._fit_footer_links()
 
     def _card(
         self,
@@ -3421,21 +3297,6 @@ class SettingsWindow:
             self.scrollbar.pack_forget()
             self.scroll_canvas.yview_moveto(0)
 
-    def _on_update_card_configure(
-        self,
-        event: tk.Event[tk.Misc],
-    ) -> None:
-        # A label's requested width adds its own padding to the wrapped text.
-        label = self.update_status_label
-        inset = 2 * sum(int(float(str(label.cget(option))))
-                        for option in ("padx", "borderwidth", "highlightthickness"))
-        wraplength = max(1, event.width - inset)
-        current_wraplength = int(
-            float(self.update_status_label.cget("wraplength"))
-        )
-        if abs(current_wraplength - wraplength) > 1:
-            self.update_status_label.configure(wraplength=wraplength)
-
     @staticmethod
     def _wheel_scroll_units(event: tk.Event[tk.Misc]) -> int:
         delta = int(getattr(event, "delta", 0) or 0)
@@ -3656,8 +3517,6 @@ class SettingsWindow:
             and not self._save_failed
         ):
             self._clear_save_feedback()
-            if hasattr(self, "retry_button"):
-                self._set_retry_visible(False)
             return
         self.save_status.set("Saving changes…")
         self._save_after_id = self.window.after(200, self._save)
@@ -3670,20 +3529,19 @@ class SettingsWindow:
             self._save_after_id = None
         settings = self._settings_from_controls()
         if settings == self._last_saved_settings and not self._save_failed:
-            if hasattr(self, "retry_button"):
-                self._set_retry_visible(False)
             return True
         self._saving = True
         try:
             self._on_save(settings)
-        except OSError:
+        except OSError as error:
+            # Saving is silent; a failure is only logged, and the next change
+            # or closing the window tries again.
+            print(f"Cat Type: couldn't save settings: {error}", file=sys.stderr)
             if self._save_feedback_after_id is not None:
                 self.window.after_cancel(self._save_feedback_after_id)
                 self._save_feedback_after_id = None
             self._save_failed = True
             self.save_status.set("Couldn't save this change. Try again.")
-            if hasattr(self, "retry_button"):
-                self._set_retry_visible(True)
             return False
         else:
             # Applying settings can update controls, e.g. when macOS denies
@@ -3696,8 +3554,6 @@ class SettingsWindow:
             self._save_feedback_after_id = self.window.after(
                 1600, self._clear_save_feedback
             )
-            if hasattr(self, "retry_button"):
-                self._set_retry_visible(False)
             return True
         finally:
             self._saving = False
@@ -3707,27 +3563,6 @@ class SettingsWindow:
             self.window.after_cancel(self._save_feedback_after_id)
             self._save_feedback_after_id = None
         self.save_status.set("")
-
-    def _refresh_save_status_surface(self, *_args: object) -> None:
-        self._invalidate_scrollbar_reflow()
-        text = self.save_status.get()
-        if not text:
-            self.save_status_surface.grid_remove()
-            self._reflow_page_heading()
-            return
-        is_success = text == "Saved!"
-        fill = self.ACCENT if is_success else self.BLUSH
-        border = pill_border(fill) if is_success else self.BORDER
-        self.save_status_surface._fill = fill
-        self.save_status_surface._border = border
-        self.save_status_surface.content.configure(background=fill)
-        self.save_status_label.configure(
-            background=fill,
-            foreground=self.INK,
-        )
-        self.save_status_label.update_idletasks()
-        self._reflow_page_heading()
-        self.save_status_surface._draw()
 
     def _save_from_shortcut(self, _event: tk.Event[tk.Misc]) -> str:
         self._save()
@@ -3915,15 +3750,7 @@ class SettingsWindow:
         self._invalidate_scrollbar_reflow()
         self.update_status_text.set(text)
         self._update_checking = checking
-        if not hasattr(self, "check_for_updates_button"):
-            return
-        state = (
-            "disabled"
-            if checking or self._on_check_for_updates is None
-            else "normal"
-        )
-        self.check_for_updates_button.configure(state=state)
-        self.check_for_updates_button.configure(cursor="arrow")
+        self._refresh_update_footer()
 
     def close(self) -> None:
         if (self._save_after_id is not None or self._save_failed) and not self._save():

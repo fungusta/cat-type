@@ -30,6 +30,26 @@ class SoftPillTests(unittest.TestCase):
         self.root.update()
         self.assertGreaterEqual(action.winfo_reqwidth(), 1)
 
+    def test_link_action_draws_only_its_text_and_underlines_on_hover(self):
+        link = RoundedAction(self.root, text="Check for updates", command=lambda: None,
+                             link=True, link_color="#AA5500")
+        self.assertEqual([link.type(item) for item in link.find_all()], ["text"])
+        self.assertFalse(link._link_face.cget("underline"))
+        link._hovered = True
+        link._draw()
+        self.assertTrue(link._link_face.cget("underline"))
+        self.assertEqual(link.itemcget(link.find_all()[0], "fill"), "#AA5500")
+
+    def test_link_action_wraps_inside_a_narrow_width(self):
+        link = RoundedAction(self.root, text="Cat Type 9.9.9 is available.",
+                             command=lambda: None, link=True)
+        natural_height = link.winfo_reqheight()
+        link.fit_width(40)
+        self.assertEqual(link.winfo_reqwidth(), 40)
+        self.assertGreater(link.winfo_reqheight(), natural_height)
+        link.fit_width(1000)
+        self.assertEqual(link.winfo_reqheight(), natural_height)
+
 
 class ShelfFaceTests(unittest.TestCase):
     def setUp(self):

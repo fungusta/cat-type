@@ -717,6 +717,10 @@ class RoundedAction(tk.Canvas):
         self._command = kwargs.pop("command", None)
         self._state = str(kwargs.pop("state", "normal"))
         style = str(kwargs.pop("style", ""))
+        # ``link=True`` draws only the label, as a quiet text link that
+        # underlines while hovered or focused, instead of a soft pill.
+        self._link = bool(kwargs.pop("link", False))
+        self._link_color = str(kwargs.pop("link_color", BUTTON_INK))
         self._accent = BUTTON_ACCENT
         self._ink = BUTTON_INK
         self._muted = BUTTON_MUTED
@@ -728,9 +732,7 @@ class RoundedAction(tk.Canvas):
         self._focused = False
         self._hovered = False
         self._hover = Tween(self, lambda _value: self._draw())
-        face = tkfont.Font(parent, font=self._font)
-        self._width = max(68, face.measure(self._text) + 24)
-        self._height = max(34, face.metrics("linespace") + 18)
+        self._width, self._height = self._natural_size(parent)
         self._max_width: int | None = None
         self._wrap_width = 0
         super().__init__(
@@ -753,6 +755,12 @@ class RoundedAction(tk.Canvas):
         self.bind("<Return>", self._activate)
         self.bind("<space>", self._activate)
         self._draw()
+
+    def _natural_size(self, widget: tk.Misc | None = None) -> tuple[int, int]:
+        face = tkfont.Font(widget if widget is not None else self, font=self._font)
+        if self._link:
+            return face.measure(self._text) + 4, face.metrics("linespace") + 6
+        return max(68, face.measure(self._text) + 24), max(34, face.metrics("linespace") + 18)
 
     def _focus_changed(self, focused: bool) -> None:
         self._focused = focused
@@ -786,6 +794,24 @@ class RoundedAction(tk.Canvas):
 
     def fit_width(self, width: int) -> None:
         """Fit and wrap button text within the available width."""
+        if self._link:
+            # A link wraps onto extra lines rather than spilling past its width.
+            self._max_width = max(1, width)
+            natural_width, natural_height = self._natural_size()
+            if natural_width <= self._max_width:
+                new_width, new_height, wrap_width = natural_width, natural_height, 0
+            else:
+                wrap_width = max(1, self._max_width - 4)
+                measure = tk.Label(self, text=self._text, font=self._font,
+                                   wraplength=wrap_width, justify="center")
+                new_width = self._max_width
+                new_height = measure.winfo_reqheight() + 4
+                measure.destroy()
+            if (new_width, new_height, wrap_width) != (self._width, self._height, self._wrap_width):
+                self._width, self._height, self._wrap_width = new_width, new_height, wrap_width
+                super().configure(width=new_width, height=new_height)
+                self._draw()
+            return
         self._max_width = max(1, width)
         face = tkfont.Font(self, font=self._font)
         natural_width = max(68, face.measure(self._text) + 24)
@@ -807,6 +833,17 @@ class RoundedAction(tk.Canvas):
     def _draw(self) -> None:
         self.delete("all")
         width, height = self._width, self._height
+        if self._link:
+            face = tkfont.Font(self, font=self._font)
+            active = self._state != "disabled" and (self._hovered or self._focused)
+            face.configure(underline=active)
+            self._link_face = face
+            self.create_text(
+                width // 2, height // 2, text=self._text, font=face,
+                width=self._wrap_width, justify="center",
+                fill=self._link_color if self._state != "disabled" else self._muted,
+            )
+            return
         hover = getattr(self, "_hover", None)
         lift = hover.value if hover is not None else 0.0
         fill = self._fill if self._fill == self._accent else blend(self._fill, BUTTON_HOVER, lift)
@@ -857,8 +894,10 @@ class RoundedAction(tk.Canvas):
         redraw = False
         if "text" in kwargs:
             self._text = str(kwargs.pop("text"))
-            face = tkfont.Font(self, font=self._font)
-            self._width = max(68, face.measure(self._text) + 24)
+            self._width, natural_height = self._natural_size()
+            if self._link:
+                self._height, self._wrap_width = natural_height, 0
+                super().configure(height=self._height)
             super().configure(width=self._width)
             if self._max_width is not None:
                 self.fit_width(self._max_width)
