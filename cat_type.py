@@ -23,7 +23,10 @@ from ctypes import wintypes
 
 from PIL import Image, ImageTk
 
-from cat_animation import AnimationDirector, FrameState
+from cat_animation import TIMINGS as ANIMATION_TIMINGS, AnimationDirector, FrameState
+
+# The cat pops out over the last moment of its visible time.
+POP_OUT_SECONDS = ANIMATION_TIMINGS["pop_out"][-1][0]
 from overlay_frames import FrameCache, frame_capacity
 from cat_artwork import (
     BASE_SIZE,
@@ -999,10 +1002,10 @@ class AnimationState:
     def __init__(
         self,
         hide_after: float = 0.9,
-        fade_seconds: float = 0.35,
+        pop_out_seconds: float = POP_OUT_SECONDS,
     ) -> None:
         self.hide_after = hide_after
-        self.fade_seconds = min(max(0.0, fade_seconds), hide_after)
+        self.pop_out_seconds = min(max(0.0, pop_out_seconds), hide_after)
         self.last_key_at = 0.0
         self._keep_until = float("-inf")
         self._tap_count = 0
@@ -1035,22 +1038,18 @@ class AnimationState:
     def _visible_until(self) -> float:
         return max(
             self.last_key_at + self.hide_after,
-            self._keep_until + self.fade_seconds,
+            self._keep_until + self.pop_out_seconds,
         )
 
     def is_visible(self, now: float) -> bool:
         return self.last_key_at > 0 and now < self._visible_until()
 
-    def opacity(self, now: float) -> float:
+    def leaving(self, now: float) -> float | None:
+        """Seconds since the cat began to pop out, or None while it stays."""
         if not self.is_visible(now):
-            return 0.0
-        if self.fade_seconds == 0:
-            return 1.0
-
-        remaining = self._visible_until() - now
-        if remaining >= self.fade_seconds:
-            return 1.0
-        return max(0.0, remaining / self.fade_seconds)
+            return None
+        started = self._visible_until() - self.pop_out_seconds
+        return now - started if now >= started else None
 
     def frame_name(self, now: float) -> str:
         if now - self.last_key_at > 0.16:
@@ -1768,7 +1767,6 @@ class CatTypeApp:
         self,
         debug: bool = False,
         hold_seconds: float = 1.5,
-        fade_seconds: float = 0.35,
         settings: AppSettings | None = None,
         settings_store: SettingsStore | None = None,
         update_service: ControllerUpdateService | None = None,
@@ -1795,7 +1793,6 @@ class CatTypeApp:
             settings
             or AppSettings(
                 hold_seconds=hold_seconds,
-                fade_seconds=fade_seconds,
             )
         ).normalized()
         self._requires_input_monitoring = (
@@ -1843,7 +1840,7 @@ class CatTypeApp:
         self.settings = self._validated_outfit(self.settings)
         self.animation = AnimationState(
             hide_after=self.settings.hold_seconds,
-            fade_seconds=self.settings.fade_seconds,
+            pop_out_seconds=self._pop_out_seconds(),
         )
         self.keyboard = KeyboardMonitor(self.events)
         self.recent_pointer_click = RecentPointerClick()
@@ -3078,7 +3075,7 @@ class CatTypeApp:
 
     def _show(self, snapshot: CaretSnapshot, now: float) -> None:
         assert snapshot.rect is not None
-        opacity = self.animation.opacity(now)
+        opacity = 1.0
         native_surface = self._macos_overlay_surface
         if native_surface is not None and native_surface.installed:
             native_surface.set_alpha(opacity)
@@ -3278,13 +3275,17 @@ class CatTypeApp:
         ) as source:
             return opaque_runs(source.convert("RGBA").getchannel("A"))
 
+    def _pop_out_seconds(self) -> float:
+        # Without animations there is no pop-out: the cat simply goes.
+        return POP_OUT_SECONDS if self.settings.animations else 0.0
+
     def _frame_state(self, now: float) -> FrameState:
         pose = self.animation.frame_name(now)
         director = getattr(self, "director", None)
         if not self.settings.animations or director is None:
             return FrameState(pose=pose)
         state = director.frame_state(
-            now, pose, fading=self.animation.opacity(now) < 1.0,
+            now, pose, leaving=self.animation.leaving(now),
         )
         # Whatever has started plays to its end before the cat fades away.
         self.animation.keep_visible_until(director.busy_until())
@@ -3577,10 +3578,7 @@ class CatTypeApp:
         self.settings = self.settings_store.save(settings)
         set_launch_at_startup(self.settings.launch_at_startup)
         self.animation.hide_after = self.settings.hold_seconds
-        self.animation.fade_seconds = min(
-            self.settings.fade_seconds,
-            self.settings.hold_seconds,
-        )
+        self.animation.pop_out_seconds = self._pop_out_seconds()
         if (
             self.settings.size_percent != previous_size
             or self.settings.outfit() != previous_outfit

@@ -122,14 +122,12 @@ class AppSettingsTests(unittest.TestCase):
             cat_style="blue",
             size_percent=999,
             hold_seconds=0.1,
-            fade_seconds=20,
             placement="middle",
         ).normalized()
 
         self.assertEqual(settings.cat_style, "alternate")
         self.assertEqual(settings.size_percent, 175)
         self.assertEqual(settings.hold_seconds, 0.5)
-        self.assertEqual(settings.fade_seconds, 0.5)
         self.assertEqual(settings.placement, "above-right")
 
     def test_store_round_trips_settings_and_ignores_unknown_keys(self) -> None:

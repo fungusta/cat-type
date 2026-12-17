@@ -25,6 +25,9 @@ TIMINGS = {
     "oops": 0.6,
     # (ends at, squash step) from the moment the cat appears or stomps.
     "pop_in": ((0.06, 1), (0.12, 2), (0.18, 3)),
+    # The pop-in played backwards at twice the speed, from the moment the
+    # cat starts to leave; it is gone when this ends.
+    "pop_out": ((0.03, 3), (0.06, 2), (0.09, 1)),
     "stomp": ((0.08, 4), (0.16, 3)),
     "flap_period": 0.6,
     "flap_period_fast": 0.35,
@@ -200,7 +203,7 @@ class AnimationDirector:
         self._next_bob_at = now + TIMINGS["bob_every"]
         self._flutter_from: float | None = None
         self._flutter_end = float("-inf")
-        self._fading = False
+        self._leaving = False
         self._next_every = {
             item: now + spec.value
             for item, spec in self._bursts.items()
@@ -246,11 +249,14 @@ class AnimationDirector:
             # Only an unbroken run of erasing counts as an oops.
             self._erases.clear()
 
-    def frame_state(self, now: float, pose: str, *, fading: bool) -> FrameState:
+    def frame_state(
+        self, now: float, pose: str, *, leaving: float | None = None,
+    ) -> FrameState:
+        """``leaving`` is the time since the cat began to pop out, if it has."""
         clock = self._clock if self._clock > float("-inf") else now
         elapsed = max(0.0, now - clock)
         self._clock = max(now, clock)
-        self._fading = fading
+        self._leaving = leaving is not None
         self._end_finished_burst(now)
         self._track_triggers(now, pose)
         playing = self._playing is not None
@@ -258,9 +264,9 @@ class AnimationDirector:
             # Wings hold still at rest while a burst plays, then carry on.
             period = TIMINGS["flap_period_fast" if pose == "excited" else "flap_period"]
             self._flap_phase = (self._flap_phase + elapsed / period) % 1.0
-        eyes = self._eyes(now, hold=playing or fading)
-        squash = self._squash(now)
-        motion = self._motion(now, hold=self._items_held(now) or fading)
+        eyes = self._eyes(now, hold=playing or self._leaving)
+        squash = self._squash(now, leaving)
+        motion = self._motion(now, hold=self._items_held(now) or self._leaving)
         if (
             not playing
             and self._burst_ready(now)
@@ -365,7 +371,7 @@ class AnimationDirector:
         popping_in = now - self._appeared_at < TIMINGS["pop_in"][-1][0]
         return bool(
             self._pending
-            and not self._fading
+            and not self._leaving
             and not popping_in
             and now - self._last_burst_end >= TIMINGS["burst_gap"]
         )
@@ -465,7 +471,7 @@ class AnimationDirector:
         if now < self._next_blink_at:
             return "open"
         if hold or now < self._oops_at + TIMINGS["oops"]:
-            # A blink waits while a burst plays, the cat fades, or an oops is due.
+            # A blink waits while a burst plays, the cat pops out, or an oops is due.
             self._blink_waiting = True
             return "open"
         if self._blink_waiting:
@@ -480,7 +486,9 @@ class AnimationDirector:
             return "blink"
         return "open"
 
-    def _squash(self, now: float) -> int:
+    def _squash(self, now: float, leaving: float | None) -> int:
+        if leaving is not None:
+            return _step(TIMINGS["pop_out"], leaving)
         if now >= self._stomp_at and now - self._stomp_at < TIMINGS["stomp"][-1][0]:
             return _step(TIMINGS["stomp"], now - self._stomp_at)
         return _step(TIMINGS["pop_in"], now - self._appeared_at)

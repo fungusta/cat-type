@@ -1,7 +1,7 @@
 import random
 import unittest
 
-from cat_animation import AnimationDirector, FrameState, POSES
+from cat_animation import TIMINGS, AnimationDirector, FrameState, POSES
 
 
 def director(outfit=None, seed=1):
@@ -11,7 +11,7 @@ def director(outfit=None, seed=1):
 def scan(d, start, stop, pose="idle", step=0.01):
     t = start
     while t < stop:
-        yield t, d.frame_state(t, pose, fading=False)
+        yield t, d.frame_state(t, pose)
         t = round(t + step, 6)
 
 
@@ -19,7 +19,7 @@ class CatAnimationTests(unittest.TestCase):
     def test_still_when_nothing_happens(self):
         d = director()
         d.appear(10.0)
-        self.assertEqual(d.frame_state(10.5, "tap-left", fading=False), FrameState(pose="tap-left"))
+        self.assertEqual(d.frame_state(10.5, "tap-left"), FrameState(pose="tap-left"))
         self.assertTrue(FrameState(pose="tap-left").still)
         self.assertFalse(FrameState(pose="tap-left", eyes="blink").still)
 
@@ -27,7 +27,7 @@ class CatAnimationTests(unittest.TestCase):
         d = director()
         d.appear(10.0)
         self.assertEqual(
-            [d.frame_state(10.0 + t, "idle", fading=False).squash for t in (0.01, 0.07, 0.13, 0.2)],
+            [d.frame_state(10.0 + t, "idle").squash for t in (0.01, 0.07, 0.13, 0.2)],
             [1, 2, 3, 0],
         )
 
@@ -35,16 +35,28 @@ class CatAnimationTests(unittest.TestCase):
         d = director()
         d.appear(10.0)
         d.record_key(11.0, "stomp")
-        self.assertEqual(d.frame_state(11.01, "excited", fading=False).squash, 4)
-        self.assertEqual(d.frame_state(11.1, "excited", fading=False).squash, 3)
-        self.assertEqual(d.frame_state(11.2, "idle", fading=False).squash, 0)
+        self.assertEqual(d.frame_state(11.01, "excited").squash, 4)
+        self.assertEqual(d.frame_state(11.1, "excited").squash, 3)
+        self.assertEqual(d.frame_state(11.2, "idle").squash, 0)
+
+    def test_pop_out_is_the_pop_in_backwards_and_twice_as_fast(self):
+        pop_in = [step for _, step in TIMINGS["pop_in"]]
+        pop_out = [step for _, step in TIMINGS["pop_out"]]
+        self.assertEqual(pop_out, pop_in[::-1])
+        self.assertAlmostEqual(TIMINGS["pop_out"][-1][0] * 2, TIMINGS["pop_in"][-1][0])
+        d = AnimationDirector({})
+        d.appear(10.0)
+        self.assertEqual(
+            [d.frame_state(12.0, "idle", leaving=t).squash for t in (0.01, 0.04, 0.07)],
+            [3, 2, 1],
+        )
 
     def test_enter_during_the_pop_in_lets_the_pop_in_finish(self):
         d = director()
         d.appear(10.0)
         d.record_key(10.05, "stomp")
         self.assertEqual(
-            [d.frame_state(10.0 + t, "excited", fading=False).squash for t in (0.07, 0.13, 0.2)],
+            [d.frame_state(10.0 + t, "excited").squash for t in (0.07, 0.13, 0.2)],
             [2, 3, 0],
         )
 
@@ -77,28 +89,28 @@ class CatAnimationTests(unittest.TestCase):
         d.appear(10.0)
         for t in (11.0, 11.2, 11.4, 11.6):
             d.record_key(t, "erase")
-        self.assertEqual(d.frame_state(11.7, "tap-right", fading=False).eyes, "oops")
-        self.assertEqual(d.frame_state(12.15, "idle", fading=False).eyes, "oops")
-        self.assertEqual(d.frame_state(12.3, "idle", fading=False).eyes, "open")
+        self.assertEqual(d.frame_state(11.7, "tap-right").eyes, "oops")
+        self.assertEqual(d.frame_state(12.15, "idle").eyes, "oops")
+        self.assertEqual(d.frame_state(12.3, "idle").eyes, "open")
 
     def test_three_erases_or_slow_erases_do_not_oops(self):
         d = director()
         d.appear(10.0)
         for t in (11.0, 11.2, 11.4):
             d.record_key(t, "erase")
-        self.assertNotEqual(d.frame_state(11.45, "idle", fading=False).eyes, "oops")
+        self.assertNotEqual(d.frame_state(11.45, "idle").eyes, "oops")
         d = director()
         d.appear(10.0)
         for t in (11.0, 11.6, 12.2, 12.8):
             d.record_key(t, "erase")
-        self.assertNotEqual(d.frame_state(12.85, "idle", fading=False).eyes, "oops")
+        self.assertNotEqual(d.frame_state(12.85, "idle").eyes, "oops")
 
     def test_other_keys_break_an_erase_run(self):
         d = director()
         d.appear(10.0)
         for t, gesture in ((11.0, "erase"), (11.1, "erase"), (11.2, "left"), (11.3, "erase"), (11.4, "erase")):
             d.record_key(t, gesture)
-        self.assertNotEqual(d.frame_state(11.45, "idle", fading=False).eyes, "oops")
+        self.assertNotEqual(d.frame_state(11.45, "idle").eyes, "oops")
 
     def test_likely_states_cover_every_pose_open_and_blinking(self):
         states = set(director().likely_states())
@@ -109,7 +121,7 @@ class CatAnimationTests(unittest.TestCase):
 
 class ItemMotionTests(unittest.TestCase):
     def motion(self, d, t, pose="idle", slot="back"):
-        return dict(d.frame_state(t, pose, fading=False).motion).get(slot, 0)
+        return dict(d.frame_state(t, pose).motion).get(slot, 0)
 
     def test_wings_flap_through_four_frames(self):
         d = director({"back": "dragon-wings"})
@@ -133,7 +145,7 @@ class ItemMotionTests(unittest.TestCase):
     def test_no_motion_without_a_motion_item(self):
         d = director({"hat": "crown"})
         d.appear(10.0)
-        self.assertEqual(d.frame_state(10.3, "idle", fading=False).motion, ())
+        self.assertEqual(d.frame_state(10.3, "idle").motion, ())
 
     def test_cape_flutters_only_while_typing_fast(self):
         d = director({"back": "superhero-cape"})
@@ -209,7 +221,7 @@ def fast_typing(d, start, seconds, step=0.05):
     t = start
     while t < start + seconds:
         d.record_key(t, "left")
-        states.append((t, d.frame_state(t, "excited", fading=False)))
+        states.append((t, d.frame_state(t, "excited")))
         t = round(t + step, 6)
     return states
 
@@ -218,7 +230,7 @@ class BurstTests(unittest.TestCase):
     def test_fire_needs_a_streak_then_plays_every_frame_with_an_open_mouth(self):
         d = director({"back": "dragon-wings"})
         d.appear(10.0)
-        self.assertIsNone(d.frame_state(11.0, "excited", fading=False).burst)
+        self.assertIsNone(d.frame_state(11.0, "excited").burst)
         states = fast_typing(d, 11.0, 3.0, step=0.02)
         fire = [(t, s) for t, s in states if s.burst == "dragon-wings"]
         self.assertTrue(fire)
@@ -240,7 +252,7 @@ class BurstTests(unittest.TestCase):
         for i in range(40):  # about 36 words a minute, even when the pose is excited
             t = 10.2 + i * 0.33
             d.record_key(t, ("left", "right")[i % 2])
-            self.assertIsNone(d.frame_state(t, "excited", fading=False).burst)
+            self.assertIsNone(d.frame_state(t, "excited").burst)
 
     def test_fire_at_a_steady_seventy_words_a_minute(self):
         d = director({"back": "dragon-wings"})
@@ -249,7 +261,7 @@ class BurstTests(unittest.TestCase):
         for i in range(25):
             t = 10.2 + i * 0.17
             d.record_key(t, ("left", "right")[i % 2])
-            bursts.add(d.frame_state(t, ("tap-left", "tap-right")[i % 2], fading=False).burst)
+            bursts.add(d.frame_state(t, ("tap-left", "tap-right")[i % 2]).burst)
         self.assertIn("dragon-wings", bursts)
 
     def test_holding_backspace_never_breathes_fire(self):
@@ -258,14 +270,14 @@ class BurstTests(unittest.TestCase):
         for i in range(80):
             t = 10.2 + i * 0.05
             d.record_key(t, "erase")
-            self.assertIsNone(d.frame_state(t, "excited", fading=False).burst)
+            self.assertIsNone(d.frame_state(t, "excited").burst)
 
     def test_keys_before_the_cat_first_appears_are_counted_safely(self):
         d = director({"hat": "wizard-hat", "glasses": "heart-glasses", "back": "dragon-wings"})
         for i in range(60):
             d.record_key(1.0 + i * 0.01, ("stomp", "left", "erase")[i % 3])
         d.appear(5.0)
-        self.assertEqual(d.frame_state(5.5, "idle", fading=False).pose, "idle")
+        self.assertEqual(d.frame_state(5.5, "idle").pose, "idle")
 
     def test_hours_of_typing_with_no_caret_keep_memory_flat(self):
         d = director({"back": "dragon-wings"})
@@ -278,11 +290,11 @@ class BurstTests(unittest.TestCase):
         d.appear(10.0)
         for i in range(60):
             d.record_key(10.2 + i * 0.1, "left")
-        d.frame_state(16.5, "idle", fading=False)
+        d.frame_state(16.5, "idle")
         d.appear(30.0)  # the cat hid during a pause, then came back
         for i in range(40):
             d.record_key(30.2 + i * 0.1, "left")
-        self.assertEqual(d.frame_state(34.15, "tap-left", fading=False).burst, "party-hat")
+        self.assertEqual(d.frame_state(34.15, "tap-left").burst, "party-hat")
 
     def test_side_and_below_come_from_appear(self):
         d = director({"back": "dragon-wings"})
@@ -290,23 +302,23 @@ class BurstTests(unittest.TestCase):
         fire = [s for _, s in fast_typing(d, 10.2, 2.5, step=0.02) if s.burst]
         self.assertTrue(fire)
         self.assertTrue(all(s.side == "left" and s.below for s in fire))
-        quiet = d.frame_state(30.0, "idle", fading=False)
+        quiet = d.frame_state(30.0, "idle")
         self.assertEqual((quiet.side, quiet.below), ("right", False))
 
-    def test_no_burst_starts_during_pop_in_or_fading(self):
+    def test_no_burst_starts_during_pop_in_or_pop_out(self):
         d = director({"hat": "wizard-hat"})
         d.appear(10.0)
         d.record_key(10.05, "stomp")
-        self.assertIsNone(d.frame_state(10.1, "excited", fading=False).burst)
-        self.assertEqual(d.frame_state(10.2, "idle", fading=False).burst, "wizard-hat",
+        self.assertIsNone(d.frame_state(10.1, "excited").burst)
+        self.assertEqual(d.frame_state(10.2, "idle").burst, "wizard-hat",
                          "it waited out the pop-in")
-        d.frame_state(10.8, "idle", fading=False)  # finished at 10.7
+        d.frame_state(10.8, "idle")  # finished at 10.7
         d.record_key(13.3, "stomp")
-        self.assertIsNone(d.frame_state(13.31, "idle", fading=True).burst)
+        self.assertIsNone(d.frame_state(13.31, "idle", leaving=0.0).burst)
         d.record_key(14.6, "stomp")
-        self.assertEqual(d.frame_state(14.61, "excited", fading=False).burst, "wizard-hat")
-        self.assertEqual(d.frame_state(14.8, "idle", fading=True).burst, "wizard-hat",
-                         "a started burst finishes during the fade")
+        self.assertEqual(d.frame_state(14.61, "excited").burst, "wizard-hat")
+        self.assertEqual(d.frame_state(14.8, "idle", leaving=0.0).burst, "wizard-hat",
+                         "a started burst finishes during the pop-out")
 
     def test_one_burst_at_a_time_and_waiting_bursts_expire(self):
         d = director({"hat": "wizard-hat", "glasses": "heart-glasses"})
@@ -314,25 +326,25 @@ class BurstTests(unittest.TestCase):
         for i in range(49):
             d.record_key(10.2 + i * 0.01, "left")
         d.record_key(11.0, "stomp")  # 50th gesture: hearts and sparkles together
-        first = d.frame_state(11.01, "excited", fading=False).burst
+        first = d.frame_state(11.01, "excited").burst
         self.assertEqual(first, "wizard-hat", "rarer item goes first")
-        playing = {d.frame_state(11.01 + i * 0.02, "idle", fading=False).burst for i in range(25)}
+        playing = {d.frame_state(11.01 + i * 0.02, "idle").burst for i in range(25)}
         self.assertNotIn("heart-glasses", playing)
         # Hearts waited more than 1 s for the gap: dropped, not played late.
-        later = {d.frame_state(13.6 + i * 0.05, "idle", fading=False).burst for i in range(40)}
+        later = {d.frame_state(13.6 + i * 0.05, "idle").burst for i in range(40)}
         self.assertNotIn("heart-glasses", later)
 
     def test_gap_separates_bursts(self):
         d = director({"hat": "wizard-hat"})
         d.appear(10.0)
         d.record_key(11.0, "stomp")
-        d.frame_state(11.0, "excited", fading=False)
+        d.frame_state(11.0, "excited")
         end = next(t for t in (11.0 + i * 0.01 for i in range(200))
-                   if d.frame_state(t, "idle", fading=False).burst is None)
+                   if d.frame_state(t, "idle").burst is None)
         d.record_key(end + 1.0, "stomp")
-        self.assertIsNone(d.frame_state(end + 1.01, "excited", fading=False).burst)
+        self.assertIsNone(d.frame_state(end + 1.01, "excited").burst)
         d.record_key(end + 2.6, "stomp")
-        self.assertEqual(d.frame_state(end + 2.61, "excited", fading=False).burst, "wizard-hat")
+        self.assertEqual(d.frame_state(end + 2.61, "excited").burst, "wizard-hat")
 
     def test_likely_states_include_burst_frames(self):
         d = director({"back": "dragon-wings"})
@@ -347,9 +359,9 @@ class BurstTests(unittest.TestCase):
         d.appear(10.0)
         for i in range(99):
             d.record_key(10.2 + i * 0.1, "left")
-        self.assertIsNone(d.frame_state(20.0, "idle", fading=False).burst)
+        self.assertIsNone(d.frame_state(20.0, "idle").burst)
         d.record_key(20.05, "left")
-        self.assertEqual(d.frame_state(20.1, "tap-left", fading=False).burst, "party-hat")
+        self.assertEqual(d.frame_state(20.1, "tap-left").burst, "party-hat")
 
     def test_periodic_glint_respects_the_gap_with_other_bursts(self):
         d = director({"hat": "crown", "glasses": "sunglasses"})
@@ -357,7 +369,7 @@ class BurstTests(unittest.TestCase):
         starts, previous = [], None
         for i in range(1600):
             t = round(10.0 + i * 0.01, 2)
-            burst = d.frame_state(t, "idle", fading=False).burst
+            burst = d.frame_state(t, "idle").burst
             if burst and burst != previous:
                 starts.append((t, burst))
             previous = burst
@@ -371,7 +383,7 @@ class BurstTests(unittest.TestCase):
         starts, previous = [], None
         for i in range(1300):
             t = 10.0 + i * 0.01
-            burst = d.frame_state(t, "idle", fading=False).burst
+            burst = d.frame_state(t, "idle").burst
             if burst and not previous:
                 starts.append(round(t, 2))
             previous = burst
@@ -386,7 +398,7 @@ def typing(d, start, seconds, gap, pose="tap-left", gestures=("left", "right"), 
             d.record_key(t, gestures[n % len(gestures)])
             n += 1
             next_key = round(next_key + gap, 6)
-        states.append((t, d.frame_state(t, pose, fading=False)))
+        states.append((t, d.frame_state(t, pose)))
         t = round(t + step, 6)
     return states
 
@@ -409,7 +421,7 @@ class RunToCompletionTests(unittest.TestCase):
     def test_more_typing_never_restarts_a_swing(self):
         d = director({"neck": "bell-collar"})
         d.appear(10.0)
-        frame = lambda t: dict(d.frame_state(t, "tap-left", fading=False).motion).get("neck", 0)
+        frame = lambda t: dict(d.frame_state(t, "tap-left").motion).get("neck", 0)
         d.record_key(11.0, "left")
         self.assertEqual(frame(11.05), 1)
         d.record_key(11.08, "right")
@@ -418,7 +430,7 @@ class RunToCompletionTests(unittest.TestCase):
     def test_a_swing_cools_down_before_the_next(self):
         d = director({"neck": "bell-collar"})
         d.appear(10.0)
-        frame = lambda t: dict(d.frame_state(t, "tap-left", fading=False).motion).get("neck", 0)
+        frame = lambda t: dict(d.frame_state(t, "tap-left").motion).get("neck", 0)
         d.record_key(11.0, "left")
         frame(11.31)
         d.record_key(11.4, "right")
@@ -440,7 +452,7 @@ class RunToCompletionTests(unittest.TestCase):
     def test_a_stomp_finishes_before_another_and_then_cools_down(self):
         d = director()
         d.appear(10.0)
-        squash = lambda t: d.frame_state(t, "excited", fading=False).squash
+        squash = lambda t: d.frame_state(t, "excited").squash
         d.record_key(11.0, "stomp")
         d.record_key(11.1, "stomp")
         self.assertEqual([squash(11.12), squash(11.17)], [3, 0], "the second Enter did not restart it")
@@ -452,7 +464,7 @@ class RunToCompletionTests(unittest.TestCase):
     def test_oops_plays_once_in_full_then_cools_down(self):
         d = director()
         d.appear(10.0)
-        eyes = lambda t: d.frame_state(t, "idle", fading=False).eyes
+        eyes = lambda t: d.frame_state(t, "idle").eyes
         for t in (11.0, 11.1, 11.2, 11.3):
             d.record_key(t, "erase")
         for t in (11.4, 11.5, 11.6, 11.7):
@@ -472,7 +484,7 @@ class RunToCompletionTests(unittest.TestCase):
         self.assertTrue(any(s.eyes == "blink" and dict(s.motion).get("back") for s in states))
         d.record_key(16.5, "left")
         d.record_key(16.55, "stomp")
-        s = d.frame_state(16.56, "excited", fading=False)
+        s = d.frame_state(16.56, "excited")
         self.assertEqual((s.squash, dict(s.motion).get("neck")), (4, 1))
 
     def test_wings_finish_each_beat_and_bursts_wait_for_them(self):

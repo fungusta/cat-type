@@ -130,8 +130,10 @@ class OverlayRenderingTests(unittest.TestCase):
                     app._show(snapshot, at + 0.2)
                     rendered_variant, state = app._last_rendered_frame
                     self.assertEqual((rendered_variant, state.pose), (variant, "idle"))
-                    app._show(snapshot, at + 1.325)
-                    self.assertAlmostEqual(float(app.root.wm_attributes("-alpha")), 0.5, places=1)
+                    # Pops out (no fade) over the last 0.09s of the 1.5s hold.
+                    app._show(snapshot, at + 1.45)
+                    self.assertEqual(app._last_rendered_frame[1].squash, 2)
+                    self.assertAlmostEqual(float(app.root.wm_attributes("-alpha")), 1.0, places=1)
                 finally:
                     self._close_app(app)
 
@@ -245,11 +247,12 @@ class OverlayRenderingTests(unittest.TestCase):
         finally:
             self._close_app(app)
 
-    def test_show_path_applies_fade_opacity_to_the_window(self) -> None:
-        app = CatTypeApp(hold_seconds=1.5, fade_seconds=0.3)
+    def test_show_path_keeps_the_cat_opaque_while_it_pops_out(self) -> None:
+        app = CatTypeApp(hold_seconds=1.5)
         try:
             now = time.monotonic()
-            app.animation.record_key(now - 1.35)
+            app.animation.record_key(now - 1.45)
+            self.assertIsNotNone(app.animation.leaving(now))
             app._show(
                 CaretSnapshot(
                     captured_at=now,
@@ -261,7 +264,7 @@ class OverlayRenderingTests(unittest.TestCase):
             app.root.update()
             self.assertAlmostEqual(
                 float(app.root.wm_attributes("-alpha")),
-                0.5,
+                1.0,
                 places=1,
             )
             captured = self._capture_window(

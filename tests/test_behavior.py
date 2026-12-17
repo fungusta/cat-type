@@ -772,9 +772,39 @@ class OverlayAnimationWiringTests(unittest.TestCase):
     def make_app(animations: bool = True) -> CatTypeApp:
         app = CatTypeApp.__new__(CatTypeApp)
         app.settings = AppSettings(animations=animations)
-        app.animation = AnimationState(hide_after=1.5, fade_seconds=0.35)
+        app.animation = AnimationState(hide_after=1.5)
         app.director = AnimationDirector({})
         return app
+
+    def test_the_cat_pops_out_with_the_pop_in_backwards_then_hides(self) -> None:
+        app = self.make_app()
+        app.director.appear(10.0)
+        app.animation.record_key(10.0, "left")
+        # Seen until 11.5; the 0.09s pop-out starts at 11.41.
+        self.assertEqual(app._frame_state(11.40).squash, 0)
+        self.assertEqual(
+            [app._frame_state(t).squash for t in (11.42, 11.45, 11.48)],
+            [3, 2, 1],
+        )
+        self.assertTrue(app.animation.is_visible(11.49))
+        self.assertFalse(app.animation.is_visible(11.5))
+
+    def test_a_key_during_the_pop_out_brings_the_cat_back(self) -> None:
+        app = self.make_app()
+        app.director.appear(10.0)
+        app.animation.record_key(10.0, "left")
+        self.assertEqual(app._frame_state(11.45).squash, 2)
+        app.animation.record_key(11.46, "left")
+        self.assertIsNone(app.animation.leaving(11.47))
+        self.assertEqual(app._frame_state(11.47).squash, 0)
+
+    def test_without_animations_the_cat_leaves_without_a_pop_out(self) -> None:
+        app = self.make_app(animations=False)
+        self.assertEqual(app._pop_out_seconds(), 0.0)
+        app.animation = AnimationState(hide_after=1.5, pop_out_seconds=0.0)
+        app.animation.record_key(10.0, "left")
+        self.assertIsNone(app.animation.leaving(11.49))
+        self.assertFalse(app.animation.is_visible(11.5))
 
     def test_frame_state_follows_the_director(self) -> None:
         app = self.make_app()
@@ -787,15 +817,15 @@ class OverlayAnimationWiringTests(unittest.TestCase):
 
     def test_the_cat_stays_up_until_a_started_burst_finishes(self) -> None:
         app = self.make_app()
-        app.animation = AnimationState(hide_after=0.3, fade_seconds=0.2)
+        app.animation = AnimationState(hide_after=0.3, pop_out_seconds=0.2)
         app.director = AnimationDirector({"hat": "wizard-hat"})
         app.director.appear(10.0)
         app.animation.record_key(11.6, "stomp")
         app.director.record_key(11.6, "stomp")
         self.assertEqual(app._frame_state(11.6).burst, "wizard-hat")
-        # Without a keep the cat fades at 11.7 and hides at 11.9; the
+        # Without a keep the cat pops out at 11.7 and hides at 11.9; the
         # sparkles (6 frames at 12 fps) end at 12.1.
-        self.assertEqual(app.animation.opacity(12.05), 1.0)
+        self.assertIsNone(app.animation.leaving(12.05))
         self.assertTrue(app.animation.is_visible(12.2))
         self.assertFalse(app.animation.is_visible(12.35))
 
@@ -894,11 +924,9 @@ class CatTypeTickRenderingTests(unittest.TestCase):
         app.settings = AppSettings(
             enabled=True,
             hold_seconds=1.5,
-            fade_seconds=0.35,
         )
         app.animation = AnimationState(
             hide_after=1.5,
-            fade_seconds=0.35,
         )
         app.animation.record_key(10.0, "left")
         app.events = queue.SimpleQueue()
@@ -1457,20 +1485,20 @@ class OverlayPositionTests(unittest.TestCase):
 
 
 class AnimationStateTests(unittest.TestCase):
-    def test_keep_visible_until_delays_the_fade_and_hide(self) -> None:
-        animation = AnimationState(hide_after=0.9, fade_seconds=0.35)
+    def test_keep_visible_until_delays_the_pop_out_and_hide(self) -> None:
+        animation = AnimationState(hide_after=0.9, pop_out_seconds=0.35)
         animation.record_key(10.0, "left")
         animation.keep_visible_until(11.5)
-        self.assertEqual(animation.opacity(11.4), 1.0)
+        self.assertIsNone(animation.leaving(11.4))
         self.assertTrue(animation.is_visible(11.8))
-        self.assertLess(animation.opacity(11.7), 1.0)
+        self.assertAlmostEqual(animation.leaving(11.7), 0.2)
         self.assertFalse(animation.is_visible(11.86))
 
     def test_keep_visible_until_never_shortens_the_normal_hold(self) -> None:
-        animation = AnimationState(hide_after=0.9, fade_seconds=0.35)
+        animation = AnimationState(hide_after=0.9, pop_out_seconds=0.35)
         animation.record_key(10.0, "left")
         animation.keep_visible_until(10.1)
-        self.assertEqual(animation.opacity(10.5), 1.0)
+        self.assertIsNone(animation.leaving(10.5))
         self.assertTrue(animation.is_visible(10.85))
         self.assertFalse(animation.is_visible(10.95))
 
@@ -1528,16 +1556,17 @@ class AnimationStateTests(unittest.TestCase):
         self.assertTrue(animation.is_visible(10.8))
         self.assertFalse(animation.is_visible(11.2))
 
-    def test_fades_during_the_end_of_the_visible_period(self) -> None:
-        animation = AnimationState(hide_after=1.5, fade_seconds=0.3)
+    def test_pops_out_during_the_end_of_the_visible_period(self) -> None:
+        animation = AnimationState(hide_after=1.5, pop_out_seconds=0.3)
         animation.record_key(10.0, "left")
 
-        self.assertEqual(animation.opacity(11.19), 1.0)
-        self.assertAlmostEqual(animation.opacity(11.35), 0.5)
-        self.assertEqual(animation.opacity(11.5), 0.0)
+        self.assertIsNone(animation.leaving(11.19))
+        self.assertAlmostEqual(animation.leaving(11.35), 0.15)
+        self.assertIsNone(animation.leaving(11.5))
+        self.assertFalse(animation.is_visible(11.5))
 
         animation.record_key(11.6, "right")
-        self.assertEqual(animation.opacity(11.6), 1.0)
+        self.assertIsNone(animation.leaving(11.6))
 
 
 if __name__ == "__main__":

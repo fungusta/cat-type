@@ -1046,8 +1046,8 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
 
         widgets = list(descendants(self.settings_window.cat_style_content))
         scales = [widget for widget in widgets if isinstance(widget, CatScale)]
-        self.assertEqual(len(scales), 3)
-        for title, scale in zip(("Preview scale", "Hang around", "Soft fade"), scales):
+        self.assertEqual(len(scales), 2)
+        for title, scale in zip(("Preview scale", "Hang around"), scales):
             label = next(widget for widget in widgets
                          if isinstance(widget, tk.Label) and widget.cget("text") == title)
             with self.subTest(title=title):
@@ -1255,7 +1255,6 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         }
         expected_texts = {
             "0",
-            "0.3s",
             "1,234",
             "1.5s",
             "100%",
@@ -1287,7 +1286,6 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             "Mushroom",
             "Hang around",
             "How long the cat stays after typing.",
-            "Let the cat fade away gently.",
             "Last 7 days",
             "Line",
             "Mix it up",
@@ -1301,7 +1299,6 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             "Retry previews",
             "Show my cat while I type",
             "Keep the companion visible as you work.",
-            "Soft fade",
             "Animate my cat",
             "Blinks, stomps, and item effects like dragon fire.",
             "Start Cat Type when I sign in",
@@ -2549,7 +2546,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
                 collect(child)
 
         collect(self.settings_window.window)
-        self.assertEqual(len(scales), 3)
+        self.assertEqual(len(scales), 2)
         scale = scales[0]
         self.settings_window.window.update()
 
@@ -2649,7 +2646,6 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
                 ("cat_style", "Allie", "black-white"),
                 ("size_percent", 125, 125),
                 ("hold_seconds", 2.0, 2.0),
-                ("fade_seconds", 1.5, 1.5),
                 ("hold_seconds", 0.5, 0.5),
                 ("placement", "Below · left", "below-left"),
                 ("launch_at_startup", True, True),
@@ -2664,7 +2660,6 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
                     self.assertTrue(store.path.exists())
                     self.assertEqual(getattr(store.load(), field), expected)
                     self.assertTrue(self.settings_window.window.winfo_exists())
-            self.assertEqual(store.load().fade_seconds, 0.5)
             self.settings_window.close()
             self.assertEqual(store.load().placement, "below-left")
             self.assertTrue(store.load().launch_at_startup)

@@ -454,7 +454,6 @@ class SettingsWindow:
             setattr(self, slot, variable)
         self.size_percent = tk.IntVar(value=settings.size_percent)
         self.hold_seconds = tk.DoubleVar(value=settings.hold_seconds)
-        self.fade_seconds = tk.DoubleVar(value=settings.fade_seconds)
         self.placement = tk.StringVar(
             value=self._label_for(PLACEMENT_LABELS, settings.placement)
         )
@@ -503,7 +502,6 @@ class SettingsWindow:
             self.enabled,
             self.cat_style,
             self.hold_seconds,
-            self.fade_seconds,
             self.placement,
             self.launch_at_startup,
             self.animations,
@@ -2882,16 +2880,6 @@ class SettingsWindow:
             helper="How long the cat stays after typing.",
             shelf_row=True,
         )
-        self._slider(
-            content,
-            "Soft fade",
-            self.fade_seconds,
-            0.0,
-            1.5,
-            lambda value: f"{float(value):.1f}s",
-            helper="Let the cat fade away gently.",
-            shelf_row=True,
-        )
         self.cat_style_card.pack(fill="x", pady=(0, 14))
 
     def _build_behavior_card(self, parent: tk.Frame) -> None:
@@ -3034,15 +3022,6 @@ class SettingsWindow:
             0.5,
             5.0,
             lambda value: f"{float(value):.1f}s",
-        )
-        self._slider(
-            content,
-            "Soft fade",
-            self.fade_seconds,
-            0.0,
-            1.5,
-            lambda value: f"{float(value):.1f}s",
-            top_padding=18,
         )
         card.pack(fill="x", pady=(0, 14))
 
@@ -3627,7 +3606,6 @@ class SettingsWindow:
             cat_style=CAT_STYLE_LABELS[self.cat_style.get()],
             size_percent=round(self.size_percent.get()),
             hold_seconds=round(self.hold_seconds.get(), 1),
-            fade_seconds=round(self.fade_seconds.get(), 1),
             placement=PLACEMENT_LABELS[self.placement.get()],
             launch_at_startup=self.launch_at_startup.get(),
             animations=self.animations.get(),
