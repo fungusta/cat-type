@@ -1104,6 +1104,12 @@ class SettingsWindow:
             "<Configure>",
             self._on_canvas_configure,
         )
+        # The Metrics chart trims itself to the viewport height it is given.
+        self.scroll_canvas.bind(
+            "<Configure>",
+            lambda _event: self._schedule_metrics_chart_fit(),
+            add="+",
+        )
         self.window.bind(
             "<MouseWheel>",
             self._on_mouse_wheel,
@@ -1426,6 +1432,7 @@ class SettingsWindow:
         self._ensure_page(selected).pack(fill="x")
         if selected == "Metrics":
             self._refresh_usage_metrics()
+            self._schedule_metrics_chart_fit()
         elif selected == "Wardrobe":
             self.wardrobe.refresh_progress()
         self.scroll_canvas.yview_moveto(0)
@@ -1481,6 +1488,9 @@ class SettingsWindow:
 
     def _build_metrics_page(self, parent: tk.Frame) -> None:
         self.metrics_page = page = tk.Frame(parent, background=self.BACKGROUND)
+        self._metrics_chart_full_height = max(
+            self.METRICS_CHART_HEIGHT, self.fonts["small"].metrics("linespace") * 12,
+        )
         # Keep the aggregate label available to integrations that update the
         # legacy counter live; the visible summary uses the All time stat.
         self.keystroke_count_title = tk.Label(
@@ -1501,9 +1511,9 @@ class SettingsWindow:
         self._build_metrics_controls(activity)
         self.metrics_chart = tk.Canvas(
             activity,
-            # Room for a two-line tooltip at any text scaling; at 100% the
-            # whole page still fits the 720x600 window without scrolling.
-            height=max(self.METRICS_CHART_HEIGHT, self.fonts["small"].metrics("linespace") * 12),
+            # Full height leaves room for a two-line tooltip at any text
+            # scaling; _fit_metrics_chart trims it before the page would scroll.
+            height=self._metrics_chart_full_height,
             background=self.CARD,
             highlightthickness=2,
             highlightbackground=self.CARD,
@@ -1539,6 +1549,35 @@ class SettingsWindow:
 
     METRICS_CHART_HEIGHT = 272
 
+    def _schedule_metrics_chart_fit(self) -> None:
+        if getattr(self, "_metrics_chart_fit_after_id", None) is None and hasattr(self, "metrics_chart"):
+            self._metrics_chart_fit_after_id = self.window.after_idle(self._fit_metrics_chart)
+
+    def _fit_metrics_chart(self) -> None:
+        """Give the chart what the viewport has left, up to its full height.
+
+        At 100% the page fits with the full chart; with larger text the
+        chart gives up height before the page would need to scroll, down to
+        a floor that still holds a two-line tooltip and the axis labels.
+        """
+        self._metrics_chart_fit_after_id = None
+        if self.active_page.get() != "Metrics" or not self.metrics_chart.winfo_exists():
+            return
+        self.window.update_idletasks()
+        viewport = self.scroll_canvas.winfo_height()
+        if viewport <= 1:
+            return
+        chart = self.metrics_chart
+        current = int(chart.cget("height"))
+        others = self.scroll_content.winfo_reqheight() - chart.winfo_reqheight()
+        frame = chart.winfo_reqheight() - current
+        floor = max(180, self.fonts["small"].metrics("linespace") * 8)
+        target = max(floor, min(self._metrics_chart_full_height, viewport - others - frame))
+        if target != current:
+            chart.configure(height=target)
+            # A real content change: let the scrollbar retry hiding.
+            self._invalidate_scrollbar_reflow()
+
     def _build_metrics_stats(self, panel: tk.Frame) -> None:
         """Three totals side by side in one panel, split by hairlines."""
         self.metrics_stats = panel
@@ -1573,18 +1612,31 @@ class SettingsWindow:
         self._reflow_metric_stats()
 
     def _reflow_metric_stats(self) -> None:
-        """Keep the totals side by side; stack them only when a number cannot fit."""
+        """Keep the totals side by side.
+
+        A number too wide for its third first drops to the smaller heading
+        face; only if that still cannot fit do the totals stack.
+        """
         panel = self.metrics_stats
         width = panel.winfo_width()
         values = tuple(label.cget("text") for label in self.metrics_stat_labels.values())
         count = len(self.metrics_stat_cells)
         padding = (self.ROW_PADX - self.PANEL_SIDE_GAP) * 2
-        widest = max(self.fonts["stat"].measure(text) for text in values) + padding
-        stacked = width > 1 and widest * count + (count - 1) > width
-        layout = (stacked, width if stacked else None)
+
+        def fits(font: tkfont.Font) -> bool:
+            widest = max(font.measure(text) for text in values) + padding
+            return width <= 1 or widest * count + (count - 1) <= width
+
+        font = next((face for face in (self.fonts["stat"], self.fonts["section"]) if fits(face)), None)
+        stacked = font is None
+        font = font or self.fonts["stat"]
+        layout = (stacked, str(font), width if stacked else None)
         if layout == self._metric_stats_layout:
             return
         self._metric_stats_layout = layout
+        for number in self.metrics_stat_labels.values():
+            number.configure(font=font)
+        self._schedule_metrics_chart_fit()
         for widget in (*self.metrics_stat_cells, *self.metrics_stat_dividers):
             widget.grid_forget()
         for column in range(count * 2 - 1):
@@ -1607,15 +1659,23 @@ class SettingsWindow:
             for label in cell.winfo_children():
                 label.configure(wraplength=wrap)
 
+    def _metrics_tight(self, pixels: int, floor: int) -> int:
+        """Spacing that tightens as text grows, so the toolbar keeps to one row."""
+        return max(floor, round(pixels / self._ui_scale()))
+
     def _segmented(
         self,
         parent: tk.Misc,
         variable: tk.Variable,
         choices: tuple[tuple[str, object], ...],
         command: Callable[[], None],
-    ) -> tuple[tk.Frame, dict[object, tk.Radiobutton]]:
-        """A compact segmented control: joined choices inside one hairline."""
-        frame = tk.Frame(parent, background=self.BORDER, padx=1, pady=1)
+    ) -> tuple[RoundedPanel, dict[object, tk.Radiobutton]]:
+        """A compact segmented control: joined choices inside one rounded hairline.
+
+        Native radio buttons keep keyboard and selection behaviour. They sit
+        inset from the outline far enough that their square corners stay
+        inside its rounded ones; the 1px gaps between them are the dividers.
+        """
         if not hasattr(self, "_segment_blank"):
             # The selected choice is bold; each is sized for its bold label so
             # selection never shifts its neighbours. A blank image lets Tk
@@ -1624,26 +1684,40 @@ class SettingsWindow:
             self._segment_bold.configure(weight="bold")
             self._segment_blank = tk.PhotoImage(master=self.window, width=1, height=1)
         bold, blank = self._segment_bold, self._segment_blank
-        height = self.fonts["small"].metrics("linespace") + self._scaled(8)
+        radius = self._scaled(8)
+        inset = round(radius * 0.3) + 1
+        panel = RoundedPanel(parent, background=self.CARD, fill=self.CARD,
+                             border=self.BORDER, radius=radius, padding=inset)
+        panel.content.configure(background=self.BORDER)
+        pad = self._metrics_tight(20, 12)
+        height = self.fonts["small"].metrics("linespace") + 8
         buttons: dict[object, tk.Radiobutton] = {}
         for index, (label, value) in enumerate(choices):
             button = tk.Radiobutton(
-                frame, text=label, variable=variable, value=value, command=command,
+                panel.content, text=label, variable=variable, value=value, command=command,
                 indicatoron=False, image=blank, compound="center",
-                width=bold.measure(label) + self._scaled(20), height=height,
-                # A flat 1px border paints as the face; focus turns it solid,
-                # so the keyboard ring never changes the control's size.
-                relief="flat", offrelief="flat", overrelief="", borderwidth=1,
-                highlightthickness=0, background=self.CARD, selectcolor=self.ACCENT,
+                width=bold.measure(label) + pad, height=height,
+                relief="flat", offrelief="flat", overrelief="", borderwidth=0,
+                # The focus ring is a palette-coloured 1px inset; unfocused it
+                # takes the segment's own fill, so it never shifts the layout.
+                highlightthickness=1, highlightcolor=self.FOCUS,
+                highlightbackground=self.CARD,
+                background=self.CARD, selectcolor=self.ACCENT,
                 activebackground=self.PEACH, activeforeground=self.INK,
                 foreground=self.INK, font=self.fonts["small"],
                 padx=0, pady=0, cursor=BUTTON_CURSOR, takefocus=True,
             )
-            button.bind("<FocusIn>", lambda _e, b=button: b.configure(relief="solid", offrelief="solid"), add="+")
-            button.bind("<FocusOut>", lambda _e, b=button: b.configure(relief="flat", offrelief="flat"), add="+")
             button.pack(side="left", padx=(0 if index == 0 else 1, 0))
             buttons[value] = button
-        return frame, buttons
+        # Size the canvas to its segments. RoundedPanel's own first measure
+        # runs before the content frame has a size, so set it now and again
+        # after that measure; each button's request is known at once.
+        width = sum(button.winfo_reqwidth() for button in buttons.values()) + len(buttons) - 1
+        height = max(button.winfo_reqheight() for button in buttons.values())
+        size = {"width": width + inset * 2, "height": height + inset * 2}
+        panel.configure(**size)
+        panel.after_idle(lambda: panel.winfo_exists() and panel.configure(**size))
+        return panel, buttons
 
     def _build_metrics_controls(self, parent: tk.Frame) -> None:
         """Range, view and period navigation on one 44px toolbar row."""
@@ -1661,7 +1735,8 @@ class SettingsWindow:
             self._change_metrics_view,
         )
         self.metrics_period = period = tk.Frame(toolbar, background=self.CARD)
-        glyph_width = self._scaled(24)
+        # A 24px target at any scaling; the glyph itself grows with the text.
+        glyph_width = 24
         self.metrics_previous_button = RoundedAction(
             period, text="‹", command=lambda: self._navigate_metrics_period(-1),
             link=True, link_color=self.INK, font=self.fonts["section"],
@@ -1688,44 +1763,86 @@ class SettingsWindow:
         self._refresh_metrics_range_buttons()
         self._refresh_metrics_view_buttons()
 
-    def _layout_metrics_toolbar(self) -> None:
-        """One 44px row at the 720px window.
+    def _metrics_toolbar_room(self) -> int:
+        """The width left for the date range text on a one-row toolbar."""
+        padx = self.ROW_PADX - self.PANEL_SIDE_GAP
+        gap = self._metrics_tight(8, 6)
+        used = (padx * 2 + gap * 2 + self.metrics_range_control.winfo_reqwidth()
+                + self.metrics_view_control.winfo_reqwidth()
+                + self.metrics_previous_button.winfo_reqwidth()
+                + self.metrics_next_button.winfo_reqwidth() + 8)
+        return self.metrics_toolbar.winfo_width() - used
 
-        Only when that row cannot fit (large text in a narrow window) does
-        each group take its own line, and the date range wrap within it,
-        since clipping the controls would be worse than a taller toolbar.
+    def _metrics_interval_for_width(self) -> str:
+        """The full dates while they fit one row; else without the current year."""
+        full, short = getattr(self, "_metrics_interval_choices", (self.metrics_interval_text.get(),) * 2)
+        room = self._metrics_toolbar_room()
+        if self.metrics_toolbar.winfo_width() <= 1 or self.fonts["small"].measure(full) <= room:
+            return full
+        return short if self.fonts["small"].measure(short) <= room else full
+
+    def _refit_metrics_interval(self) -> None:
+        self._metrics_interval_after_id = None
+        text = self._metrics_interval_for_width()
+        if self.metrics_interval_text.get() != text:
+            self.metrics_interval_text.set(text)
+
+    def _layout_metrics_toolbar(self) -> None:
+        """Lay the toolbar out on as few rows as fit.
+
+        "row": everything on one 44px row, as at the 720px window.
+        "two": both segmented controls on top, the date range below at the right.
+        "stack": each group on its own line, the date wrapping if it must;
+        a last resort for very large text in a narrow window.
         """
         toolbar = self.metrics_toolbar
         width = toolbar.winfo_width()
         padx = self.ROW_PADX - self.PANEL_SIDE_GAP
-        gap = self._scaled(8)
-        groups = (self.metrics_range_control, self.metrics_view_control, self.metrics_period)
-        interval = self.fonts["small"].measure(self.metrics_interval_text.get()) + 8
+        gap = self._metrics_tight(8, 6)
         glyphs = (self.metrics_previous_button.winfo_reqwidth()
                   + self.metrics_next_button.winfo_reqwidth())
-        needed = (padx * 2 + gap * 2 + glyphs + interval
-                  + sum(group.winfo_reqwidth() for group in groups[:2]))
-        stacked = width > 1 and needed > width
+        segments = (self.metrics_range_control.winfo_reqwidth() + gap
+                    + self.metrics_view_control.winfo_reqwidth())
+
+        text = self.metrics_interval_text.get()
+        if text != self._metrics_interval_for_width():
+            # Not from inside this variable's own trace: Tk's label would miss it.
+            if getattr(self, "_metrics_interval_after_id", None) is None:
+                self._metrics_interval_after_id = self.window.after_idle(self._refit_metrics_interval)
+        interval = self.fonts["small"].measure(text) + 8
+        if width <= 1 or interval - 8 <= self._metrics_toolbar_room():
+            mode = "row"
+        elif padx * 2 + segments <= width:
+            mode = "two"
+        else:
+            mode = "stack"
         room = width - padx * 2 - glyphs - 8
-        wrap = max(1, room) if stacked and interval > room else 0
-        layout = (stacked, wrap)
+        wrap = max(1, room) if mode != "row" and interval > room else 0
+        layout = (mode, wrap)
         if layout == self._metrics_toolbar_layout:
             return
         self._metrics_toolbar_layout = layout
         self.metrics_interval_label.configure(wraplength=wrap, justify="center")
-        for group in groups:
+        for group in (self.metrics_range_control, self.metrics_view_control, self.metrics_period):
             group.pack_forget()
-        if stacked:
-            toolbar.pack_propagate(True)
-            self.metrics_range_control.pack(side="top", anchor="w", padx=padx, pady=(8, 0))
-            self.metrics_view_control.pack(side="top", anchor="w", padx=padx, pady=(6, 0))
-            self.metrics_period.pack(side="top", anchor="e", padx=padx, pady=6)
-        else:
+        if mode == "row":
             toolbar.pack_propagate(False)
             toolbar.configure(height=self._scaled(self.ROW_HEIGHT))
             self.metrics_range_control.pack(side="left", padx=(padx, 0))
             self.metrics_view_control.pack(side="left", padx=(gap, 0))
             self.metrics_period.pack(side="right", padx=(gap, padx))
+        elif mode == "two":
+            toolbar.pack_propagate(True)
+            # Packed first, the date range takes a full-width strip at the bottom.
+            self.metrics_period.pack(side="bottom", anchor="e", padx=padx, pady=(4, 6))
+            self.metrics_range_control.pack(side="left", padx=(padx, 0), pady=(8, 0))
+            self.metrics_view_control.pack(side="left", padx=(gap, 0), pady=(8, 0))
+        else:
+            toolbar.pack_propagate(True)
+            self.metrics_range_control.pack(side="top", anchor="w", padx=padx, pady=(8, 0))
+            self.metrics_view_control.pack(side="top", anchor="w", padx=padx, pady=(6, 0))
+            self.metrics_period.pack(side="top", anchor="e", padx=padx, pady=6)
+        self._schedule_metrics_chart_fit()
 
     def _change_metrics_range(self) -> None:
         self.metrics_period_offset = 0
@@ -1758,7 +1875,7 @@ class SettingsWindow:
                 selectcolor=self.ACCENT if is_selected else self.CARD,
                 foreground=self.ACCENT_DARK if is_selected else self.INK,
                 font=self._segment_bold if is_selected else self.fonts["small"],
-                highlightbackground=self.FOCUS if is_selected else self.BORDER,
+                highlightbackground=self.ACCENT if is_selected else self.CARD,
             )
 
     def _change_metrics_view(self) -> None:
@@ -1810,17 +1927,20 @@ class SettingsWindow:
         end: date,
         *,
         today: date | None = None,
+        short: bool = False,
     ) -> str:
+        """The period's dates; ``short`` drops a year that is the current one."""
         today = today or datetime.now().astimezone().date()
+        month = "%b" if short and start.year == end.year == today.year else "%b %Y"
         if start == end:
             day_name = "Today" if end == today else end.strftime("%a")
-            return f"{day_name} · {end.day} {end.strftime('%b %Y')}"
+            return f"{day_name} · {end.day} {end.strftime(month)}"
         if start.year == end.year and start.month == end.month:
-            return f"{start.day}–{end.day} {end.strftime('%b %Y')}"
+            return f"{start.day}–{end.day} {end.strftime(month)}"
         if start.year == end.year:
             return (
                 f"{start.day} {start.strftime('%b')}–"
-                f"{end.day} {end.strftime('%b %Y')}"
+                f"{end.day} {end.strftime(month)}"
             )
         return (
             f"{start.day} {start.strftime('%b %Y')}–"
@@ -1982,13 +2102,11 @@ class SettingsWindow:
             interval_start = series[0][0]
             interval_end = series[-1][0]
             empty_message = "Start typing to see your daily rhythm"
-        self.metrics_interval_text.set(
-            self._metric_interval_label(
-                interval_start,
-                interval_end,
-                today=today,
-            )
+        self._metrics_interval_choices = tuple(
+            self._metric_interval_label(interval_start, interval_end, today=today, short=short)
+            for short in (False, True)
         )
+        self.metrics_interval_text.set(self._metrics_interval_for_width())
         self._refresh_metrics_navigation()
         width = max(1, canvas.winfo_width())
         height = max(180, canvas.winfo_height())

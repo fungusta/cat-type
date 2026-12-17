@@ -65,6 +65,21 @@ class ShelfFaceTests(unittest.TestCase):
         self.root = tk.Tk()
         self.addCleanup(self.root.destroy)
 
+    def test_panel_outlines_only_its_own_focus_not_a_focused_child(self):
+        panel = ui_surfaces.RoundedPanel(self.root, background="#FFF9F2", fill="#FFFFFF",
+                                         border="#E8E1DA", takefocus=True)
+        child = tk.Entry(panel.content)
+        child.pack()
+        panel.pack()
+        outside = tk.Entry(self.root)
+        outside.pack()
+        self.root.deiconify()
+        for target, outlined in ((panel, True), (outside, False), (child, False)):
+            target.focus_force()
+            self.root.update()
+            self.assertIs(self.root.focus_get(), target)
+            self.assertIs(panel._focused, outlined, target)
+
     def test_corner_slicing_matches_a_full_supersampled_face(self):
         from PIL import ImageChops
         panel = ui_surfaces.RoundedPanel(self.root, background="#FFF9F2",

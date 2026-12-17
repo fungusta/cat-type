@@ -776,7 +776,9 @@ class RoundedAction(tk.Canvas):
         # underlines while hovered or focused, instead of a soft pill.
         self._link = bool(kwargs.pop("link", False))
         self._link_color = str(kwargs.pop("link_color", BUTTON_INK))
-        # A glyph link (such as "‹") keeps a usable target and a spoken name.
+        # ``min_width`` applies to links only (a pill is already at least
+        # 68px), so a glyph link such as "‹" keeps a usable target.
+        # ``accessible_name`` overrides the spoken name for any action.
         self._min_width = int(kwargs.pop("min_width", 0))
         self._accessible_name = kwargs.pop("accessible_name", None)
         self._accent = BUTTON_ACCENT
@@ -1106,7 +1108,9 @@ class RoundedPanel(tk.Canvas):
         )
         self.content.bind("<Configure>", self._sync_size, add="+")
         self.bind("<Configure>", self._draw, add="+")
-        self.bind("<FocusIn>", lambda _event: self._set_focus(True), add="+")
+        # Tk also sends FocusIn to every ancestor of the focused widget; only
+        # outline the shelf when it holds focus itself, not a control inside it.
+        self.bind("<FocusIn>", lambda _event: self._set_focus(self.focus_get() is self), add="+")
         self.bind("<FocusOut>", lambda _event: self._set_focus(False), add="+")
         self.after_idle(self._sync_size)
 

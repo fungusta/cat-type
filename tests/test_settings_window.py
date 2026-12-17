@@ -981,6 +981,102 @@ class CompactShellTests(unittest.TestCase):
             view.metrics_next_button.invoke()
 
 
+    def _metrics_at(self, percent):
+        """A Metrics page at ``percent`` text scaling in a fresh 720x600 window."""
+        root = tk.Tk()
+        root.withdraw()
+        # Tk scaling leaks between interpreters here; put both back afterwards.
+        restore = [(interp, float(interp.tk.call("tk", "scaling"))) for interp in (self.root, root)]
+        self.addCleanup(root.destroy)
+        root.tk.call("tk", "scaling", percent / 100 * 96 / 72)
+        view = SettingsWindow(root, AppSettings(), Mock())
+        self.addCleanup(view.close)
+        self.addCleanup(lambda: [interp.tk.call("tk", "scaling", value) for interp, value in restore])
+        today = datetime.now().astimezone().date()
+        daily = {(today - timedelta(days=i)).isoformat(): 1_234_567 for i in range(60)}
+        view.update_usage_metrics(UsageMetrics(total_keystrokes=987_654_321, daily=daily))
+        view.show_page("Metrics")
+        view.window.geometry("720x600")
+        settle_settings_window(view)
+        return view
+
+    @staticmethod
+    def _toolbar_rows(view):
+        groups = (view.metrics_range_control, view.metrics_view_control, view.metrics_period)
+        return len({group.winfo_y() // 10 for group in groups if group.winfo_ismapped()})
+
+    def test_metrics_fit_720x600_at_larger_text_sizes(self):
+        for percent, most_rows in ((112.5, 1), (125, 2)):
+            view = self._metrics_at(percent)
+            for days in (1, 7, 30):
+                view.metrics_range_buttons[days].invoke()
+                view.metrics_previous_button.invoke()
+                settle_settings_window(view)
+                with self.subTest(percent=percent, days=days):
+                    self.assertEqual((view.window.winfo_width(), view.window.winfo_height()),
+                                     (720, 600))
+                    self.assertLessEqual(self._toolbar_rows(view), most_rows)
+                    # Nothing on the toolbar is squeezed or pushed past its edge.
+                    toolbar = view.metrics_toolbar
+                    for group in (view.metrics_range_control, view.metrics_view_control,
+                                  view.metrics_period):
+                        self.assertGreaterEqual(group.winfo_width(), group.winfo_reqwidth())
+                        self.assertLessEqual(group.winfo_x() + group.winfo_width(),
+                                             toolbar.winfo_width())
+                    self.assertFalse(view.scrollbar.winfo_ismapped())
+                    self.assertLessEqual(view.scroll_content.winfo_reqheight(),
+                                         view.scroll_canvas.winfo_height())
+                    # The totals stay side by side.
+                    cells = view.metrics_stat_cells
+                    self.assertEqual(len({cell.winfo_rooty() for cell in cells}), 1)
+                view.metrics_next_button.invoke()
+
+    def test_metrics_toolbar_uses_two_rows_before_three(self):
+        view = self._view(Mock())
+        view.show_page("Metrics")
+        settle_settings_window(view)
+        toolbar = view.metrics_toolbar
+        segments = (view.metrics_range_control.winfo_reqwidth()
+                    + view.metrics_view_control.winfo_reqwidth())
+        for width, layout in ((segments + 40, "two"), (segments - 40, "stack")):
+            with self.subTest(width=width), patch.object(toolbar, "winfo_width", return_value=width):
+                view._layout_metrics_toolbar()
+                self.assertEqual(view._metrics_toolbar_layout[0], layout)
+        with patch.object(toolbar, "winfo_width", return_value=segments + 40):
+            view._layout_metrics_toolbar()
+            self.root.update_idletasks()
+            range_y = view.metrics_range_control.winfo_y()
+            self.assertEqual(view.metrics_view_control.winfo_y(), range_y)
+            self.assertGreater(view.metrics_period.winfo_y(), range_y)
+            self.assertEqual(view.metrics_period.pack_info()["anchor"], "e")
+
+    def test_metrics_segments_are_rounded_with_a_palette_focus_ring(self):
+        from ui_surfaces import RoundedPanel
+        view = self._view(Mock())
+        view.show_page("Metrics")
+        settle_settings_window(view)
+        for control in (view.metrics_range_control, view.metrics_view_control):
+            self.assertIsInstance(control, RoundedPanel)
+            self.assertEqual(control._radius, view._scaled(8))
+            self.assertEqual(control._border, view.BORDER)
+            # The panel hugs its segments rather than Tk's default canvas width.
+            self.assertEqual(control.winfo_width(),
+                             control.content.winfo_reqwidth() + control._padding * 2)
+        button = view.metrics_range_buttons[1]
+        self.assertEqual(int(button.cget("highlightthickness")), 1)
+        self.assertEqual(str(button.cget("highlightcolor")), view.FOCUS)
+        width = button.winfo_reqwidth()
+        button.focus_force()
+        button.event_generate("<FocusIn>")
+        self.root.update()
+        self.assertEqual(str(button.cget("relief")), "flat")
+        self.assertEqual(button.winfo_reqwidth(), width)
+        # Unfocused, the ring takes its segment's own fill and disappears.
+        selected = view.metrics_range_buttons[view.metrics_range_days.get()]
+        self.assertEqual(str(selected.cget("highlightbackground")), view.ACCENT)
+        self.assertEqual(str(button.cget("highlightbackground")), view.CARD)
+
+
 class SettingsWindowUpdateCardTests(unittest.TestCase):
     def test_preview_error_visibility_changes_release_scrollbar_latch(self):
         view = SettingsWindow.__new__(SettingsWindow)
@@ -2071,10 +2167,8 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             self.settings_window.ACCENT,
         )
         self.assertEqual(
-            self.settings_window.metrics_range_buttons[1].cget(
-                "highlightbackground"
-            ),
-            self.settings_window.FOCUS,
+            self.settings_window.metrics_range_buttons[1].cget("foreground"),
+            self.settings_window.ACCENT_DARK,
         )
 
         self.settings_window.metrics_range_days.set(30)
