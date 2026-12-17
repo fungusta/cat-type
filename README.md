@@ -137,20 +137,20 @@ Press **Ctrl+Alt+Q** at any time to quit.
 
 ## Automatic updates
 
-Packaged Windows, macOS, and Linux builds check GitHub for a newer stable
-release at startup and again while running. After a successful check, Cat Type
+Packaged Windows, macOS, and Linux builds check the GitHub releases page
+(`github.com/fungusta/cat-type/releases/latest`) for a newer stable release at
+startup and again while running. After a successful check, Cat Type
 waits at least 24 hours before checking automatically again. You can check at
-any time with **Check for updates** in Settings. Windows and Linux ask for
-confirmation before downloading or installing an available update.
+any time with **Check for updates** in Settings. Checks never open a window.
 
-On macOS, an available update opens a small window with **Install Update**,
-**Remind Me Later**, and **Skip This Version**. A window opened by an automatic
-check never takes keyboard focus from the app you are typing in; click it to
-use the keyboard. **Remind Me Later** asks again after the next daily check,
-and **Skip This Version** stays quiet about that version until a newer one is
-released (pressing **Check for updates** still offers it). **Install Update**
-shows download progress, can be cancelled while downloading, and shows any
-error with a **Download Manually** link.
+When a newer release exists, the Settings button becomes **Update to X** and
+the tray menu gains **Update to Cat Type X**. Choosing it downloads, verifies
+and prepares the update in the background while Cat Type keeps running; the
+Settings status shows progress. When it is ready, a notification says so and
+the button becomes **Restart to update**. Choosing it quits Cat Type, installs
+the update and reopens the new version. Quitting instead throws the prepared
+update away; it is offered again on the next check. A failed download or
+install shows the reason in Settings and offers **Update to X** again.
 
 Downloads come from the public Cat Type GitHub release and are accepted only
 when their SHA-256 digest matches the exact asset entry in the release's
