@@ -813,6 +813,20 @@ class CompactShellTests(unittest.TestCase):
         self.assertEqual((view.window.winfo_width(), view.window.winfo_height()), (720, 600))
         self.assertTrue(view.scrollbar.winfo_ismapped())
 
+    def test_opening_on_wardrobe_then_visiting_settings_never_moves_or_grows_the_window(self):
+        # cat_type opens straight onto Wardrobe when there are unseen unlocks.
+        view = SettingsWindow(self.root, AppSettings(), Mock())
+        view.show_page("Wardrobe")
+        settle_settings_window(view)
+        view.window.geometry("+37+41")
+        settle_settings_window(view)
+        moved = (view.window.winfo_x(), view.window.winfo_y())
+        view.show_page("Settings")
+        settle_settings_window(view, passes=12)
+        self.assertTrue(view._settings_built)
+        self.assertEqual((view.window.winfo_x(), view.window.winfo_y()), moved)
+        self.assertEqual((view.window.winfo_width(), view.window.winfo_height()), (720, 600))
+
     def test_footer_is_a_ruled_strip_that_the_rail_divider_meets(self):
         view = self._view(Mock())
         rule = view.footer_rule

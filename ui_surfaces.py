@@ -784,7 +784,8 @@ class RoundedAction(tk.Canvas):
         self._accessible_name = kwargs.pop("accessible_name", None)
         self._accent = BUTTON_ACCENT
         self._ink = BUTTON_INK
-        self._muted = BUTTON_MUTED
+        # ``disabled_color`` lets a glyph link fade further back when off.
+        self._muted = str(kwargs.pop("disabled_color", BUTTON_MUTED))
         self._shadow = BUTTON_SHADOW
         self._border = BUTTON_BORDER
         self._fill = self._accent if "Accent" in style else "#FFFFFF"

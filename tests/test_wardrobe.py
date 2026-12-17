@@ -174,6 +174,37 @@ class WardrobeTests(unittest.TestCase):
         self.assertEqual(view.slots["hat"].get(), "crown")
         self.assertEqual(view.tiles["crown"].state, "equipped")
 
+    def test_arrows_are_drawn_glyph_links_that_dim_at_the_ends(self):
+        # A plain tk.Button draws a grey native bezel on macOS Aqua.
+        from ui_surfaces import RoundedAction
+        from wardrobe_view import ARROW_OFF
+        carousel = self._carousel_with(n_items=7)
+        carousel.pack()
+        self.root.update()
+        prev, nxt = carousel.prev_button, carousel.next_button
+        for button in (prev, nxt):
+            self.assertIsInstance(button, RoundedAction)
+            self.assertEqual(button.cget('accessible_role'), 'button')
+            self.assertGreaterEqual(button.winfo_width(), 24)
+        self.assertEqual(prev.cget('accessible_name'), 'Previous page')
+        self.assertEqual(nxt.cget('accessible_name'), 'Next page')
+
+        def glyph_colour(button):
+            (text,) = [item for item in button.find_all() if button.type(item) == 'text']
+            return button.itemcget(text, 'fill')
+
+        self.assertEqual(str(prev.cget('state')), 'disabled')
+        self.assertEqual(glyph_colour(prev), ARROW_OFF)
+        self.assertEqual(str(nxt.cget('state')), 'normal')
+        self.assertNotEqual(glyph_colour(nxt), ARROW_OFF)
+        nxt.invoke()
+        self.assertEqual(carousel.page, 1)
+        self.assertEqual(glyph_colour(nxt), ARROW_OFF)
+        self.assertNotEqual(glyph_colour(prev), ARROW_OFF)
+        # A disabled arrow does nothing.
+        nxt.invoke()
+        self.assertEqual(carousel.page, 1)
+
     def test_short_slot_has_single_page(self):
         carousel = self._carousel_with(n_items=3)
         self.assertEqual(carousel.indicator.get(), "1 / 1")
@@ -198,6 +229,51 @@ class WardrobeTests(unittest.TestCase):
         self.assertEqual((carousel.page, carousel.page_count), (1, 2))
         self.assertEqual(carousel.indicator.get(), "2 / 2")
         self.assertEqual(carousel.visible_ids(), ('flower-lei', 'red-bandana'))
+
+    def test_a_new_item_past_page_one_is_paged_into_view(self):
+        view = self._view(unlocked=set())
+        hats = view.carousels['hat']
+        self.assertEqual(hats.page, 0)
+        view.update_unlocks({'laurel-wreath'}, (ACCESSORY_BY_ID['laurel-wreath'],))
+        self.assertEqual(hats.page, 1)
+        self.assertIn('laurel-wreath', hats.visible_ids())
+        self.assertEqual(hats.indicator.get(), '2 / 2')
+        # A revealed secret lands on its slot's last page and is shown there.
+        neck = view.carousels['neck']
+        view.update_unlocks({'laurel-wreath', 'sunrise-scarf'}, (ACCESSORY_BY_ID['sunrise-scarf'],))
+        self.assertIn('sunrise-scarf', neck.visible_ids())
+        self.assertEqual(neck.page, neck.page_count - 1)
+        # Carousels without anything new stay where they were.
+        self.assertEqual(hats.page, 1)
+        self.assertEqual(view.carousels['glasses'].page, 0)
+
+    def test_the_worn_item_past_page_one_is_shown_when_the_wardrobe_builds(self):
+        view = self._view(unlocked={'laurel-wreath'}, hat='laurel-wreath')
+        hats = view.carousels['hat']
+        self.assertEqual(hats.page, 1)
+        self.assertIn('laurel-wreath', hats.visible_ids())
+        self.assertEqual(view.carousels['glasses'].page, 0)
+
+    def test_new_unlocks_waiting_at_build_are_shown_in_the_settings_window(self):
+        window = SettingsWindow(
+            self.root, AppSettings(cat_style='white'), self.saved.append,
+            str(ASSETS / 'cat-type.png'), unlocked_accessories={'laurel-wreath'},
+            newly_unlocked=(ACCESSORY_BY_ID['laurel-wreath'],),
+            usage_metrics=UsageMetrics(total_keystrokes=640),
+        )
+        self.addCleanup(window.close)
+        window.show_page('Wardrobe')
+        window.window.update()
+        self.assertIn('laurel-wreath', window.wardrobe.carousels['hat'].visible_ids())
+
+    def test_page_count_grows_when_a_secret_is_revealed(self):
+        view = self._view(unlocked=set())
+        neck = view.carousels['neck']
+        self.assertEqual(neck.page_count, 2)
+        view.update_unlocks({'moon-pendant', 'cozy-scarf', 'beta-bandana', 'sunrise-scarf'})
+        self.assertEqual(neck.page_count, 3)
+        self.assertEqual(neck.indicator.get(), '1 / 3')
+        self.assertEqual(str(neck.next_button.cget('state')), 'normal')
 
     def test_focus_item_pages_its_carousel_to_the_item(self):
         window = self.window()

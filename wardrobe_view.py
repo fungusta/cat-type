@@ -16,7 +16,8 @@ from cat_accessories import ACCESSORY_BY_ID, ACCESSORY_SLOTS, Accessory, visible
 from cat_artwork import item_art
 from usage_metrics import UsageMetrics
 from ui_surfaces import (
-    BUTTON_CURSOR, BUTTON_HOVER, RoundedPanel, Tween, blend, faded_art, status_mark_image,
+    BUTTON_CURSOR, BUTTON_HOVER, RoundedAction, RoundedPanel, Tween, blend, faded_art,
+    status_mark_image,
 )
 
 
@@ -346,19 +347,23 @@ class ItemCarousel(tk.Frame):
         self.page_count = 1
         self.indicator = tk.StringVar(master=self, value="1 / 1")
         self._tiles: list[tk.Misc] = []
+        # Drawn glyph links, like the Metrics period arrows: a tk.Button
+        # would draw a grey native bezel on macOS. Tiles page with the
+        # arrow keys, so the arrows stay out of the tab order.
         arrow = dict(
-            font=fonts["section"], relief="flat", overrelief="flat", borderwidth=0,
-            highlightthickness=0, padx=0, pady=0, takefocus=False,
-            background=palette["card"], activebackground=palette["card"],
-            foreground=palette["ink"], activeforeground=palette["accent_dark"],
-            disabledforeground=ARROW_OFF,
+            link=True, link_color=palette["ink"], disabled_color=ARROW_OFF,
+            font=fonts["section"], min_width=24, takefocus=False,
         )
-        self.prev_button = tk.Button(self, text="\u2039", command=self.previous_page, **arrow)
+        self.prev_button = RoundedAction(
+            self, text="\u2039", command=self.previous_page,
+            accessible_name="Previous page", **arrow)
         self.strip = tk.Frame(self, background=palette["card"])
-        self.next_button = tk.Button(self, text="\u203a", command=self.next_page, **arrow)
-        self.prev_button.grid(row=0, column=0, sticky="ns")
+        self.next_button = RoundedAction(
+            self, text="\u203a", command=self.next_page,
+            accessible_name="Next page", **arrow)
+        self.prev_button.grid(row=0, column=0)
         self.strip.grid(row=0, column=1, sticky="ew", padx=2)
-        self.next_button.grid(row=0, column=2, sticky="ns")
+        self.next_button.grid(row=0, column=2)
         self.grid_columnconfigure(1, weight=1)
         for column in range(self.PAGE_SIZE):
             self.strip.grid_columnconfigure(column, weight=1, uniform="tile")
@@ -460,6 +465,11 @@ class WardrobeView(tk.Frame):
         for slot in ACCESSORY_SLOTS:
             self._build_section(slot)
         self.update_unlocks(unlocked)
+        # Open each carousel on the page holding what the cat is wearing.
+        for slot, carousel in self.carousels.items():
+            worn = self.slots[slot].get()
+            if worn in self.tiles and ACCESSORY_BY_ID[worn].slot == slot:
+                carousel.show_item(worn)
 
     # Layout ----------------------------------------------------------------
 
@@ -617,5 +627,11 @@ class WardrobeView(tk.Frame):
             self._on_content_change()
         self._visible_ids = visible_ids
         if newly_unlocked:
-            self._new_ids.update(item.id for item in newly_unlocked)
+            fresh = {item.id for item in newly_unlocked}
+            self._new_ids.update(fresh)
+            # Page each carousel to its first new tile, which may sit past page 1.
+            for slot, carousel in self.carousels.items():
+                first = next((tile for tile in carousel.tiles if tile.item_id in fresh), None)
+                if first is not None:
+                    carousel.show_item(first.item_id)
         self._refresh_status()

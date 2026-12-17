@@ -600,6 +600,9 @@ class SettingsWindow:
         self._preview_errors: set[tuple[str, str]] = set()
         self._shelves_after_id: str | None = None
         self._startup_fit_remaining = 6
+        # Any page switch ends startup: from then on the window never moves
+        # or grows on its own, even when Settings is first built later.
+        self._startup_fit_disarmed = False
         self._startup_hydration_started = False
         self._scroll_sync_after_id: str | None = None
         self._pending_wardrobe_new_ids = {item.id for item in newly_unlocked}
@@ -1180,7 +1183,8 @@ class SettingsWindow:
         Later content changes (a new Input Monitoring hint, a preview error)
         scroll inside the window instead of growing it under the user.
         """
-        self._fit_hydrated_content()
+        if not self._startup_fit_disarmed:
+            self._fit_hydrated_content()
         self._startup_fit_remaining = 0
 
     def _fit_hydrated_content(self) -> None:
@@ -1417,10 +1421,10 @@ class SettingsWindow:
     def _switch_page(self) -> None:
         self._invalidate_scrollbar_reflow()
         selected = self.active_page.get()
-        if selected != "Settings":
-            self._startup_fit_remaining = 0
-        elif (self._startup_hydration_started and self._shelves_after_id is None
-              and not self._settings_built):
+        self._startup_fit_disarmed = True
+        self._startup_fit_remaining = 0
+        if (selected == "Settings" and self._startup_hydration_started
+                and self._shelves_after_id is None and not self._settings_built):
             self._shelves_after_id = self.window.after_idle(self._build_settings_shelves)
         self._refresh_page_buttons()
         for page in self._page_views.values():
@@ -3006,7 +3010,8 @@ class SettingsWindow:
         if bounds is not None:
             self.scroll_canvas.configure(scrollregion=bounds)
         self._sync_scrollbar_visibility()
-        if self._startup_fit_remaining and getattr(self, "_settings_built", False):
+        if (self._startup_fit_remaining and not self._startup_fit_disarmed
+                and getattr(self, "_settings_built", False)):
             self._startup_fit_remaining -= 1
             self._fit_hydrated_content()
 
