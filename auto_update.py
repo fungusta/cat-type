@@ -80,13 +80,30 @@ class UpdateEvent:
         "cancelled",
         "progress",
         "stage",
-        "install-started",
+        "ready",
     ]
     message: str = ""
     update: AvailableUpdate | None = None
     received: int = 0
     total: int = 0
     manual: bool = False
+    prepared: object | None = None
+
+
+UpdatePhase = Literal["idle", "checking", "available", "downloading", "ready"]
+
+
+@dataclass(frozen=True)
+class UpdateUiState:
+    """What the Settings button, status line and tray item show.
+
+    ``available`` offers Update, ``downloading`` covers download, verify and
+    prepare, and ``ready`` offers Restart to update.
+    """
+
+    phase: UpdatePhase
+    status: str
+    version: str | None = None
 
 
 def _require_aware(moment: datetime) -> None:

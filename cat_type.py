@@ -47,6 +47,7 @@ from auto_update import (
     UpdateEvent,
     UpdateService,
     UpdateStateStore,
+    UpdateUiState,
     is_newer_version,
 )
 from cat_settings import (
@@ -116,7 +117,7 @@ LLKHF_EXTENDED = 0x01
 PawAction = Literal["left", "right", "both", "alternate", "stomp", "erase"]
 VK_RETURN = 0x0D
 VK_BACK = 0x08
-UpdateHandoffStage = Literal["prepare", "start"]
+UpdateHandoffStage = Literal["prepare"]
 
 LEFT_WINDOWS_KEYS = frozenset(
     {
@@ -1675,10 +1676,6 @@ class ControllerUpdateState(Protocol):
 
     def record_success(self, now: datetime) -> None: ...
 
-    def skipped_version(self) -> str | None: ...
-
-    def skip_version(self, version: str) -> None: ...
-
     def record_install_attempt(self, version: str) -> None: ...
 
     def take_install_attempt(self) -> str | None: ...
@@ -1784,16 +1781,6 @@ def _create_tk_root() -> tk.Tk:
     raise RuntimeError("unreachable")
 
 
-def _default_update_prompt_factory(
-    platform_name: str,
-) -> Callable[..., object] | None:
-    if platform_name != "darwin":
-        return None
-    from update_prompt import MacUpdatePrompt
-
-    return MacUpdatePrompt
-
-
 def _describe_update_error(error: BaseException) -> str:
     """Return update failure text without errno numbers or file paths."""
     # System call failures carry an errno and usually a path; messages that
@@ -1825,7 +1812,6 @@ class CatTypeApp:
     MAX_CONTINUITY_SNAPSHOT_AGE_SECONDS = 0.25
     USAGE_FLUSH_INTERVAL_MS = 30_000
     UPDATE_RECHECK_INTERVAL_MS = 3_600_000
-    UPDATE_PROMPT_CLICKABLE_DELAY_MS = 250
     SECURE_INPUT_POLL_MS = 2_000
 
     def __init__(
@@ -1838,8 +1824,6 @@ class CatTypeApp:
         update_state: ControllerUpdateState | None = None,
         update_installer: ControllerUpdateInstaller | None = None,
         thread_runner: UpdateThreadRunner | None = None,
-        confirm_update: Callable[[AvailableUpdate], bool] | None = None,
-        update_prompt_factory: Callable[..., object] | None = None,
         platform_name: str = sys.platform,
         machine: str | None = None,
         frozen: bool | None = None,
@@ -1969,20 +1953,10 @@ class CatTypeApp:
             thread_runner=(
                 _DaemonUpdateRunner() if thread_runner is None else thread_runner
             ),
-            confirm_update=(
-                self._confirm_available_update
-                if confirm_update is None
-                else confirm_update
-            ),
             platform_name=platform_name,
             machine=machine or runtime_platform.machine(),
             frozen=is_frozen,
             now=now or (lambda: datetime.now(timezone.utc)),
-            prompt_factory=(
-                _default_update_prompt_factory(platform_name)
-                if update_prompt_factory is None
-                else update_prompt_factory
-            ),
         )
 
         self.root = _create_tk_root()
@@ -2057,23 +2031,18 @@ class CatTypeApp:
         update_state: ControllerUpdateState,
         update_installer: ControllerUpdateInstaller,
         thread_runner: UpdateThreadRunner,
-        confirm_update: Callable[[AvailableUpdate], bool],
         platform_name: str,
         machine: str,
         frozen: bool,
         now: Callable[[], datetime],
         before_handoff: Callable[[UpdateHandoffStage], None] | None = None,
-        prompt_factory: Callable[..., object] | None = None,
     ) -> None:
         self.update_events: queue.SimpleQueue[UpdateEvent] = queue.SimpleQueue()
-        self._update_prompt_factory = prompt_factory
-        self._update_prompt: object | None = None
         self._update_cancel = threading.Event()
         self._update_service = update_service
         self._update_state = update_state
         self._update_installer = update_installer
         self._update_thread_runner = thread_runner
-        self._confirm_update = confirm_update
         self._platform_name = platform_name
         self._machine = machine
         self._frozen = frozen
@@ -2085,6 +2054,15 @@ class CatTypeApp:
         self._next_update_operation_id = 0
         self._active_update_operation_id: int | None = None
         self._pending_manual_update_check = False
+        # A check that runs while Update is already offered stays out of
+        # sight: it only ever moves the offer to a newer version.
+        self._quiet_check_operation_id: int | None = None
+        self._available_update: AvailableUpdate | None = None
+        self._ready_update: tuple[AvailableUpdate, object] | None = None
+        self.update_ui_state = UpdateUiState(
+            "idle",
+            getattr(self, "_update_status", "Ready to check for updates."),
+        )
 
     def _begin_update_operation(self) -> int | None:
         with self._update_lifecycle_lock:
@@ -2109,13 +2087,8 @@ class CatTypeApp:
             return True
 
     def check_for_updates(self, manual: bool = False) -> None:
-        prompt = getattr(self, "_update_prompt", None)
-        if (
-            manual
-            and prompt is not None
-            and self._active_update_operation_id is not None
-        ):
-            prompt.bring_to_front(True)
+        if self.update_ui_state.phase in {"downloading", "ready"}:
+            # Update was already chosen; a newer release can wait.
             return
         if not manual:
             if not (
@@ -2136,7 +2109,10 @@ class CatTypeApp:
                     if not self._shutting_down:
                         self._pending_manual_update_check = True
             return
-        self._set_update_status("Checking for updates…", checking=True)
+        quiet = self.update_ui_state.phase == "available"
+        self._quiet_check_operation_id = operation_id if quiet else None
+        if not quiet:
+            self._set_update_ui(UpdateUiState("checking", "Checking for updates…"))
 
         def check_worker() -> None:
             try:
@@ -2212,6 +2188,32 @@ class CatTypeApp:
             self._schedule_periodic_update_check,
         )
 
+    def primary_update_action(self) -> None:
+        """The Settings button and tray item: check, Update or Restart."""
+        phase = self.update_ui_state.phase
+        if phase == "idle":
+            self.check_for_updates(manual=True)
+        elif phase == "available":
+            self.download_update()
+        elif phase == "ready":
+            self.restart_to_update()
+
+    def _post_update_notice(self, title: str, message: str, identifier: str) -> None:
+        icon = getattr(self, "_tray_icon", None)
+
+        def tray_notice() -> None:
+            if icon is not None and getattr(icon, "HAS_NOTIFICATION", False):
+                try:
+                    icon.notify(message, title)
+                except Exception:
+                    pass
+
+        try:
+            if not post_notice(title, message, identifier, tray_notice):
+                tray_notice()
+        except Exception:
+            pass
+
     def _report_failed_update_install(self) -> None:
         """Tell the user when the update they chose to install did not land.
 
@@ -2230,29 +2232,19 @@ class CatTypeApp:
             return
         if not failed:
             return
-        self._set_update_status(
-            f"Cat Type {attempted} couldn't be installed, so Cat Type "
-            f"{APP_VERSION} reopened. Download it from {RELEASES_URL}"
+        self._set_update_ui(
+            UpdateUiState(
+                "idle",
+                f"Cat Type {attempted} couldn't be installed, so Cat Type "
+                f"{APP_VERSION} reopened. Download it from {RELEASES_URL}",
+            )
         )
-        title = "Cat Type couldn't update"
-        message = (
+        self._post_update_notice(
+            "Cat Type couldn't update",
             f"Cat Type {attempted} couldn't be installed. "
-            "Download it from the Cat Type releases page."
+            "Download it from the Cat Type releases page.",
+            "update-install-failed",
         )
-        icon = getattr(self, "_tray_icon", None)
-
-        def tray_notice() -> None:
-            if icon is not None and getattr(icon, "HAS_NOTIFICATION", False):
-                try:
-                    icon.notify(message, title)
-                except Exception:
-                    pass
-
-        try:
-            if not post_notice(title, message, "update-install-failed", tray_notice):
-                tray_notice()
-        except Exception:
-            pass
 
     def _clear_pending_manual_update_check(self) -> None:
         with self._update_lifecycle_lock:
@@ -2265,24 +2257,34 @@ class CatTypeApp:
             self._pending_manual_update_check = False
         self.check_for_updates(manual=True)
 
-    def _confirm_available_update(self, update: AvailableUpdate) -> bool:
-        # An automatic check can open this while the user is typing in another
-        # app; make Return answer "No" so a stray keypress never installs.
-        manual = getattr(self, "_confirming_manual_update", False)
-        return messagebox.askyesno(
-            "Cat Type update",
-            f"Cat Type {update.version} is available. Download and install it now?",
-            parent=self.root,
-            default=messagebox.YES if manual else messagebox.NO,
-        )
-
-    def _set_update_status(self, text: str, checking: bool = False) -> None:
-        self._update_status = text
+    def _set_update_ui(self, state: UpdateUiState) -> None:
+        self.update_ui_state = state
+        self._update_status = state.status
+        settings_window = getattr(self, "_settings_window", None)
         if (
-            self._settings_window is not None
-            and self._settings_window.window.winfo_exists()
+            settings_window is not None
+            and settings_window.window.winfo_exists()
         ):
-            self._settings_window.set_update_status(text, checking=checking)
+            settings_window.set_update_status(
+                state.status,
+                checking=state.phase in {"checking", "downloading"},
+            )
+        tray_icon = getattr(self, "_tray_icon", None)
+        if tray_icon is not None:
+            try:
+                tray_icon.update_menu()
+            except Exception:
+                pass
+
+    def _offer_update(self, update: AvailableUpdate, status: str | None = None) -> None:
+        self._available_update = update
+        self._set_update_ui(
+            UpdateUiState(
+                "available",
+                status or f"Cat Type {update.version} is available.",
+                update.version,
+            )
+        )
 
     def _drain_update_events(self) -> None:
         while True:
@@ -2294,21 +2296,30 @@ class CatTypeApp:
 
     def _handle_update_event(self, event: UpdateEvent) -> None:
         with self._update_lifecycle_lock:
-            if event.operation_id != self._active_update_operation_id:
+            stale = event.operation_id != self._active_update_operation_id
+            if event.kind == "ready" and (stale or self._shutting_down):
+                # Quit (or a newer operation) won the race: nothing will ever
+                # start this staged copy, so remove it now.
+                self._discard_prepared_update(event.prepared)
                 return
-        prompt = getattr(self, "_update_prompt", None)
+            if stale:
+                return
         if event.kind == "progress":
-            percent = round(event.received * 100 / event.total) if event.total else 0
-            text = f"Downloading update… {percent}%"
-            self._set_update_status(text, checking=True)
-            if prompt is not None:
-                fraction = event.received / event.total if event.total else 0.0
-                prompt.show_progress(text, fraction)
+            if event.total:
+                percent = round(event.received * 100 / event.total)
+                text = f"Downloading update… {percent}%"
+            else:
+                text = "Downloading update…"
+            self._set_update_ui(
+                UpdateUiState("downloading", text, self.update_ui_state.version)
+            )
             return
         if event.kind == "stage":
-            self._set_update_status(event.message, checking=True)
-            if prompt is not None:
-                prompt.show_progress(event.message, None)
+            self._set_update_ui(
+                UpdateUiState(
+                    "downloading", event.message, self.update_ui_state.version
+                )
+            )
             return
 
         terminal = event.kind in {
@@ -2316,148 +2327,80 @@ class CatTypeApp:
             "unavailable",
             "error",
             "cancelled",
-            "install-started",
-        } or (event.kind == "check-result" and event.update is None)
+            "ready",
+            "check-result",
+        }
+        quiet = event.operation_id == self._quiet_check_operation_id
         if terminal:
             self._finish_update_operation(event.operation_id)
+            if quiet:
+                self._quiet_check_operation_id = None
         if self._shutting_down:
             return
+        if quiet:
+            # Only a newer release changes what is already offered.
+            current = self._available_update
+            if (
+                event.kind == "check-result"
+                and event.update is not None
+                and (
+                    current is None
+                    or is_newer_version(event.update.version, current.version)
+                )
+            ):
+                self._offer_update(event.update)
+            return
         if event.kind == "not-due":
-            self._set_update_status("Ready to check for updates.")
+            self._set_update_ui(UpdateUiState("idle", "Ready to check for updates."))
             self._replay_pending_manual_update_check()
             return
         if event.kind == "unavailable":
             self._clear_pending_manual_update_check()
-            self._set_update_status(event.message)
+            self._set_update_ui(UpdateUiState("idle", event.message))
             return
         if event.kind == "error":
             detail = event.message or "Unknown update error"
-            self._set_update_status(f"Update failed: {detail}")
-            if prompt is not None:
-                prompt.show_error(detail)
-            self._replay_pending_manual_update_check()
+            update = self._available_update
+            if update is not None and self.update_ui_state.phase == "downloading":
+                self._offer_update(update, f"Update failed: {detail}")
+            else:
+                self._set_update_ui(UpdateUiState("idle", f"Update failed: {detail}"))
+                self._replay_pending_manual_update_check()
             return
         if event.kind == "cancelled":
             self._clear_pending_manual_update_check()
-            self._set_update_status("Update cancelled.")
-            self._close_update_prompt()
+            update = self._available_update
+            if update is not None:
+                self._offer_update(update)
             return
-        if event.kind == "install-started":
-            self._clear_pending_manual_update_check()
-            self._set_update_status(event.message)
-            self._close_update_prompt()
-            self.shutdown()
+        if event.kind == "ready":
+            assert event.update is not None
+            self._ready_update = (event.update, event.prepared)
+            version = event.update.version
+            self._set_update_ui(
+                UpdateUiState(
+                    "ready",
+                    f"Cat Type {version} is ready. Restart to finish updating.",
+                    version,
+                )
+            )
+            self._post_update_notice(
+                "Cat Type update ready",
+                f"Cat Type {version} is ready — restart to update.",
+                "update-ready",
+            )
             return
-        if event.kind != "check-result":
-            return
-        # A press of "Check for updates" while an automatic check was already
-        # running makes that check's answer the user's own.
-        with self._update_lifecycle_lock:
-            manual = event.manual or self._pending_manual_update_check
-            self._pending_manual_update_check = False
+        # check-result
+        self._clear_pending_manual_update_check()
         if event.update is None:
-            self._set_update_status("Cat Type is up to date.")
+            self._available_update = None
+            self._set_update_ui(UpdateUiState("idle", "Cat Type is up to date."))
             return
-
-        update = event.update
-        if not manual and update.version == self._update_state.skipped_version():
-            self._finish_update_operation(event.operation_id)
-            self._set_update_status(
-                f"Cat Type {update.version} is available (skipped)."
-            )
-            return
-        self._set_update_status(f"Cat Type {update.version} is available.")
-        if getattr(self, "_update_prompt_factory", None) is not None:
-            self._open_update_prompt(
-                update,
-                event.operation_id,
-                take_focus=manual,
-            )
-            return
-        self._confirming_manual_update = manual
-        if not self._confirm_update(update):
-            self._finish_update_operation(event.operation_id)
-            self._set_update_status("Update cancelled.")
-            return
-        self._start_update_install(update, event.operation_id)
-
-    def _open_update_prompt(
-        self,
-        update: AvailableUpdate,
-        operation_id: int,
-        *,
-        take_focus: bool,
-    ) -> None:
-        self._close_update_prompt()
-        factory = self._update_prompt_factory
-        assert factory is not None
-        if take_focus:
-            # The user asked for this check: bring Cat Type forward so the
-            # prompt can become the key window and take Return and Escape.
-            self._activate_for_update_prompt()
-        try:
-            self._update_prompt = factory(
-                self.root,
-                update,
-                APP_VERSION,
-                take_focus=take_focus,
-                on_choice=lambda choice: self._on_update_prompt_choice(
-                    choice, update, operation_id
-                ),
-                on_cancel=self._update_cancel.set,
-                on_download_manually=lambda: webbrowser.open(update.html_url),
-                on_activate=self._activate_for_update_prompt,
-                on_closed=self._on_update_prompt_closed,
-            )
-        except Exception:
-            # The prompt is optional; the cat's animation loop is not.
-            self._update_prompt = None
-            self._finish_update_operation(operation_id)
-            self._set_update_status(
-                f"Cat Type {update.version} is available. "
-                f"Download it from {RELEASES_URL}"
-            )
-            self._on_update_prompt_closed()
-            return
-        if not take_focus:
-            # Shown under the idle "prohibited" policy so it cannot steal
-            # focus; once on screen, the accessory policy lets a click reach
-            # it like any background app's window, still without activating.
-            self.root.after(
-                self.UPDATE_PROMPT_CLICKABLE_DELAY_MS,
-                self._make_update_prompt_clickable,
-            )
-
-    def _on_update_prompt_choice(
-        self,
-        choice: str,
-        update: AvailableUpdate,
-        operation_id: int,
-    ) -> None:
-        with self._update_lifecycle_lock:
-            if (
-                self._shutting_down
-                or self._active_update_operation_id != operation_id
-            ):
-                return
-        if choice == "install":
-            prompt = self._update_prompt
-            if prompt is not None:
-                prompt.show_progress("Downloading update… 0%", 0.0)
-            self._start_update_install(update, operation_id)
-            return
-        if choice == "skip":
-            try:
-                self._update_state.skip_version(update.version)
-            except Exception:
-                pass
-            self._set_update_status(
-                f"Cat Type {update.version} is available (skipped)."
-            )
-        self._finish_update_operation(operation_id)
-        self._close_update_prompt()
+        self._offer_update(event.update)
 
     def _discard_prepared_update(self, prepared: object) -> None:
+        if prepared is None:
+            return
         discard = getattr(self._update_installer, "discard", None)
         if discard is None:
             return
@@ -2466,49 +2409,27 @@ class CatTypeApp:
         except Exception:
             pass
 
-    def _close_update_prompt(self) -> None:
-        prompt = getattr(self, "_update_prompt", None)
-        if prompt is not None:
-            prompt.close()
-        self._update_prompt = None
-
-    def _on_update_prompt_closed(self) -> None:
-        self._update_prompt = None
-        settings_window = getattr(self, "_settings_window", None)
-        try:
-            settings_open = (
-                settings_window is not None
-                and bool(settings_window.window.winfo_exists())
-            )
-        except tk.TclError:
-            settings_open = False
-        if not settings_open:
-            self._return_to_macos_background_policy()
-
-    def _make_update_prompt_clickable(self) -> None:
-        if getattr(self, "_update_prompt", None) is None:
+    def download_update(self) -> None:
+        """Download, verify and prepare the offered update in the background."""
+        update = self._available_update
+        if update is None or self.update_ui_state.phase != "available":
             return
-        activation_policy = _macos_activation_policy_accessors_for_app()
-        if activation_policy is not None:
-            activation_policy[1](_NSAPPLICATION_ACTIVATION_POLICY_ACCESSORY)
-
-    def _activate_for_update_prompt(self) -> None:
-        activation_policy = _macos_activation_policy_accessors_for_app()
-        if activation_policy is not None:
-            activation_policy[1](_NSAPPLICATION_ACTIVATION_POLICY_ACCESSORY)
-
-    def _start_update_install(
-        self,
-        update: AvailableUpdate,
-        operation_id: int,
-    ) -> None:
         with self._update_lifecycle_lock:
             if (
-                self._shutting_down
-                or self._active_update_operation_id != operation_id
+                self._quiet_check_operation_id is not None
+                and self._active_update_operation_id
+                == self._quiet_check_operation_id
             ):
-                return
-        self._set_update_status("Downloading update… 0%", checking=True)
+                # The person chose Update; a background check can't stop it.
+                self._active_update_operation_id = None
+                self._update_worker_active = False
+            self._quiet_check_operation_id = None
+        operation_id = self._begin_update_operation()
+        if operation_id is None:
+            return
+        self._set_update_ui(
+            UpdateUiState("downloading", "Downloading update…", update.version)
+        )
         cancel = self._update_cancel
         cancel.clear()
 
@@ -2533,10 +2454,9 @@ class CatTypeApp:
                     )
                 )
 
-        def install_worker() -> None:
-            terminal = UpdateEvent(operation_id, "cancelled")
+        def download_worker() -> None:
+            terminal: UpdateEvent | None = UpdateEvent(operation_id, "cancelled")
             prepared: object | None = None
-            started = False
             try:
                 package = self._update_service.download_verified(
                     update,
@@ -2559,30 +2479,20 @@ class CatTypeApp:
                 # signature and Gatekeeper checks), so it runs without the
                 # lifecycle lock; the Tk thread and Quit never wait on it.
                 prepared = self._update_installer.prepare(package, update)
-                self.update_events.put(
-                    UpdateEvent(
-                        operation_id,
-                        "stage",
-                        message=f"Installing Cat Type {update.version}…",
-                    )
-                )
-                self._before_update_handoff("start")
                 with self._update_lifecycle_lock:
                     if self._shutting_down or cancel.is_set():
                         return
-                    started = True
-                    self._update_installer.start(prepared)
-                    # The helper is waiting for Cat Type to quit; remember the
-                    # version so the next launch can tell if it never landed.
-                    try:
-                        self._update_state.record_install_attempt(update.version)
-                    except Exception:
-                        pass
-                    terminal = UpdateEvent(
-                        operation_id,
-                        "install-started",
-                        message=f"Installing Cat Type {update.version}…",
+                    # Queued under the lock so Quit, which takes it too,
+                    # always finds this event and discards the staged copy.
+                    self.update_events.put(
+                        UpdateEvent(
+                            operation_id,
+                            "ready",
+                            update=update,
+                            prepared=prepared,
+                        )
                     )
+                    terminal = None
             except UpdateCancelled:
                 pass
             except Exception as error:
@@ -2592,16 +2502,64 @@ class CatTypeApp:
                     message=_describe_update_error(error),
                 )
             finally:
-                if prepared is not None and (
-                    not started or terminal.kind != "install-started"
-                ):
-                    self._discard_prepared_update(prepared)
-                self.update_events.put(terminal)
+                if terminal is not None:
+                    if prepared is not None:
+                        self._discard_prepared_update(prepared)
+                    self.update_events.put(terminal)
 
         self._update_worker = self._update_thread_runner(
-            install_worker,
-            "update-install",
+            download_worker,
+            "update-download",
         )
+
+    def restart_to_update(self) -> None:
+        """Hand the prepared update to its installer and quit Cat Type.
+
+        The installer or helper waits for Cat Type to exit, swaps the new
+        version in and reopens it.
+        """
+        ready = self._ready_update
+        if ready is None or self._shutting_down:
+            return
+        update, prepared = ready
+        self._ready_update = None
+        try:
+            self._update_installer.start(prepared)
+        except Exception as error:
+            self._discard_prepared_update(prepared)
+            self._offer_update(
+                update, f"Update failed: {_describe_update_error(error)}"
+            )
+            return
+        try:
+            # The helper is waiting for Cat Type to quit; remember the
+            # version so the next launch can tell if it never landed.
+            self._update_state.record_install_attempt(update.version)
+        except Exception:
+            pass
+        self._set_update_ui(
+            UpdateUiState(
+                "downloading", f"Installing Cat Type {update.version}…", update.version
+            )
+        )
+        self.shutdown()
+
+    def _discard_update_on_shutdown(self) -> None:
+        """Remove staged copies nobody will start once Cat Type quits."""
+        ready = getattr(self, "_ready_update", None)
+        self._ready_update = None
+        if ready is not None:
+            self._discard_prepared_update(ready[1])
+        events = getattr(self, "update_events", None)
+        if events is None:
+            return
+        while True:
+            try:
+                event = events.get_nowait()
+            except queue.Empty:
+                return
+            if event.kind == "ready":
+                self._discard_prepared_update(event.prepared)
 
     def run(self) -> None:
         self._start_tray()
@@ -2934,7 +2892,7 @@ class CatTypeApp:
         update_cancel = getattr(self, "_update_cancel", None)
         if update_cancel is not None:
             update_cancel.set()
-        self._close_update_prompt()
+        self._discard_update_on_shutdown()
         usage_tracker = getattr(self, "usage_tracker", None)
         if usage_tracker is not None:
             usage_tracker.flush()
@@ -3586,7 +3544,7 @@ class CatTypeApp:
                 else set()
             ),
             newly_unlocked=pending,
-            on_check_for_updates=lambda: self.check_for_updates(manual=True),
+            on_check_for_updates=self.primary_update_action,
             on_open_release_page=lambda: webbrowser.open(
                 _UnavailableUpdateInstaller.RELEASES_URL
             ),
@@ -3620,9 +3578,6 @@ class CatTypeApp:
     def _return_to_macos_background_policy(self) -> None:
         guide = getattr(self, "_permission_guide", None)
         if guide is not None and guide.exists():
-            return
-        # An open update prompt needs the accessory policy to stay clickable.
-        if getattr(self, "_update_prompt", None) is not None:
             return
         activation_policy = _macos_activation_policy_accessors_for_app()
         if activation_policy is not None:
