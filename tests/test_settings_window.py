@@ -771,6 +771,9 @@ class CompactShellTests(unittest.TestCase):
         self.assertFalse(view.input_monitoring_hint.winfo_ismapped())
         self.assertTrue(view.input_monitoring_badge.winfo_ismapped())
         self.assertEqual(view.input_monitoring_badge.cget("text"), "On")
+        # Granted, the row still reads as a 44px cell like its neighbours.
+        self.assertEqual(view.input_monitoring_row.winfo_height() + view.PANEL_BOTTOM_GAP,
+                         round(44 * view._ui_scale()))
         view.set_input_monitoring_status(False)
         self.root.update()
         self.assertTrue(view.input_monitoring_button.winfo_ismapped())
@@ -818,6 +821,75 @@ class CompactShellTests(unittest.TestCase):
         self.assertTrue(tip.popup.winfo_exists())
         tip.event_generate("<Leave>")
         self.assertIsNone(tip.popup)
+
+    def _first_tip(self, view):
+        from settings_window import InfoTip
+        return next(w for w in self._descendants(view.columns) if isinstance(w, InfoTip))
+
+    def _popup_origin(self, tip):
+        self.root.update_idletasks()
+        geometry = tip.popup.wm_geometry()
+        x, y = (int(v) for v in __import__("re").findall(r"[+-]-?\d+", geometry)[-2:])
+        return x, y
+
+    def test_info_tip_stays_on_the_monitor_holding_its_icon(self):
+        import settings_window
+        view = self._view(Mock())
+        tip = self._first_tip(view)
+        # A secondary monitor left of the primary (negative x), and one far right.
+        for area, icon in (((-1920, -200, 0, 880), (-300, 100)),
+                           ((3440, -470, 4520, 1450), (4400, 1400))):
+            with self.subTest(area=area), \
+                    patch.object(settings_window, "work_area_at", return_value=area) as lookup, \
+                    patch.object(tip, "winfo_rootx", return_value=icon[0]), \
+                    patch.object(tip, "winfo_rooty", return_value=icon[1]):
+                tip._show()
+                lookup.assert_called_once_with(tip, icon[0], icon[1])
+                x, y = self._popup_origin(tip)
+                width, height = tip.popup.winfo_reqwidth(), tip.popup.winfo_reqheight()
+                left, top, right, bottom = area
+                self.assertGreaterEqual(x, left)
+                self.assertLessEqual(x + width, right)
+                self.assertGreaterEqual(y, top)
+                self.assertLessEqual(y + height, bottom)
+                self.assertLess(abs(x - icon[0]), width + 16)
+                self.assertLess(abs(y - icon[1]), height + 40)
+                tip._hide()
+
+    def test_info_tip_work_area_falls_back_to_the_virtual_root(self):
+        import settings_window
+        tip = self._first_tip(self._view(Mock()))
+        with patch.dict(sys.modules, {"cat_type": None}), \
+                patch.object(tip, "winfo_vrootx", return_value=-1920), \
+                patch.object(tip, "winfo_vrooty", return_value=-470), \
+                patch.object(tip, "winfo_vrootwidth", return_value=6440), \
+                patch.object(tip, "winfo_vrootheight", return_value=1920):
+            self.assertEqual(settings_window.work_area_at(tip, -500, 100),
+                             (-1920, -470, 4520, 1450))
+
+    def test_info_tip_does_not_show_while_unmapped(self):
+        tip = self._first_tip(self._view(Mock()))
+        with patch.object(tip, "winfo_ismapped", return_value=False):
+            tip._show()
+        self.assertIsNone(tip.popup)
+
+    def test_select_box_menu_entry_changes_and_saves_the_setting(self):
+        on_save = Mock()
+        view = self._view(on_save)
+        menus = []
+        # Record the real menu instead of letting tk_popup block on it.
+        with patch.object(tk.Menu, "tk_popup", autospec=True,
+                          side_effect=lambda menu, *_args: menus.append(menu)):
+            view.cat_style_menu.event_generate("<ButtonRelease-1>")
+            self.root.update()
+        menu = menus[-1]
+        labels = [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)]
+        self.assertEqual(labels, list(view.cat_style_menu.cget("values")))
+        menu.invoke(labels.index("Allie"))
+        self.root.update()
+        self.assertEqual(view.cat_style.get(), "Allie")
+        self.assertEqual(view.cat_style_menu.cget("text"), "Allie")
+        self.assertEqual(on_save.call_args.args[0].cat_style, "black-white")
 
     def test_settings_has_no_keystroke_counter(self):
         view = self._view(Mock())

@@ -336,6 +336,23 @@ class CatScale(tk.Canvas):
         self.command(str(self.variable.get()))
 
 
+def work_area_at(widget: tk.Misc, x: int, y: int) -> tuple[int, int, int, int]:
+    """The (left, top, right, bottom) work area of the monitor holding (x, y).
+
+    Uses Cat Type's per-monitor lookup, imported late because cat_type
+    imports this module; falls back to the virtual root, which spans every
+    monitor, so a window on a secondary screen is never pulled to the primary.
+    """
+    try:
+        from cat_type import ScreenRect, work_area_for
+
+        area = work_area_for(ScreenRect(x, y, x + 1, y + 1))
+        return area.left, area.top, area.right, area.bottom
+    except Exception:
+        left, top = widget.winfo_vrootx(), widget.winfo_vrooty()
+        return left, top, left + widget.winfo_vrootwidth(), top + widget.winfo_vrootheight()
+
+
 class InfoTip(tk.Label):
     """An ⓘ beside a setting's label that explains the setting on hover."""
 
@@ -373,7 +390,7 @@ class InfoTip(tk.Label):
 
     def _show(self, _event: tk.Event[tk.Misc] | None = None) -> None:
         self._after_id = None
-        if self.popup is not None or not self.winfo_exists():
+        if self.popup is not None or not self.winfo_exists() or not self.winfo_ismapped():
             return
         popup = tk.Toplevel(self)
         popup.overrideredirect(True)
@@ -388,12 +405,16 @@ class InfoTip(tk.Label):
             foreground=self._palette["ink"], padx=10, pady=7,
         ).pack(padx=1, pady=1)
         popup.update_idletasks()
-        x = self.winfo_rootx() - 8
-        y = self.winfo_rooty() + self.winfo_height() + 6
-        x = max(4, min(x, self.winfo_screenwidth() - popup.winfo_reqwidth() - 4))
-        if y + popup.winfo_reqheight() > self.winfo_screenheight() - 4:
-            y = max(4, self.winfo_rooty() - popup.winfo_reqheight() - 6)
-        popup.geometry(f"+{x}+{y}")
+        width, height = popup.winfo_reqwidth(), popup.winfo_reqheight()
+        anchor_x, anchor_y = self.winfo_rootx(), self.winfo_rooty()
+        left, top, right, bottom = work_area_at(self, anchor_x, anchor_y)
+        # Below the icon, kept inside the monitor that holds it; above it
+        # when there is no room below.
+        x = max(left + 4, min(anchor_x - 8, right - width - 4))
+        y = anchor_y + self.winfo_height() + 6
+        if y + height > bottom - 4:
+            y = max(top + 4, anchor_y - height - 6)
+        popup.geometry(f"{width}x{height}{x:+d}{y:+d}")
         self.popup = popup
 
     def _hide(self, _event: tk.Event[tk.Misc] | None = None) -> None:
@@ -2756,6 +2777,11 @@ class SettingsWindow:
                 self.input_monitoring_hint.configure(wraplength=wrap)
 
         copy.bind("<Configure>", wrap_hint, add="+")
+        # A floor so the row stays a 44px cell once only the On badge remains.
+        floor = tk.Frame(row, background=self.CARD, width=0,
+                         height=self._scaled(self.ROW_HEIGHT) - self.PANEL_BOTTOM_GAP)
+        floor.pack(side="left", before=copy)
+        self.input_monitoring_row = row
         self.set_input_monitoring_status(
             self._input_monitoring_granted,
             request_attempted=self._input_monitoring_request_attempted,
