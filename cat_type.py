@@ -2198,6 +2198,20 @@ class CatTypeApp:
         elif phase == "ready":
             self.restart_to_update()
 
+    def _update_menu_label(self, _item: object) -> str:
+        state = self.update_ui_state
+        if state.phase == "ready":
+            return "Restart to Update"
+        if state.phase == "downloading":
+            return "Downloading Update…"
+        return f"Update to Cat Type {state.version}"
+
+    def _update_menu_visible(self, _item: object) -> bool:
+        return self.update_ui_state.phase in {"available", "downloading", "ready"}
+
+    def _update_menu_enabled(self, _item: object) -> bool:
+        return self.update_ui_state.phase in {"available", "ready"}
+
     def _post_update_notice(self, title: str, message: str, identifier: str) -> None:
         icon = getattr(self, "_tray_icon", None)
 
@@ -2969,6 +2983,8 @@ class CatTypeApp:
                 self.open_permission_guide()
             elif event.kind == "toggle":
                 self._set_enabled(not self.settings.enabled)
+            elif event.kind == "update-action":
+                self.primary_update_action()
             elif event.kind == "hook-error":
                 self._hook_failed = True
             elif event.kind == "key":
@@ -3448,6 +3464,14 @@ class CatTypeApp:
                     AppEvent("toggle", time.monotonic())
                 ),
                 checked=lambda _item: self.settings.enabled,
+            ),
+            pystray.MenuItem(
+                self._update_menu_label,
+                lambda _icon, _item: self.events.put(
+                    AppEvent("update-action", time.monotonic())
+                ),
+                visible=self._update_menu_visible,
+                enabled=self._update_menu_enabled,
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(

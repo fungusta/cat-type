@@ -20,7 +20,7 @@ from auto_update import (
     UpdateEvent,
     UpdateUiState,
 )
-from cat_type import CatTypeApp, _DaemonUpdateRunner
+from cat_type import AppEvent, CatTypeApp, _DaemonUpdateRunner
 
 
 NOW = datetime(2026, 8, 12, 16, 0, tzinfo=timezone.utc)
@@ -791,6 +791,42 @@ class UpdateFlowTests(unittest.TestCase):
                             mock.assert_called_once_with()
                     else:
                         mock.assert_not_called()
+
+
+class TrayUpdateItemTests(unittest.TestCase):
+    make_app = UpdateControllerTests.make_app
+
+    def test_tray_update_item_follows_phase(self) -> None:
+        app = self.make_app()
+        expected = {
+            "idle": (False, False, None),
+            "checking": (False, False, None),
+            "available": (True, True, "Update to Cat Type 1.1.0"),
+            "downloading": (True, False, "Downloading Update…"),
+            "ready": (True, True, "Restart to Update"),
+        }
+        for phase, (visible, enabled, label) in expected.items():
+            with self.subTest(phase=phase):
+                app.update_ui_state = UpdateUiState(phase, "", "1.1.0")  # type: ignore[arg-type]
+
+                self.assertEqual(app._update_menu_visible(None), visible)
+                self.assertEqual(app._update_menu_enabled(None), enabled)
+                if label is not None:
+                    self.assertEqual(app._update_menu_label(None), label)
+
+    def test_update_action_event_runs_primary_update_action(self) -> None:
+        app = self.make_app()
+        app._shutdown_signal = None
+        app.primary_update_action = Mock()
+        app.shutdown = Mock()
+        app.events = queue.SimpleQueue()
+        app.events.put(AppEvent("update-action", 0.0))
+        app.events.put(AppEvent("quit", 0.0))
+
+        app._tick()
+
+        app.primary_update_action.assert_called_once_with()
+        app.shutdown.assert_called_once_with()
 
 
 class ProductionUpdateRunnerTests(unittest.TestCase):
