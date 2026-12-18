@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import ssl
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -14,6 +15,8 @@ from typing import Callable, Literal
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
+
+import certifi
 
 from app_version import APP_VERSION
 from cat_settings import default_settings_path
@@ -257,11 +260,30 @@ class UpdateStateStore:
                     ) from cleanup_error
 
 
+def https_context() -> ssl.SSLContext:
+    """Return a verifying TLS context that trusts Mozilla's public CAs.
+
+    The packaged app's OpenSSL looks for CA certificates under the folder of
+    the Python it was built with (on macOS, python.org's
+    /Library/Frameworks/Python.framework/.../etc/openssl), which a user's Mac
+    does not have, so every HTTPS request failed verification. certifi's
+    bundle ships inside the app; the system defaults are still loaded too
+    (Windows' certificate store, and any local trust settings).
+    """
+    context = ssl.create_default_context()
+    context.load_verify_locations(cafile=certifi.where())
+    return context
+
+
+def _open_https(request: Request, *, timeout: float) -> object:
+    return urlopen(request, timeout=timeout, context=https_context())
+
+
 class UpdateService:
     def __init__(
         self,
         current_version: str = APP_VERSION,
-        opener: Callable[..., object] = urlopen,
+        opener: Callable[..., object] = _open_https,
         cache_dir: Path | None = None,
     ) -> None:
         self.current_version = current_version

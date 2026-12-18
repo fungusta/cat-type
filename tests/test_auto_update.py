@@ -4,6 +4,8 @@ import gc
 import hashlib
 import io
 import json
+import os
+import ssl
 import tempfile
 import threading
 import unittest
@@ -795,6 +797,46 @@ class VersionComparisonTests(unittest.TestCase):
         self.assertTrue(is_newer_version("1.0.10", "1.0.9"))
         with self.assertRaises(UpdateError):
             is_newer_version("1.0", "1.0.60")
+
+
+
+class TrustedCertificateTests(unittest.TestCase):
+    """The packaged app's OpenSSL looks for CA certificates in a folder that
+    only exists where its Python was built, so update requests must bring
+    their own trust bundle."""
+
+    def _without_default_ca_paths(self) -> Any:
+        missing = str(Path(tempfile.gettempdir()) / "cat-type-no-such-ca")
+        return patch.dict(
+            os.environ, {"SSL_CERT_FILE": missing, "SSL_CERT_DIR": missing}
+        )
+
+    def test_https_context_trusts_public_cas_without_default_paths(self) -> None:
+        with self._without_default_ca_paths():
+            context = auto_update.https_context()
+
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+        self.assertGreater(len(context.get_ca_certs()), 50)
+
+    def test_default_opener_verifies_with_the_bundled_cas(self) -> None:
+        calls: list[dict[str, Any]] = []
+
+        def fake_urlopen(request: Request, **kwargs: Any) -> FakeResponse:
+            calls.append(kwargs)
+            return FakeResponse(b"", url=TAG + "v1.0.0")
+
+        with self._without_default_ca_paths(), patch.object(
+            auto_update, "urlopen", fake_urlopen
+        ):
+            result = UpdateService("1.0.0").check("linux", "x86_64")
+
+        self.assertIsNone(result)
+        self.assertEqual(len(calls), 1)
+        context = calls[0]["context"]
+        self.assertIsInstance(context, ssl.SSLContext)
+        self.assertGreater(len(context.get_ca_certs()), 50)
+        self.assertEqual(calls[0]["timeout"], auto_update.HTTP_TIMEOUT_SECONDS)
 
 
 if __name__ == "__main__":
