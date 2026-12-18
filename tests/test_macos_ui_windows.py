@@ -222,20 +222,22 @@ from usage_metrics import UsageMetrics  # noqa: E402
 
 class UpdateActionTests(unittest.TestCase):
     def test_update_action_labels(self) -> None:
+        def action(label, tone, *, enabled=True, busy=False, release_link=False):
+            return {"label": label, "enabled": enabled, "busy": busy,
+                    "tone": tone, "release_link": release_link}
+
         cases = [
-            (None, "Ready", {"label": "Check for Updates", "enabled": True, "busy": False}),
-            (UpdateUiState("idle", "Up to date"), "Up to date",
-             {"label": "Check for Updates", "enabled": True, "busy": False}),
+            (None, "Ready", action("Check for updates", "link")),
+            (UpdateUiState("idle", "Up to date"), "Up to date", action("Check for updates", "link")),
             (UpdateUiState("checking", "Checking"), "Checking",
-             {"label": "Checking…", "enabled": False, "busy": True}),
+             action("Checking for updates…", "busy", enabled=False, busy=True)),
             (UpdateUiState("available", "New", "1.2.3"), "New",
-             {"label": "Update to 1.2.3", "enabled": True, "busy": False}),
+             action("Update to 1.2.3", "prominent", release_link=True)),
             (UpdateUiState("available", "Update failed: x", "1.2.3"), "Update failed: x",
-             {"label": "Update failed. Try Again", "enabled": True, "busy": False}),
+             action("Update failed. Try again", "failed", release_link=True)),
             (UpdateUiState("downloading", "Downloading"), "Downloading",
-             {"label": "Downloading…", "enabled": False, "busy": True}),
-            (UpdateUiState("ready", "Ready", "1.2.3"), "Ready",
-             {"label": "Restart to Update", "enabled": True, "busy": False}),
+             action("Downloading update…", "busy", enabled=False, busy=True)),
+            (UpdateUiState("ready", "Ready", "1.2.3"), "Ready", action("Restart to update", "prominent")),
         ]
         for state, status, expected in cases:
             with self.subTest(phase=state.phase if state else None, status=status):
@@ -410,7 +412,10 @@ class MacSettingsWindowTests(unittest.TestCase):
         window.set_update_status("Checking for updates…", checking=True)
 
         _handle, patch_ = self.bridge.updates[-1]
-        self.assertEqual(patch_["update"], {"label": "Checking…", "enabled": False, "busy": True})
+        self.assertEqual(patch_["update"], {
+            "label": "Checking for updates…", "enabled": False, "busy": True,
+            "tone": "busy", "release_link": False,
+        })
 
     def test_set_input_monitoring_status(self) -> None:
         window = self.window()

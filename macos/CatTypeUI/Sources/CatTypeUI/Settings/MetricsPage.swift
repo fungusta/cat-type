@@ -7,98 +7,129 @@ struct MetricsPage: View {
     private var chart: MetricsChartData { model.chart }
 
     var body: some View {
-        Form {
-            Section {
-                HStack(spacing: 12) {
-                    StatCard(title: "Today", value: chart.totals.today)
-                    StatCard(title: "Last 7 days", value: chart.totals.week)
-                    StatCard(title: "All time", value: chart.totals.allTime)
+        VStack(alignment: .leading, spacing: 14) {
+            CardSection("Keystrokes") {
+                HStack(spacing: 0) {
+                    Stat(title: "Today", value: chart.totals.today)
+                    Rectangle().fill(Theme.rowDivider).frame(width: 1)
+                    Stat(title: "Last 7 days", value: chart.totals.week)
+                    Rectangle().fill(Theme.rowDivider).frame(width: 1)
+                    Stat(title: "All time", value: chart.totals.allTime)
                 }
+                .fixedSize(horizontal: false, vertical: true)
+                .card()
             }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
-
-            Section("Activity") {
-                toolbar
-                ActivityChart(model: model)
-                    .frame(height: 220)
-                    .padding(.vertical, 6)
+            CardSection("Activity") {
+                VStack(spacing: 10) {
+                    toolbar
+                    ActivityChart(model: model)
+                        .frame(maxHeight: .infinity)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxHeight: .infinity)
+                .card()
             }
+            .frame(maxHeight: .infinity)
         }
-        .formStyle(.grouped)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
     }
 
     private var toolbar: some View {
-        HStack(spacing: 12) {
-            segmentedControls
+        HStack(spacing: 8) {
+            Chips(
+                label: "Range",
+                options: [("1d", 1), ("7d", 7), ("30d", 30)],
+                selected: chart.rangeDays
+            ) { model.selectRange($0) }
+            Chips(
+                label: "View",
+                options: [("Line", "line"), ("Columns", "columns")],
+                selected: chart.view
+            ) { model.selectMetricsView($0) }
+            Spacer(minLength: 8)
             periodControls
         }
-    }
-
-    private var segmentedControls: some View {
-        HStack(spacing: 12) {
-            Picker("Range", selection: Binding(get: { chart.rangeDays }, set: { model.selectRange($0) })) {
-                Text("1d").tag(1)
-                Text("7d").tag(7)
-                Text("30d").tag(30)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-
-            Picker("View", selection: Binding(get: { chart.view }, set: { model.selectMetricsView($0) })) {
-                Text("Line").tag("line")
-                Text("Columns").tag("columns")
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-        }
-        // A tinted segment draws its label white, unreadable on Butter Sun;
-        // untinted segments use the system's raised selected segment.
-        .tint(nil)
+        .frame(minHeight: 32)
     }
 
     private var periodControls: some View {
-        HStack(spacing: 12) {
-            Spacer(minLength: 8)
-
-            Button { model.previousPeriod() } label: { Image(systemName: "chevron.left") }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.primary)
-                .accessibilityLabel("Previous period")
+        HStack(spacing: 6) {
+            Button { model.previousPeriod() } label: {
+                Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
+            }
+            .buttonStyle(QuietButtonStyle(height: 26))
+            .accessibilityLabel("Previous period")
             Text(chart.shortIntervalLabel)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.muted)
                 .monospacedDigit()
                 .lineLimit(1)
                 .help(chart.intervalLabel)
                 .accessibilityLabel(chart.intervalLabel)
-            Button { model.nextPeriod() } label: { Image(systemName: "chevron.right") }
-                .buttonStyle(.borderless)
-                .foregroundStyle(chart.canGoNext ? .primary : .tertiary)
-                .disabled(!chart.canGoNext)
-                .accessibilityLabel("Next period")
+            Button { model.nextPeriod() } label: {
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+            }
+            .buttonStyle(QuietButtonStyle(height: 26))
+            .disabled(!chart.canGoNext)
+            .accessibilityLabel("Next period")
         }
     }
 }
 
-private struct StatCard: View {
+/// A row of joined choices; the chosen one is Butter Sun with bold ink.
+private struct Chips<Value: Hashable>: View {
+    let label: String
+    let options: [(String, Value)]
+    let selected: Value
+    let choose: (Value) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(options.enumerated()), id: \.offset) { index, option in
+                if index > 0 { Rectangle().fill(Theme.border).frame(width: 1) }
+                let chosen = option.1 == selected
+                Button { choose(option.1) } label: {
+                    Text(option.0)
+                        .font(.system(size: 12, weight: chosen ? .bold : .regular))
+                        .foregroundStyle(chosen ? Theme.butterInk : Theme.ink)
+                        .padding(.horizontal, 9)
+                        .frame(height: 26)
+                        .background(chosen ? Theme.butter : Color.clear)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(chosen ? .isSelected : [])
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.border))
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+    }
+}
+
+private struct Stat: View {
     let title: String
     let value: Int
 
     var body: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.caption).foregroundStyle(.secondary)
-                Text(MetricsChartData.count(value))
-                    .font(.title2.weight(.semibold))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(4)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.muted)
+            Text(MetricsChartData.count(value))
+                .font(.system(size: 26, weight: .bold))
+                .tracking(-0.26)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 }
@@ -132,20 +163,21 @@ private struct ActivityChart: View {
         .chartYScale(domain: 0...chart.yDomainTop)
         .chartXAxis {
             AxisMarks(values: chart.points.filter { $0.label != nil }.map(\.id)) { value in
-                AxisGridLine()
                 AxisValueLabel(anchor: .top) {
                     if let index = value.as(Int.self), chart.points.indices.contains(index) {
                         Text(chart.points[index].label ?? "")
                     }
                 }
+                .foregroundStyle(Theme.muted)
             }
         }
         .chartYAxis {
-            AxisMarks(position: .leading) { value in
-                AxisGridLine()
+            AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(Theme.rowDivider)
                 AxisValueLabel {
                     if let count = value.as(Int.self) { Text(MetricsChartData.count(count)) }
                 }
+                .foregroundStyle(Theme.muted)
             }
         }
         .chartXSelection(value: hoverSelection)
@@ -154,7 +186,7 @@ private struct ActivityChart: View {
                 Text(chart.emptyMessage)
                     .foregroundStyle(.secondary)
                     .padding(8)
-                    .background(.background.opacity(0.8), in: RoundedRectangle(cornerRadius: 6))
+                    .background(Theme.card.opacity(0.9), in: RoundedRectangle(cornerRadius: 6))
             }
         }
         .focusable()
@@ -192,7 +224,7 @@ private struct ActivityChart: View {
     @ChartContentBuilder
     private func line(_ point: MetricsChartData.Point) -> some ChartContent {
         AreaMark(x: .value("Time", point.id), y: .value("Keystrokes", point.value))
-            .foregroundStyle(Theme.butter.opacity(0.22).gradient)
+            .foregroundStyle(Theme.butterWash.opacity(0.9))
             .interpolationMethod(.monotone)
         LineMark(x: .value("Time", point.id), y: .value("Keystrokes", point.value))
             .foregroundStyle(Theme.butterStroke)
@@ -213,7 +245,8 @@ private struct ActivityChart: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.border))
             }
         if chart.view != "columns" {
             PointMark(x: .value("Time", index), y: .value("Keystrokes", chart.points[index].value))

@@ -48,6 +48,21 @@ final class WardrobeModelTests: XCTestCase {
 
     private var tiles: [SettingsModel.WardrobeItem] { (try? model().wardrobeSlots.first?.items) ?? [] }
 
+    func testSlotsPageFiveTilesAtATime() {
+        func item(_ id: String) -> SettingsModel.WardrobeItem {
+            .init(id: id, name: id, thumbnail: nil, state: .unlocked, tooltip: "", isNew: false)
+        }
+        let ids = (1...12).map { "item\($0)" }
+        let slot = SettingsModel.WardrobeSlot(slot: "hat", label: "Hats", items: ids.map(item))
+        XCTAssertEqual(slot.pageCount, 3)
+        XCTAssertEqual(slot.items(onPage: 0).map(\.id), Array(ids[0..<5]))
+        XCTAssertEqual(slot.items(onPage: 2).map(\.id), ["item11", "item12"])
+        XCTAssertEqual(slot.items(onPage: 9).map(\.id), ["item11", "item12"], "past the end shows the last page")
+        XCTAssertEqual(slot.page(of: "item7"), 1)
+        XCTAssertNil(slot.page(of: "nope"))
+        XCTAssertEqual(SettingsModel.WardrobeSlot(slot: "x", label: "X", items: []).pageCount, 1)
+    }
+
     func testDecodesWardrobe() throws {
         let model = try model()
         XCTAssertEqual(model.wardrobeSlots.first?.label, "Hats")

@@ -36,6 +36,10 @@ def build_macos_ui(output: Path = DEFAULT_OUTPUT) -> Path:
     built = Path(bin_path) / "libCatTypeUI.dylib"
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
+    # A new file, not one written over: macOS kills any process that loads a
+    # signed library rewritten in place, because its cached signature no
+    # longer matches.
+    output.unlink(missing_ok=True)
     shutil.copy2(built, output)
     return output
 

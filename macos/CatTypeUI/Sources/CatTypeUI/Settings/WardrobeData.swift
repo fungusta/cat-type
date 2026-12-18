@@ -39,10 +39,25 @@ extension SettingsModel {
     }
 
     struct WardrobeSlot: Identifiable, Equatable {
+        /// Tiles in one page of a slot's carousel.
+        static let pageSize = 5
+
         var id: String { slot }
         let slot: String
         let label: String
         let items: [WardrobeItem]
+
+        var pageCount: Int { max(1, (items.count + Self.pageSize - 1) / Self.pageSize) }
+
+        /// A page's tiles; a page past the end shows the last one.
+        func items(onPage page: Int) -> ArraySlice<WardrobeItem> {
+            let start = min(max(0, page), pageCount - 1) * Self.pageSize
+            return items[min(start, items.count)..<min(start + Self.pageSize, items.count)]
+        }
+
+        func page(of itemID: String) -> Int? {
+            items.firstIndex { $0.id == itemID }.map { $0 / Self.pageSize }
+        }
     }
 
     func applyWardrobe(_ json: JSONValue) {

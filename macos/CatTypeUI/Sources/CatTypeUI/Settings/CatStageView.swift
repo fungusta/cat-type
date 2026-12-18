@@ -30,32 +30,31 @@ struct CatStageView: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            RoundedRectangle(cornerRadius: 12)
-                .fill(Theme.butter.opacity(0.25))
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Theme.stage)
             TimelineView(.periodic(from: .now, by: Self.frameSeconds)) { context in
                 cat(tick: still ? 0 : Self.tick(at: context.date))
             }
             .padding(8)
             if model.page == "Wardrobe" {
                 Button { model.mixItUp() } label: {
-                    // Drawn by hand: a tinted borderless icon is Butter Sun
-                    // on a Butter Sun stage, which nobody can see.
-                    Image(systemName: "shuffle")
+                    // Drawn by hand: a tinted borderless button is Butter Sun
+                    // on the stage, which nobody can see.
+                    Label("Mix it up", systemImage: "dice")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Theme.butterInk)
-                        .frame(width: 24, height: 24)
-                        .background(Color.white.opacity(0.85), in: Circle())
-                        .overlay(Circle().strokeBorder(Theme.butterInk.opacity(0.15)))
-                        .contentShape(Circle())
+                        .foregroundStyle(Theme.ink)
+                        .padding(.horizontal, 8)
+                        .frame(height: 24)
+                        .background(Theme.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Theme.border))
+                        .contentShape(Capsule())
                 }
-                    .buttonStyle(.plain)
-                    .padding(6)
-                    .help("Mix it up")
-                    .accessibilityLabel("Mix it up")
+                .buttonStyle(.plain)
+                .padding(6)
+                .help("Show every cat in turn")
             }
         }
-        .frame(maxWidth: 168)
-        .frame(height: 112)
+        .frame(height: 96)
         .frame(maxWidth: .infinity)
     }
 

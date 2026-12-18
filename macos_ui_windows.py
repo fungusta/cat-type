@@ -141,14 +141,14 @@ class MacPermissionGuideWindow:
 
 # Mac-only labels: buttons follow the Mac's title case.
 UPDATE_LABELS = {
-    "idle": "Check for Updates",
-    "checking": "Checking…",
+    "idle": "Check for updates",
+    "checking": "Checking for updates…",
     "available": "Update to {version}",
-    "failed": "Update failed. Try Again",
-    "downloading": "Downloading…",
-    "ready": "Restart to Update",
+    "failed": "Update failed. Try again",
+    "downloading": "Downloading update…",
+    "ready": "Restart to update",
 }
-RELEASE_NOTES_LABEL = "Release Notes"
+RELEASE_NOTES_LABEL = "Open release page"
 ABOUT_SECTION_TITLE = "About & Updates"
 SETTINGS_TITLE = "Cat Type Settings"
 PAGES = ("Settings", "Metrics", "Wardrobe")
@@ -157,18 +157,24 @@ _SETTING_FIELDS = {field.name for field in fields(AppSettings)}
 
 
 def update_action(state: UpdateUiState | None, status: str) -> dict:
-    """The one update button: its label, and whether it can be pressed."""
+    """The footer's update link: its words, whether it can be pressed, and
+    how it looks (a plain link, a Butter Sun pill, a failure, or busy)."""
     phase = state.phase if state is not None else "idle"
+
+    def action(label: str, tone: str, *, busy: bool = False, release_link: bool = False) -> dict:
+        return {"label": label, "enabled": not busy, "busy": busy,
+                "tone": tone, "release_link": release_link}
+
     if phase == "available" and status.startswith("Update failed"):
-        return {"label": UPDATE_LABELS["failed"], "enabled": True, "busy": False}
+        return action(UPDATE_LABELS["failed"], "failed", release_link=True)
     if phase == "available":
         label = UPDATE_LABELS["available"].format(version=state.version)
-        return {"label": label, "enabled": True, "busy": False}
+        return action(label, "prominent", release_link=True)
     if phase in {"checking", "downloading"}:
-        return {"label": UPDATE_LABELS[phase], "enabled": False, "busy": True}
+        return action(UPDATE_LABELS[phase], "busy", busy=True)
     if phase == "ready":
-        return {"label": UPDATE_LABELS["ready"], "enabled": True, "busy": False}
-    return {"label": UPDATE_LABELS["idle"], "enabled": True, "busy": False}
+        return action(UPDATE_LABELS["ready"], "prominent")
+    return action(UPDATE_LABELS["idle"], "link")
 
 
 def input_monitoring_payload(

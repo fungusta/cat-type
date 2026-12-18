@@ -124,6 +124,20 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(savedSettings.first?["hold_seconds"]?.doubleValue, 2.5)
     }
 
+    func testUpdateToneAndReleaseLinkComeFromThePayload() throws {
+        let model = try model()
+        XCTAssertEqual(model.update.tone, .link)
+        XCTAssertFalse(model.update.releaseLink)
+        model.apply(.object(["update": .object([
+            "label": .string("Update to 2.0.0"), "enabled": .bool(true), "busy": .bool(false),
+            "tone": .string("prominent"), "release_link": .bool(true),
+        ])]))
+        XCTAssertEqual(model.update.tone, .prominent)
+        XCTAssertTrue(model.update.releaseLink)
+        model.apply(.object(["update": .object(["label": .string("?"), "tone": .string("sparkly")])]))
+        XCTAssertEqual(model.update.tone, .link, "an unknown tone reads as a plain link")
+    }
+
     func testVolumeDisabledWhenSoundsOff() throws {
         XCTAssertFalse(try model().volumeEnabled)
         XCTAssertTrue(try model(settings: ["sounds": .bool(true)]).volumeEnabled)

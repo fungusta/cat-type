@@ -29,9 +29,15 @@ final class SettingsModel: HostedWindowModel {
     }
 
     struct UpdateAction: Equatable {
+        /// How the footer draws the update link.
+        enum Tone: String { case link, prominent, failed, busy }
+
         var label = ""
         var enabled = true
         var busy = false
+        var tone = Tone.link
+        /// Offer "Open release page" beside it.
+        var releaseLink = false
     }
 
     struct InputMonitoring: Equatable {
@@ -118,7 +124,9 @@ final class SettingsModel: HostedWindowModel {
             update = UpdateAction(
                 label: value["label"]?.stringValue ?? update.label,
                 enabled: value["enabled"]?.boolValue ?? update.enabled,
-                busy: value["busy"]?.boolValue ?? update.busy
+                busy: value["busy"]?.boolValue ?? update.busy,
+                tone: value["tone"]?.stringValue.map { UpdateAction.Tone(rawValue: $0) ?? .link } ?? update.tone,
+                releaseLink: value["release_link"]?.boolValue ?? update.releaseLink
             )
         }
         if let value = patch["input_monitoring"] {
@@ -218,8 +226,8 @@ final class SettingsModel: HostedWindowModel {
     var config: WindowConfig {
         WindowConfig(
             title: title,
-            size: CGSize(width: 720, height: 560),
-            minSize: CGSize(width: 640, height: 480),
+            size: CGSize(width: 720, height: 600),
+            minSize: CGSize(width: 660, height: 540),
             resizable: true
         )
     }
