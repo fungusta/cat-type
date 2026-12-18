@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from app_version import APP_VERSION
 from cat_accessories import ACCESSORIES, ACCESSORY_BLURBS, Accessory
 
 
@@ -213,7 +214,9 @@ class ReleaseLogPageTests(unittest.TestCase):
             self.assertEqual(entry_errors(entry), [], entry)
         versions = [entry["version"] for entry in log]
         self.assertEqual(versions, sorted(versions, key=version_key, reverse=True))
-        self.assertEqual(versions[0], "1.0.68")
+        # The newest entry is the version being built: a release build adds
+        # it together with the new APP_VERSION.
+        self.assertEqual(versions[0], APP_VERSION)
         self.assertEqual(versions[-1], "1.0.36")
         sizes = {entry["version"]: entry["size"] for entry in log}
         self.assertEqual(sizes["1.0.66"], "minor")
