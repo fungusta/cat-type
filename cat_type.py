@@ -1781,6 +1781,8 @@ class CatTypeApp:
         )
 
         self.root = _create_tk_root()
+        # SwiftUI windows are for the running app; test doubles stay on Tk.
+        self._swiftui_windows = IS_MACOS
         activation_policy = _macos_activation_policy_accessors_for_app()
         if activation_policy is not None:
             activation_policy[1](_NSAPPLICATION_ACTIVATION_POLICY_ACCESSORY)
@@ -2103,7 +2105,7 @@ class CatTypeApp:
         settings_window = getattr(self, "_settings_window", None)
         if (
             settings_window is not None
-            and settings_window.window.winfo_exists()
+            and settings_window.exists()
         ):
             settings_window.set_update_state(state)
         tray_icon = getattr(self, "_tray_icon", None)
@@ -2590,7 +2592,7 @@ class CatTypeApp:
         settings_window = getattr(self, "_settings_window", None)
         if (
             settings_window is None
-            or not settings_window.window.winfo_exists()
+            or not settings_window.exists()
         ):
             return
         settings_window.set_enabled(self.settings.enabled)
@@ -2700,7 +2702,7 @@ class CatTypeApp:
 
     def _swiftui_bridge(self) -> "Bridge | None":
         """The SwiftUI window library on macOS 14+, or None for Tk windows."""
-        if not IS_MACOS:
+        if not getattr(self, "_swiftui_windows", False):
             return None
         from macos_ui_bridge import load_bridge
 
@@ -2717,6 +2719,17 @@ class CatTypeApp:
                 print(f"Cat Type: using Tk windows: {error}", file=sys.stderr)
         return PermissionGuideWindow(self.root, **options)
 
+    def _create_settings_window(self, *args: object, **options: object) -> object:
+        bridge = self._swiftui_bridge()
+        if bridge is not None:
+            from macos_ui_windows import MacSettingsWindow
+
+            try:
+                return MacSettingsWindow(bridge, *args, **options)
+            except RuntimeError as error:
+                print(f"Cat Type: using Tk windows: {error}", file=sys.stderr)
+        return SettingsWindow(self.root, *args, **options)
+
     def _permission_guide_closed(self) -> None:
         self._permission_guide = None
         if getattr(self, "_shutting_down", False):
@@ -2726,7 +2739,7 @@ class CatTypeApp:
             self.open_settings()
             return
         settings_window = getattr(self, "_settings_window", None)
-        if settings_window is None or not settings_window.window.winfo_exists():
+        if settings_window is None or not settings_window.exists():
             self._return_to_macos_background_policy()
 
     def shutdown(self) -> None:
@@ -2778,6 +2791,10 @@ class CatTypeApp:
             typing_sounds.close()
         self.keyboard.stop()
         self.tracker.stop()
+        bridge_module = sys.modules.get("macos_ui_bridge")
+        bridge = bridge_module.loaded_bridge() if bridge_module is not None else None
+        if bridge is not None:
+            bridge.shutdown()
         try:
             self.root.destroy()
         except tk.TclError:
@@ -2907,7 +2924,7 @@ class CatTypeApp:
         ) if achievement_tracker else ()
         if (
             self._settings_window is not None
-            and self._settings_window.window.winfo_exists()
+            and self._settings_window.exists()
         ):
             self._settings_window.update_usage_metrics(usage_metrics)
             if earned:
@@ -3405,7 +3422,7 @@ class CatTypeApp:
             activation_policy[1](_NSAPPLICATION_ACTIVATION_POLICY_ACCESSORY)
         if (
             self._settings_window is not None
-            and self._settings_window.window.winfo_exists()
+            and self._settings_window.exists()
         ):
             if pending:
                 self._settings_window.set_new_unlocks(pending)
@@ -3434,8 +3451,7 @@ class CatTypeApp:
                     False,
                 ),
             )
-        self._settings_window = SettingsWindow(
-            self.root,
+        self._settings_window = self._create_settings_window(
             self.settings,
             self.apply_settings,
             str(APP_ICON) if APP_ICON.exists() else None,
@@ -3567,7 +3583,7 @@ class CatTypeApp:
         if request_input_monitoring:
             self._request_input_monitoring_access()
         settings_window = getattr(self, "_settings_window", None)
-        if settings_window is not None and settings_window.window.winfo_exists():
+        if settings_window is not None and settings_window.exists():
             settings_window.set_enabled(self.settings.enabled)
         if self._tray_icon is not None:
             self._update_tray_monitoring_status()

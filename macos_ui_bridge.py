@@ -211,6 +211,11 @@ def _default_candidates() -> list[Path]:
     )
 
 
+def loaded_bridge() -> Bridge | None:
+    """The bridge if one was already loaded; never loads it."""
+    return _cached if isinstance(_cached, Bridge) else None
+
+
 def reset_cache() -> None:
     global _cached
     _cached = _UNSET

@@ -3668,6 +3668,12 @@ class SettingsWindow:
         y = max(4, (screen_height - height - 32) // 2)
         self.window.geometry(f"{width}x{height}+{x}+{y}")
 
+    def exists(self) -> bool:
+        try:
+            return bool(self.window.winfo_exists())
+        except tk.TclError:
+            return False
+
     def show(self) -> None:
         self.window.deiconify()
         self.window.lift()

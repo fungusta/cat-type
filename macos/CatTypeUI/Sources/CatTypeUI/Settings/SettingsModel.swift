@@ -1,0 +1,194 @@
+import Observation
+import SwiftUI
+
+/// The Settings window (Settings, Metrics, Wardrobe pages).
+///
+/// Python owns the saved settings and every word. Applying Python's payload
+/// never reports anything back; only the person's own edits send
+/// `settings-changed`, with the whole settings object.
+@MainActor
+@Observable
+final class SettingsModel: HostedWindowModel {
+    struct Row: Identifiable, Equatable {
+        var id: String { key }
+        let key: String
+        let title: String
+        let subtitle: String
+    }
+
+    struct Section: Identifiable, Equatable {
+        var id: String { title }
+        let title: String
+        let rows: [Row]
+    }
+
+    struct Option: Identifiable, Equatable {
+        var id: String { value }
+        let label: String
+        let value: String
+    }
+
+    struct UpdateAction: Equatable {
+        var label = ""
+        var enabled = true
+        var busy = false
+    }
+
+    struct InputMonitoring: Equatable {
+        var granted: Bool
+        var hint: String
+        var actionLabel: String
+        var actionEnabled: Bool
+    }
+
+    var title = ""
+    var appVersion = ""
+    var beta = false
+    var page = "Settings"
+    var pages: [String] = []
+    var sections: [Section] = []
+    var aboutTitle = ""
+    var releaseNotesLabel = ""
+    var settings: [String: JSONValue] = [:]
+    var catStyleOptions: [Option] = []
+    var placementOptions: [Option] = []
+    var privacy = ""
+    var inputMonitoring: InputMonitoring?
+    var update = UpdateAction()
+    var updateStatus = ""
+    var stage: JSONValue = .object([:])
+    var metrics: JSONValue = .object([:])
+    var wardrobe: JSONValue = .object([:])
+
+    @ObservationIgnored let emit: EventSink
+    @ObservationIgnored private var sliderDragged = false
+
+    init(payload: JSONValue, emit: @escaping EventSink) throws {
+        self.emit = emit
+        guard payload["settings"]?.objectValue != nil else { throw PayloadError("missing settings") }
+        apply(payload)
+    }
+
+    func apply(_ patch: JSONValue) {
+        if let value = patch["title"]?.stringValue { title = value }
+        if let value = patch["app_version"]?.stringValue { appVersion = value }
+        if let value = patch["beta"]?.boolValue { beta = value }
+        if let value = patch["page"]?.stringValue { page = value }
+        if let value = patch["pages"]?.arrayValue { pages = value.compactMap(\.stringValue) }
+        if let value = patch["about_title"]?.stringValue { aboutTitle = value }
+        if let value = patch["release_notes_label"]?.stringValue { releaseNotesLabel = value }
+        if let value = patch["privacy"]?.stringValue { privacy = value }
+        if let value = patch["update_status"]?.stringValue { updateStatus = value }
+        if let values = patch["settings"]?.objectValue {
+            settings.merge(values) { $1 }
+            sliderDragged = false
+        }
+        if let items = patch["sections"]?.arrayValue {
+            sections = items.map { section in
+                Section(
+                    title: section["title"]?.stringValue ?? "",
+                    rows: (section["rows"]?.arrayValue ?? []).map { row in
+                        Row(
+                            key: row["key"]?.stringValue ?? "",
+                            title: row["title"]?.stringValue ?? "",
+                            subtitle: row["subtitle"]?.stringValue ?? ""
+                        )
+                    }
+                )
+            }
+        }
+        if let options = patch["options"] {
+            if let items = options["cat_style"]?.arrayValue { catStyleOptions = Self.options(items) }
+            if let items = options["placement"]?.arrayValue { placementOptions = Self.options(items) }
+        }
+        if let value = patch["update"] {
+            update = UpdateAction(
+                label: value["label"]?.stringValue ?? update.label,
+                enabled: value["enabled"]?.boolValue ?? update.enabled,
+                busy: value["busy"]?.boolValue ?? update.busy
+            )
+        }
+        if let value = patch["input_monitoring"] {
+            if value.objectValue == nil {
+                inputMonitoring = nil
+            } else {
+                inputMonitoring = InputMonitoring(
+                    granted: value["granted"]?.boolValue ?? false,
+                    hint: value["hint"]?.stringValue ?? "",
+                    actionLabel: value["action_label"]?.stringValue ?? "",
+                    actionEnabled: value["action_enabled"]?.boolValue ?? true
+                )
+            }
+        }
+        if let value = patch["stage"] { stage = value }
+        if let value = patch["metrics"] { metrics = value }
+        if let value = patch["wardrobe"] { wardrobe = value }
+    }
+
+    private static func options(_ items: [JSONValue]) -> [Option] {
+        items.compactMap { item in
+            guard let pair = item.arrayValue, pair.count == 2,
+                  let label = pair[0].stringValue, let value = pair[1].stringValue else { return nil }
+            return Option(label: label, value: value)
+        }
+    }
+
+    // MARK: Reading settings
+
+    func bool(_ key: String) -> Bool { settings[key]?.boolValue ?? false }
+    func number(_ key: String) -> Double { settings[key]?.doubleValue ?? 0 }
+    func string(_ key: String) -> String { settings[key]?.stringValue ?? "" }
+
+    var volumeEnabled: Bool { bool("sounds") }
+
+    // MARK: The person's edits
+
+    func setBool(_ key: String, _ value: Bool) { set(key, .bool(value)) }
+    func setString(_ key: String, _ value: String) { set(key, .string(value)) }
+
+    /// Moves a slider without saving; `commitSlider` saves on release.
+    func dragSlider(_ key: String, _ value: Double) {
+        guard settings[key]?.doubleValue != value else { return }
+        settings[key] = .number(value)
+        sliderDragged = true
+    }
+
+    func commitSlider() {
+        guard sliderDragged else { return }
+        sliderDragged = false
+        emitSettings()
+    }
+
+    private func set(_ key: String, _ value: JSONValue) {
+        guard settings[key] != value else { return }
+        settings[key] = value
+        emitSettings()
+    }
+
+    private func emitSettings() {
+        emit(UIEvent("settings-changed", ["settings": .object(settings)]))
+    }
+
+    func selectPage(_ name: String) {
+        guard name != page else { return }
+        page = name
+        emit(UIEvent("page-changed", ["page": .string(name)]))
+    }
+
+    func checkForUpdates() { emit(UIEvent("check-updates")) }
+    func openReleaseNotes() { emit(UIEvent("open-release-page")) }
+    func requestInputMonitoring() { emit(UIEvent("request-input-monitoring")) }
+
+    // MARK: Window
+
+    func makeView() -> AnyView { AnyView(SettingsRootView(model: self)) }
+
+    var config: WindowConfig {
+        WindowConfig(
+            title: title,
+            size: CGSize(width: 720, height: 560),
+            minSize: CGSize(width: 640, height: 480),
+            resizable: true
+        )
+    }
+}

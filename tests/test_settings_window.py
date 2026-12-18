@@ -567,6 +567,12 @@ class CompactShellTests(unittest.TestCase):
         settle_settings_window(view)
         return view
 
+    def test_tk_settings_window_exists_false_after_destroy(self):
+        view = self._view(Mock())
+        self.assertTrue(view.exists())
+        view.window.destroy()
+        self.assertFalse(view.exists())
+
     def test_default_size_is_compact(self):
         self.assertEqual((SettingsWindow.PREFERRED_WIDTH, SettingsWindow.PREFERRED_HEIGHT), (720, 600))
         self.assertEqual((SettingsWindow.MIN_WIDTH, SettingsWindow.MIN_HEIGHT), (640, 480))

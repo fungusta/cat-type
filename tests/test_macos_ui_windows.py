@@ -209,3 +209,237 @@ class GuideFactoryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+from dataclasses import asdict  # noqa: E402
+
+from auto_update import UpdateUiState  # noqa: E402
+from cat_settings import AppSettings  # noqa: E402
+from macos_ui_windows import MacSettingsWindow, settings_payload, update_action  # noqa: E402
+from settings_copy import ROWS, SECTIONS  # noqa: E402
+from usage_metrics import UsageMetrics  # noqa: E402
+
+
+class UpdateActionTests(unittest.TestCase):
+    def test_update_action_labels(self) -> None:
+        cases = [
+            (None, "Ready", {"label": "Check for Updates", "enabled": True, "busy": False}),
+            (UpdateUiState("idle", "Up to date"), "Up to date",
+             {"label": "Check for Updates", "enabled": True, "busy": False}),
+            (UpdateUiState("checking", "Checking"), "Checking",
+             {"label": "Checking…", "enabled": False, "busy": True}),
+            (UpdateUiState("available", "New", "1.2.3"), "New",
+             {"label": "Update to 1.2.3", "enabled": True, "busy": False}),
+            (UpdateUiState("available", "Update failed: x", "1.2.3"), "Update failed: x",
+             {"label": "Update failed. Try Again", "enabled": True, "busy": False}),
+            (UpdateUiState("downloading", "Downloading"), "Downloading",
+             {"label": "Downloading…", "enabled": False, "busy": True}),
+            (UpdateUiState("ready", "Ready", "1.2.3"), "Ready",
+             {"label": "Restart to Update", "enabled": True, "busy": False}),
+        ]
+        for state, status, expected in cases:
+            with self.subTest(phase=state.phase if state else None, status=status):
+                self.assertEqual(update_action(state, status), expected)
+
+
+class SettingsPayloadTests(unittest.TestCase):
+    def test_payload_shape(self) -> None:
+        payload = settings_payload(
+            settings=AppSettings(),
+            page="Settings",
+            input_monitoring=None,
+            update=update_action(None, ""),
+            update_status="Ready",
+            stage={},
+            metrics={},
+            wardrobe={},
+        )
+
+        self.assertEqual(payload["page"], "Settings")
+        self.assertEqual(payload["settings"], asdict(AppSettings()))
+        self.assertEqual(payload["sections"][0]["title"], SECTIONS[0][0])
+        first_row = payload["sections"][0]["rows"][0]
+        self.assertEqual(
+            first_row,
+            {"key": "enabled", "title": ROWS["enabled"][0], "subtitle": ROWS["enabled"][1]},
+        )
+        self.assertIn(["Mix it up", "alternate"], payload["options"]["cat_style"])
+        self.assertIn(["Above · right", "above-right"], payload["options"]["placement"])
+        self.assertIn("app_version", payload)
+        self.assertIn("beta", payload)
+        self.assertTrue(payload["privacy"].startswith("Privacy:"))
+
+
+class MacSettingsWindowTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.bridge = FakeBridge()
+        self.on_save = Mock()
+        self.on_close = Mock()
+        self.on_check = Mock()
+        self.on_release = Mock()
+        self.on_request = Mock()
+
+    def window(self, **options) -> MacSettingsWindow:
+        defaults = dict(
+            keystroke_count=10,
+            usage_metrics=UsageMetrics(total_keystrokes=10),
+            on_check_for_updates=self.on_check,
+            on_open_release_page=self.on_release,
+            update_status="Ready",
+            on_close=self.on_close,
+            requires_input_monitoring=True,
+            input_monitoring_granted=False,
+            on_request_input_monitoring=self.on_request,
+        )
+        defaults.update(options)
+        return MacSettingsWindow(self.bridge, AppSettings(), self.on_save, **defaults)
+
+    def test_opens_a_settings_window(self) -> None:
+        window = self.window()
+
+        kind, payload = self.bridge.opened[0]
+        self.assertEqual(kind, "settings")
+        self.assertEqual(payload["page"], "Settings")
+        self.assertEqual(
+            payload["input_monitoring"],
+            {"granted": False, "hint": "Your cat needs this to notice your typing.",
+             "action_label": "Set Up…", "action_enabled": True},
+        )
+        self.assertTrue(window.exists())
+
+    def test_no_input_monitoring_row_when_not_required(self) -> None:
+        self.window(requires_input_monitoring=False)
+        self.assertIsNone(self.bridge.opened[0][1]["input_monitoring"])
+
+    def test_settings_changed_saves_normalized(self) -> None:
+        self.window()
+        fields = asdict(AppSettings())
+        fields["size_percent"] = 999
+        fields["unknown"] = "ignored"
+
+        self.bridge.deliver({"event": "settings-changed", "settings": fields})
+
+        saved = self.on_save.call_args.args[0]
+        self.assertEqual(saved.size_percent, 175)
+
+    def test_save_oserror_is_logged_not_raised(self) -> None:
+        self.on_save.side_effect = OSError("disk full")
+        self.window()
+        with patch("sys.stderr") as stderr:
+            self.bridge.deliver({"event": "settings-changed", "settings": asdict(AppSettings())})
+        self.assertTrue(stderr.write.called)
+
+    def test_malformed_settings_event_is_ignored(self) -> None:
+        self.window()
+        with patch("sys.stderr"):
+            self.bridge.deliver({"event": "settings-changed", "settings": {"size_percent": "big"}})
+        self.on_save.assert_not_called()
+
+    def test_set_enabled_sends_patch(self) -> None:
+        window = self.window()
+
+        window.set_enabled(False)
+
+        handle, patch_ = self.bridge.updates[-1]
+        self.assertEqual(patch_["settings"]["enabled"], False)
+        self.on_save.assert_not_called()
+
+    def test_actions_route_to_callbacks(self) -> None:
+        self.window()
+        self.bridge.deliver({"event": "check-updates"})
+        self.bridge.deliver({"event": "open-release-page"})
+        self.bridge.deliver({"event": "request-input-monitoring"})
+        self.on_check.assert_called_once_with()
+        self.on_release.assert_called_once_with()
+        self.on_request.assert_called_once_with()
+
+    def test_set_update_state_sends_action(self) -> None:
+        window = self.window()
+
+        window.set_update_state(UpdateUiState("available", "New version", "2.0.0"))
+
+        _handle, patch_ = self.bridge.updates[-1]
+        self.assertEqual(patch_["update"]["label"], "Update to 2.0.0")
+        self.assertEqual(patch_["update_status"], "New version")
+
+    def test_set_update_status_checking(self) -> None:
+        window = self.window()
+
+        window.set_update_status("Checking for updates…", checking=True)
+
+        _handle, patch_ = self.bridge.updates[-1]
+        self.assertEqual(patch_["update"], {"label": "Checking…", "enabled": False, "busy": True})
+
+    def test_set_input_monitoring_status(self) -> None:
+        window = self.window()
+
+        window.set_input_monitoring_status(False, request_attempted=True)
+        _handle, patch_ = self.bridge.updates[-1]
+        self.assertEqual(patch_["input_monitoring"]["action_label"], "Show Setup Steps")
+
+        window.set_input_monitoring_status(True)
+        _handle, patch_ = self.bridge.updates[-1]
+        self.assertTrue(patch_["input_monitoring"]["granted"])
+
+    def test_show_page_and_show(self) -> None:
+        window = self.window()
+
+        window.show_page("Wardrobe")
+        window.show()
+
+        self.assertEqual(self.bridge.updates[-1][1]["page"], "Wardrobe")
+        self.assertEqual(self.bridge.shown[-1], (1, True))
+
+    def test_closed_calls_on_close_and_exists_false(self) -> None:
+        window = self.window()
+
+        self.bridge.deliver({"event": "closed"})
+
+        self.on_close.assert_called_once_with()
+        self.assertFalse(window.exists())
+        window.set_enabled(True)
+        window.show()
+        self.assertEqual(self.bridge.updates, [])
+        self.assertEqual(self.bridge.shown, [])
+
+
+class SwiftUIBridgeSelectionTests(unittest.TestCase):
+    def test_app_doubles_never_load_the_library(self) -> None:
+        app = CatTypeApp.__new__(CatTypeApp)
+        app.root = Mock()
+        with patch("macos_ui_bridge.load_bridge") as load:
+            self.assertIsNone(app._swiftui_bridge())
+        load.assert_not_called()
+
+    def test_running_app_on_mac_loads_the_library(self) -> None:
+        app = CatTypeApp.__new__(CatTypeApp)
+        app.root = Mock()
+        app._swiftui_windows = True
+        with patch("macos_ui_bridge.load_bridge") as load:
+            self.assertIs(app._swiftui_bridge(), load.return_value)
+
+
+class SettingsFactoryTests(unittest.TestCase):
+    def make_app(self, bridge) -> CatTypeApp:
+        app = CatTypeApp.__new__(CatTypeApp)
+        app.root = Mock()
+        app._swiftui_bridge = lambda: bridge
+        return app
+
+    def test_factory_picks_mac_when_bridge(self) -> None:
+        bridge = FakeBridge()
+        app = self.make_app(bridge)
+        with patch.object(cat_type, "SettingsWindow") as tk_window:
+            window = app._create_settings_window(AppSettings(), Mock(), None)
+
+        tk_window.assert_not_called()
+        self.assertIsInstance(window, MacSettingsWindow)
+
+    def test_factory_falls_back_to_tk(self) -> None:
+        app = self.make_app(None)
+        save = Mock()
+        with patch.object(cat_type, "SettingsWindow") as tk_window:
+            window = app._create_settings_window(AppSettings(), save, None, keystroke_count=3)
+
+        tk_window.assert_called_once_with(app.root, AppSettings(), save, None, keystroke_count=3)
+        self.assertIs(window, tk_window.return_value)

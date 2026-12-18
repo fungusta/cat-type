@@ -57,6 +57,7 @@ final class WindowHost: NSObject, NSWindowDelegate {
     static var kinds: [String: HostedWindowModel.Type] = [
         "probe": ProbeModel.self,
         "guide": GuideModel.self,
+        "settings": SettingsModel.self,
     ]
 
     let handle: Int64

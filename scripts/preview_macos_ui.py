@@ -30,9 +30,34 @@ def scenes(bridge):
     yield "guide-start", lambda: guide(False, False)
     yield "guide-waiting", lambda: guide(False, True)
     yield "guide-granted", lambda: guide(True, True)
-    extra = getattr(sys.modules.get("macos_ui_preview_scenes"), "scenes", None)
-    if extra is not None:
-        yield from extra(bridge)
+
+    from auto_update import UpdateUiState
+    from cat_settings import AppSettings
+    from macos_ui_windows import MacSettingsWindow
+    from usage_metrics import UsageMetrics
+
+    def settings(page: str = "Settings", **options):
+        window = MacSettingsWindow(
+            bridge, AppSettings(sounds=True), lambda _settings: None,
+            usage_metrics=UsageMetrics(total_keystrokes=1234),
+            requires_input_monitoring=True, input_monitoring_granted=False,
+            on_request_input_monitoring=lambda: None,
+            on_check_for_updates=lambda: None, on_open_release_page=lambda: None,
+            update_status="Cat Type is up to date.", **options,
+        )
+        window.show_page(page)
+        return window
+
+    def downloading():
+        window = settings()
+        window.set_input_monitoring_status(True)
+        window.set_update_state(UpdateUiState("downloading", "Downloading Cat Type 1.1.0…", "1.1.0"))
+        return window
+
+    yield "settings-page", settings
+    yield "settings-downloading", downloading
+    yield "settings-metrics", lambda: settings("Metrics")
+    yield "settings-wardrobe", lambda: settings("Wardrobe")
 
 
 def main() -> None:
