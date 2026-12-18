@@ -1,0 +1,17 @@
+{
+  "name": "cat-type-release-tooling",
+  "private": true,
+  "description": "Release tooling only: semantic-release picks the next version from Conventional Commits. The app is Python.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/fungusta/cat-type.git"
+  },
+  "engines": {
+    "node": ">=24.10.0"
+  },
+  "devDependencies": {
+    "conventional-changelog-conventionalcommits": "8.0.0",
+    "semantic-release": "25.0.9"
+  }
+}

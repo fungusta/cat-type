@@ -280,9 +280,8 @@ command above to regenerate the posed inspection files.
 
 ## Build
 
-Designate beta builds with `IS_BETA_BUILD` in `app_version.py`; set it to `False`
-for stable releases. Beta Buddy eligibility uses this explicit build flag, not
-the numeric version or existing installation files.
+`IS_BETA_BUILD` in `app_version.py` stays `False`: every release goes to
+everyone. People who earned the Beta Buddy reward from an earlier beta keep it.
 
 Create the Windows portable app and installer:
 
@@ -303,9 +302,33 @@ python -m pip install -r requirements.txt -r requirements-build.txt
 python -m PyInstaller --noconfirm --clean CatType.spec
 ```
 
-The Linux output is `dist/Cat Type`. Push a tag such as `v1.0.68` to build the
-Windows, macOS, and Linux architectures and publish those assets on a GitHub
-Release.
+The Linux output is `dist/Cat Type`.
+
+## Releases
+
+Releases are automatic. Every push to `main` that contains a releasable
+commit runs the `Release` workflow: semantic-release picks the next version
+from the Conventional Commits since the last tag, every platform is built,
+signed and smoke-tested, and only then is the version committed, tagged,
+published as a GitHub Release and added to the release log on the website.
+Don't bump version files or push `v*` tags by hand.
+
+| Commit | Release |
+|---|---|
+| `feat!:`, `fix!:` or a `BREAKING CHANGE:` footer | major (1.4.2 → 2.0.0) |
+| `feat:` | minor (1.4.2 → 1.5.0) |
+| `fix:`, `perf:` | patch (1.4.2 → 1.4.3) |
+| `docs`, `test`, `ci`, `refactor`, `style`, `build`, `chore` | none |
+
+A change people will notice must be `feat` or `fix` to ship: a
+`style(macos): restyle…` commit on its own does not release.
+
+The words on the release log come from a short release note written with the
+change: a `## Release note` section in the pull request, or a `Release-Note:`
+block at the end of a commit pushed straight to `main`. See
+[`CLAUDE.md`](CLAUDE.md) for the format and limits. The log lives in
+`releases/log.json` and is published as `releases.html`. The longer notes in
+`docs/releases/` are an archive of v1.0.36 to v1.0.68.
 
 See [`docs/macos-release.md`](docs/macos-release.md) for the Developer ID
 signing, notarization, and DMG release workflow.
