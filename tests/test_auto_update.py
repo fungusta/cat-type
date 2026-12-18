@@ -9,7 +9,6 @@ import ssl
 import tempfile
 import threading
 import unittest
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -317,44 +316,12 @@ class UpdateStateStoreTests(unittest.TestCase):
         self.path = Path(temporary_directory.name) / "update-state.json"
         self.store = UpdateStateStore(self.path)
 
-    def test_check_is_due_only_after_twenty_four_hours(self) -> None:
-        checked_at = datetime(2026, 8, 12, tzinfo=timezone.utc)
-        self.store.record_success(checked_at)
-
-        self.assertFalse(
-            self.store.is_due(checked_at + timedelta(hours=23, minutes=59))
-        )
-        self.assertTrue(self.store.is_due(checked_at + timedelta(hours=24)))
-
-    def test_missing_or_corrupt_state_is_due(self) -> None:
-        self.assertTrue(
-            self.store.is_due(datetime(2026, 8, 12, tzinfo=timezone.utc))
-        )
-        for corrupt in (
-            "{bad json",
-            "[]",
-            '{}',
-            '{"last_successful_check": "not-a-time"}',
-            '{"last_successful_check": "2026-08-12T00:00:00"}',
-        ):
+    def test_missing_or_corrupt_state_has_no_install_attempt(self) -> None:
+        self.assertIsNone(self.store.take_install_attempt())
+        for corrupt in ("{bad json", "[]", "{}", '{"install_attempt": 3}'):
             with self.subTest(corrupt=corrupt):
                 self.path.write_text(corrupt, encoding="utf-8")
-                self.assertTrue(
-                    self.store.is_due(datetime(2026, 8, 12, tzinfo=timezone.utc))
-                )
-
-    def test_record_success_normalizes_timestamp_to_utc(self) -> None:
-        singapore = timezone(timedelta(hours=8))
-
-        self.store.record_success(datetime(2026, 8, 12, tzinfo=singapore))
-
-        self.assertEqual(
-            json.loads(self.path.read_text(encoding="utf-8")),
-            {"last_successful_check": "2026-08-11T16:00:00+00:00"},
-        )
-        self.assertFalse(
-            self.store.is_due(datetime(2026, 8, 12, tzinfo=timezone.utc))
-        )
+                self.assertIsNone(self.store.take_install_attempt())
 
     def test_state_write_atomically_replaces_existing_file(self) -> None:
         original = '{"last_successful_check": "2026-08-01T00:00:00+00:00"}\n'
@@ -368,7 +335,7 @@ class UpdateStateStoreTests(unittest.TestCase):
             autospec=True,
             side_effect=lambda source, target: real_replace(source, target),
         ) as replace:
-            self.store.record_success(datetime(2026, 8, 12, tzinfo=timezone.utc))
+            self.store.record_install_attempt("1.2.0")
 
         replace.assert_called_once()
         temporary, destination = replace.call_args.args
@@ -397,9 +364,7 @@ class UpdateStateStoreTests(unittest.TestCase):
 
         def write_first() -> None:
             try:
-                self.store.record_success(
-                    datetime(2026, 8, 12, tzinfo=timezone.utc)
-                )
+                self.store.record_install_attempt("1.2.0")
             except BaseException as error:
                 errors.append(error)
 
@@ -410,9 +375,7 @@ class UpdateStateStoreTests(unittest.TestCase):
             first_thread.start()
             self.assertTrue(first_ready.wait(timeout=2))
             try:
-                self.store.record_success(
-                    datetime(2026, 8, 13, tzinfo=timezone.utc)
-                )
+                self.store.record_install_attempt("1.3.0")
             finally:
                 release_first.set()
                 first_thread.join(timeout=2)
@@ -427,9 +390,7 @@ class UpdateStateStoreTests(unittest.TestCase):
         with patch.object(Path, "replace", side_effect=OSError("replace failed")):
             with patch.object(Path, "unlink", side_effect=OSError("cleanup failed")):
                 with self.assertRaisesRegex(OSError, "replace failed"):
-                    self.store.record_success(
-                        datetime(2026, 8, 12, tzinfo=timezone.utc)
-                    )
+                    self.store.record_install_attempt("1.2.0")
 
     def test_state_cleanup_only_failure_is_a_controlled_update_error(self) -> None:
         real_replace = Path.replace
@@ -444,9 +405,7 @@ class UpdateStateStoreTests(unittest.TestCase):
                 Path, "unlink", side_effect=OSError("cleanup failed")
             ):
                 with self.assertRaisesRegex(UpdateError, "clean up.*state"):
-                    self.store.record_success(
-                        datetime(2026, 8, 12, tzinfo=timezone.utc)
-                    )
+                    self.store.record_install_attempt("1.2.0")
 
     def test_failed_atomic_replace_preserves_existing_state(self) -> None:
         original = '{"last_successful_check": "2026-08-01T00:00:00+00:00"}\n'
@@ -455,17 +414,9 @@ class UpdateStateStoreTests(unittest.TestCase):
 
         with patch.object(Path, "replace", side_effect=OSError("disk error")):
             with self.assertRaises(OSError):
-                self.store.record_success(
-                    datetime(2026, 8, 12, tzinfo=timezone.utc)
-                )
+                self.store.record_install_attempt("1.2.0")
 
         self.assertEqual(self.path.read_text(encoding="utf-8"), original)
-
-    def test_rejects_naive_datetimes(self) -> None:
-        with self.assertRaisesRegex(ValueError, "timezone"):
-            self.store.is_due(datetime(2026, 8, 12))
-        with self.assertRaisesRegex(ValueError, "timezone"):
-            self.store.record_success(datetime(2026, 8, 12))
 
     def test_default_state_is_beside_settings_file(self) -> None:
         self.assertEqual(
@@ -742,34 +693,42 @@ class VerifiedDownloadTests(unittest.TestCase):
 
 
 class InstallAttemptStateTests(unittest.TestCase):
-    NOW = datetime(2026, 11, 25, tzinfo=timezone.utc)
-
     def setUp(self) -> None:
         temporary_directory = tempfile.TemporaryDirectory()
         self.addCleanup(temporary_directory.cleanup)
         self.path = Path(temporary_directory.name) / "update-state.json"
         self.store = UpdateStateStore(self.path)
 
-    def test_install_attempt_is_taken_once_and_keeps_last_check(self) -> None:
-        self.store.record_success(self.NOW)
+    def test_install_attempt_is_taken_once(self) -> None:
         self.store.record_install_attempt("1.2.0")
 
         self.assertEqual(self.store.take_install_attempt(), "1.2.0")
         self.assertIsNone(self.store.take_install_attempt())
-        self.assertFalse(self.store.is_due(self.NOW))
 
-    def test_record_success_keeps_a_pending_install_attempt(self) -> None:
-        self.store.record_install_attempt("1.2.0")
-        self.store.record_success(self.NOW)
+    def test_state_from_older_versions_still_loads(self) -> None:
+        # Older versions also kept the time of the last automatic check.
+        self.path.write_text(
+            json.dumps(
+                {
+                    "install_attempt": "1.2.0",
+                    "last_successful_check": "2026-08-01T00:00:00+00:00",
+                }
+            ),
+            encoding="utf-8",
+        )
 
         self.assertEqual(self.store.take_install_attempt(), "1.2.0")
+        self.assertIsNone(self.store.take_install_attempt())
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")), {})
 
-    def test_old_skipped_version_state_is_dropped_on_next_write(self) -> None:
+    def test_old_skipped_version_and_last_check_are_dropped_on_next_write(
+        self,
+    ) -> None:
         self.path.write_text(
             json.dumps(
                 {
                     "skipped_version": "1.2.0",
-                    "last_successful_check": self.NOW.isoformat(),
+                    "last_successful_check": "2026-08-01T00:00:00+00:00",
                 }
             ),
             encoding="utf-8",
@@ -778,13 +737,7 @@ class InstallAttemptStateTests(unittest.TestCase):
         self.store.record_install_attempt("1.3.0")
 
         state = json.loads(self.path.read_text(encoding="utf-8"))
-        self.assertEqual(
-            state,
-            {
-                "install_attempt": "1.3.0",
-                "last_successful_check": self.NOW.isoformat(),
-            },
-        )
+        self.assertEqual(state, {"install_attempt": "1.3.0"})
         self.assertFalse(hasattr(self.store, "skipped_version"))
 
 

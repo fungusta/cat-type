@@ -52,7 +52,7 @@ with the Xcode command-line tools through `CatType.spec`, so it ships in
 ## Self-update
 
 Installed copies update themselves from the notarized DMG; see the README's
-Automatic updates section. CI smoke-tests the helper swap on every macOS build
+Updates section. CI smoke-tests the helper swap on every macOS build
 and, in the release workflow, the full prepare-and-swap path against the
 notarized DMG (`python -m scripts.smoke_macos_update`).
 
@@ -69,9 +69,12 @@ updater, check on a real Mac:
    **Update to 1.0.62**. Wait for **Restart to update**, press it, and confirm
    Cat Type quits and reopens as the newer version within about ten seconds,
    with Input Monitoring still granted and settings and achievements intact.
-4. Let an automatic check find an update while typing in another app; confirm
-   no window appears or takes focus, and the tray menu offers
-   **Update to Cat Type 1.0.62**.
+4. Quit and reopen the first test build and leave it running for a few minutes
+   while typing in another app; confirm it makes no network connection
+   (`nettop -p "Cat Type"` stays empty) and the menu bar item still reads
+   **Check for Updates**. Then choose **Check for Updates** in the menu bar and
+   keep typing in another app; confirm no window appears or takes focus, and
+   the menu bar offers **Update to Cat Type 1.0.62**.
 5. Repeat from `~/Applications/Cat Type 2.app`, and confirm that running from
    the mounted DMG shows the "Move Cat Type to Applications" message.
 

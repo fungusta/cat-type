@@ -5,27 +5,26 @@ import queue
 import threading
 import unittest
 from dataclasses import FrozenInstanceError
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 from unittest.mock import ANY, Mock, patch
 
 from app_version import APP_VERSION
 from auto_update import (
+    RELEASE_TAG_URL_PREFIX,
     RELEASES_URL,
     AvailableUpdate,
     InstallerAvailability,
     ReleaseAsset,
     UpdateError,
     UpdateEvent,
+    UpdateService,
     UpdateUiState,
 )
 from cat_type import AppEvent, CatTypeApp, _DaemonUpdateRunner
 
 
-NOW = datetime(2026, 8, 12, 16, 0, tzinfo=timezone.utc)
 TERMINAL_EVENT_KINDS = {
-    "not-due",
     "unavailable",
     "error",
     "cancelled",
@@ -67,18 +66,6 @@ class DeferredRunner:
 
 
 class FakeState:
-    def __init__(self, due: bool = True) -> None:
-        self.due = due
-        self.due_calls: list[datetime] = []
-        self.successes: list[datetime] = []
-
-    def is_due(self, now: datetime) -> bool:
-        self.due_calls.append(now)
-        return self.due
-
-    def record_success(self, now: datetime) -> None:
-        self.successes.append(now)
-
     install_attempt: str | None = None
 
     def record_install_attempt(self, version: str) -> None:
@@ -209,7 +196,6 @@ class UpdateControllerTests(unittest.TestCase):
             platform_name=platform_name,
             machine="x86_64",
             frozen=frozen,
-            now=lambda: NOW,
             before_handoff=before_handoff,
         )
         app._hide = Mock()
@@ -222,7 +208,7 @@ class UpdateControllerTests(unittest.TestCase):
     def available_app(self, **kwargs: object) -> CatTypeApp:
         kwargs.setdefault("service", FakeService(result=available_update()))
         app = self.make_app(**kwargs)  # type: ignore[arg-type]
-        app.check_for_updates(manual=True)
+        app.check_for_updates()
         app._drain_update_events()
         self.assertEqual(app.update_ui_state.phase, "available")
         return app
@@ -247,39 +233,50 @@ class UpdateControllerTests(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError):
             ui_state.phase = "ready"  # type: ignore[misc]
 
-    def test_startup_check_runs_only_when_due_on_packaged_platforms(self) -> None:
-        for platform_name, due, expected_checks in (
-            ("linux", True, 1),
-            ("win32", True, 1),
-            ("linux", False, 0),
-            ("darwin", True, 1),
-        ):
-            with self.subTest(platform=platform_name, due=due):
+    def test_check_runs_every_time_on_packaged_platforms(self) -> None:
+        for platform_name in ("linux", "win32", "darwin"):
+            with self.subTest(platform=platform_name):
                 service = FakeService()
-                app = self.make_app(
-                    service=service,
-                    state=FakeState(due=due),
-                    platform_name=platform_name,
-                )
+                app = self.make_app(service=service, platform_name=platform_name)
 
                 app.check_for_updates()
+                app._drain_update_events()
+                app.check_for_updates()
+                app._drain_update_events()
 
-                self.assertEqual(len(service.check_calls), expected_checks)
+                self.assertEqual(len(service.check_calls), 2)
 
-    def test_manual_checks_ignore_fresh_state_and_concurrent_requests_collapse(
-        self,
-    ) -> None:
+    def test_concurrent_check_requests_collapse(self) -> None:
         service = FakeService()
         runner = DeferredRunner()
-        app = self.make_app(service=service, state=FakeState(due=False), runner=runner)
+        app = self.make_app(service=service, runner=runner)
 
-        app.check_for_updates(manual=True)
-        app.check_for_updates(manual=True)
+        app.check_for_updates()
+        app.check_for_updates()
 
         self.assertEqual(len(runner.jobs), 1)
         target, _name = runner.jobs.pop()
         target()  # type: ignore[operator]
         self.assertEqual(service.check_calls, [("linux", "x86_64")])
+
+    def test_check_pressed_during_a_failing_check_runs_again(self) -> None:
+        service = FakeService(error=UpdateError("network unavailable"))
+        runner = DeferredRunner()
+        app = self.make_app(service=service, runner=runner)
+
+        app.check_for_updates()
+        app.check_for_updates()
+        runner.jobs.pop()[0]()  # type: ignore[operator]
+        service.error = None
+        app._drain_update_events()
+
+        self.assertEqual(len(runner.jobs), 1)
+        runner.jobs.pop()[0]()  # type: ignore[operator]
+        app._drain_update_events()
+        self.assertEqual(len(service.check_calls), 2)
+        self.assertEqual(
+            app.update_ui_state, UpdateUiState("idle", "Cat Type is up to date.")
+        )
 
     def test_worker_results_change_settings_only_when_tk_drains_events(self) -> None:
         settings = Mock()
@@ -287,7 +284,7 @@ class UpdateControllerTests(unittest.TestCase):
         app = self.make_app(service=FakeService())
         app._settings_window = settings
 
-        app.check_for_updates(manual=True)
+        app.check_for_updates()
 
         settings.set_update_state.assert_called_once_with(
             UpdateUiState("checking", "Checking for updates…")
@@ -303,40 +300,35 @@ class UpdateControllerTests(unittest.TestCase):
         app = self.make_app(service=FakeService(result=available_update()))
         app._tray_icon = Mock()
 
-        app.check_for_updates(manual=True)
+        app.check_for_updates()
         app._drain_update_events()
 
         self.assertGreaterEqual(app._tray_icon.update_menu.call_count, 2)
 
-    def test_successful_up_to_date_check_records_state(self) -> None:
-        state = FakeState()
-        app = self.make_app(state=state)
+    def test_up_to_date_check_says_so(self) -> None:
+        app = self.make_app()
 
-        app.check_for_updates(manual=True)
+        app.check_for_updates()
         app._drain_update_events()
 
-        self.assertEqual(state.successes, [NOW])
         self.assertEqual(
             app.update_ui_state, UpdateUiState("idle", "Cat Type is up to date.")
         )
 
-    def test_failed_check_reports_error_without_recording_state(self) -> None:
-        state = FakeState()
+    def test_failed_check_reports_error(self) -> None:
         app = self.make_app(
             service=FakeService(error=UpdateError("network unavailable")),
-            state=state,
         )
 
-        app.check_for_updates(manual=True)
+        app.check_for_updates()
         app._drain_update_events()
 
-        self.assertEqual(state.successes, [])
         self.assertEqual(app.update_ui_state.phase, "idle")
         self.assertEqual(
             app.update_ui_state.status, "Update failed: network unavailable"
         )
 
-    def test_automatic_check_finding_update_opens_nothing_and_offers_update(
+    def test_check_finding_update_opens_nothing_and_offers_update(
         self,
     ) -> None:
         service = FakeService(result=available_update())
@@ -358,7 +350,7 @@ class UpdateControllerTests(unittest.TestCase):
         runner = DeferredRunner()
         app = self.make_app(runner=runner)
 
-        app.check_for_updates(manual=True)
+        app.check_for_updates()
         active_operation = app._active_update_operation_id
         assert active_operation is not None
         app.update_events.put(
@@ -379,7 +371,7 @@ class UpdateControllerTests(unittest.TestCase):
             frozen=False,
         )
 
-        app.check_for_updates(manual=True)
+        app.check_for_updates()
         app._drain_update_events()
 
         self.assertEqual(service.check_calls, [])
@@ -399,11 +391,10 @@ class UpdateControllerTests(unittest.TestCase):
             ),
         )
 
-        app.check_for_updates(manual=True)
+        app.check_for_updates()
         app._drain_update_events()
 
         self.assertEqual(service.check_calls, [("linux", "x86_64")])
-        self.assertEqual(state.successes, [NOW])
         self.assertEqual(service.downloads, [])
         self.assertEqual(app.update_ui_state.phase, "idle")
         self.assertEqual(
@@ -442,7 +433,7 @@ class UpdateControllerTests(unittest.TestCase):
         service = FakeService(result=available_update())
         runner = DeferredRunner()
         app = self.make_app(service=service, runner=runner)
-        app.check_for_updates(manual=True)
+        app.check_for_updates()
         runner.jobs.pop()[0]()  # type: ignore[operator]
         app._drain_update_events()
         app.check_for_updates()  # quiet check, still queued
@@ -505,7 +496,7 @@ class UpdateFlowTests(unittest.TestCase):
     def test_progress_without_total_shows_no_percent(self) -> None:
         runner = DeferredRunner()
         app = self.make_app(service=FakeService(result=available_update()), runner=runner)
-        app.check_for_updates(manual=True)
+        app.check_for_updates()
         runner.jobs.pop()[0]()  # type: ignore[operator]
         app._drain_update_events()
         app.download_update()
@@ -524,7 +515,7 @@ class UpdateFlowTests(unittest.TestCase):
     ) -> None:
         runner = DeferredRunner()
         app = self.make_app(service=FakeService(result=available_update()), runner=runner)
-        app.check_for_updates(manual=True)
+        app.check_for_updates()
         runner.jobs.pop()[0]()  # type: ignore[operator]
         app._drain_update_events()
         app.download_update()
@@ -726,7 +717,7 @@ class UpdateFlowTests(unittest.TestCase):
             installer=installer,
             runner=runner,
         )
-        app.check_for_updates(manual=True)
+        app.check_for_updates()
         runner.jobs.pop()[0]()  # type: ignore[operator]
         app._drain_update_events()
         app.download_update()
@@ -753,7 +744,7 @@ class UpdateFlowTests(unittest.TestCase):
             installer=installer,
             runner=runner,
         )
-        app.check_for_updates(manual=True)
+        app.check_for_updates()
         runner.jobs.pop()[0]()  # type: ignore[operator]
         app._drain_update_events()
         app.download_update()
@@ -769,18 +760,18 @@ class UpdateFlowTests(unittest.TestCase):
             installer.release_handoff.set()
             install_thread.join(timeout=1.0)
 
-    def test_automatic_check_is_skipped_while_downloading_or_ready(self) -> None:
+    def test_check_is_skipped_while_downloading_or_ready(self) -> None:
         service = FakeService(result=available_update())
         runner = DeferredRunner()
         app = self.make_app(service=service, runner=runner)
-        app.check_for_updates(manual=True)
+        app.check_for_updates()
         runner.jobs.pop()[0]()  # type: ignore[operator]
         app._drain_update_events()
         app.download_update()
         downloading = app.update_ui_state
 
         app.check_for_updates()
-        app.check_for_updates(manual=True)
+        app.check_for_updates()
 
         self.assertEqual(app.update_ui_state, downloading)
         self.assertEqual(len(runner.jobs), 1)
@@ -791,7 +782,7 @@ class UpdateFlowTests(unittest.TestCase):
         self.assertEqual(ready.phase, "ready")
 
         app.check_for_updates()
-        app.check_for_updates(manual=True)
+        app.check_for_updates()
 
         self.assertEqual(app.update_ui_state, ready)
         self.assertEqual(runner.jobs, [])
@@ -819,7 +810,7 @@ class UpdateFlowTests(unittest.TestCase):
                     mock = getattr(app, name)
                     if name == action:
                         if name == "check_for_updates":
-                            mock.assert_called_once_with(manual=True)
+                            mock.assert_called_once_with()
                         else:
                             mock.assert_called_once_with()
                     else:
@@ -832,20 +823,18 @@ class TrayUpdateItemTests(unittest.TestCase):
     def test_tray_update_item_follows_phase(self) -> None:
         app = self.make_app()
         expected = {
-            "idle": (False, False, None),
-            "checking": (False, False, None),
-            "available": (True, True, "Update to Cat Type 1.1.0"),
-            "downloading": (True, False, "Downloading Update…"),
-            "ready": (True, True, "Restart to Update"),
+            "idle": (True, "Check for Updates"),
+            "checking": (False, "Checking for Updates…"),
+            "available": (True, "Update to Cat Type 1.1.0"),
+            "downloading": (False, "Downloading Update…"),
+            "ready": (True, "Restart to Update"),
         }
-        for phase, (visible, enabled, label) in expected.items():
+        for phase, (enabled, label) in expected.items():
             with self.subTest(phase=phase):
                 app.update_ui_state = UpdateUiState(phase, "", "1.1.0")  # type: ignore[arg-type]
 
-                self.assertEqual(app._update_menu_visible(None), visible)
                 self.assertEqual(app._update_menu_enabled(None), enabled)
-                if label is not None:
-                    self.assertEqual(app._update_menu_label(None), label)
+                self.assertEqual(app._update_menu_label(None), label)
 
     def test_update_action_event_runs_primary_update_action(self) -> None:
         app = self.make_app()
@@ -860,6 +849,63 @@ class TrayUpdateItemTests(unittest.TestCase):
 
         app.primary_update_action.assert_called_once_with()
         app.shutdown.assert_called_once_with()
+
+
+class TrayCheckNoticeTests(unittest.TestCase):
+    """A check started from the tray says how it went in a notification."""
+
+    make_app = UpdateControllerTests.make_app
+
+    def choose_tray_item(self, app: CatTypeApp) -> list[tuple[str, str]]:
+        app._shutdown_signal = None
+        app.shutdown = Mock()
+        app.events = queue.SimpleQueue()
+        app.events.put(AppEvent("update-action", 0.0))
+        app.events.put(AppEvent("quit", 0.0))
+        with patch("cat_type.post_notice", return_value=True) as notice:
+            app._tick()
+            app._drain_update_events()
+        return [(call.args[0], call.args[1]) for call in notice.call_args_list]
+
+    def test_tray_check_says_when_cat_type_is_up_to_date(self) -> None:
+        notices = self.choose_tray_item(self.make_app(service=FakeService()))
+
+        self.assertEqual(len(notices), 1)
+        title, body = notices[0]
+        self.assertEqual(title, "Cat Type is up to date")
+        self.assertIn(APP_VERSION, body)
+
+    def test_tray_check_says_when_an_update_is_available(self) -> None:
+        app = self.make_app(service=FakeService(result=available_update()))
+
+        notices = self.choose_tray_item(app)
+
+        self.assertEqual(len(notices), 1)
+        title, body = notices[0]
+        self.assertEqual(title, "Cat Type update available")
+        self.assertIn("Update to Cat Type 1.1.0", body)
+        self.assertEqual(app.update_ui_state.phase, "available")
+
+    def test_tray_check_says_when_the_check_failed(self) -> None:
+        app = self.make_app(
+            service=FakeService(error=UpdateError("network unavailable"))
+        )
+
+        notices = self.choose_tray_item(app)
+
+        self.assertEqual(len(notices), 1)
+        title, body = notices[0]
+        self.assertEqual(title, "Couldn't check for updates")
+        self.assertIn("network unavailable", body.lower())
+
+    def test_settings_check_posts_no_notice(self) -> None:
+        app = self.make_app(service=FakeService(result=available_update()))
+
+        with patch("cat_type.post_notice", return_value=True) as notice:
+            app.primary_update_action()
+            app._drain_update_events()
+
+        notice.assert_not_called()
 
 
 class ProductionUpdateRunnerTests(unittest.TestCase):
@@ -898,71 +944,129 @@ class ProductionUpdateRunnerTests(unittest.TestCase):
         self.assertTrue(second_done.wait(timeout=1.0))
 
 
-class PeriodicUpdateCheckTests(unittest.TestCase):
+class SimulatedTkRoot:
+    """A Tk root whose ``mainloop`` plays scheduled callbacks on a fake clock."""
+
+    def __init__(self, run_for_ms: int) -> None:
+        self.run_for_ms = run_for_ms
+        self.now_ms = 0
+        self._scheduled: list[tuple[int, int, Callable[[], object]]] = []
+        self._order = 0
+
+    def after(self, delay_ms: int, callback: Callable[[], object]) -> str:
+        self._order += 1
+        self._scheduled.append((self.now_ms + delay_ms, self._order, callback))
+        return f"after#{self._order}"
+
+    def after_cancel(self, _identifier: str) -> None:
+        pass
+
+    def mainloop(self) -> None:
+        while self._scheduled:
+            self._scheduled.sort(key=lambda entry: entry[:2])
+            due_ms, _order, callback = self._scheduled[0]
+            if due_ms > self.run_for_ms:
+                break
+            self._scheduled.pop(0)
+            self.now_ms = due_ms
+            callback()
+        self.now_ms = self.run_for_ms
+
+
+class RecordingOpener:
+    """Stands in for the HTTPS opener; every call would be a network request."""
+
+    def __init__(self, latest_version: str | None = None) -> None:
+        self.latest_version = latest_version
+        self.requests: list[object] = []
+
+    def __call__(self, request: object, *, timeout: float) -> object:
+        self.requests.append(request)
+        if self.latest_version is None:
+            raise OSError("no network in tests")
+        return FakeResponse(request, self.latest_version)
+
+
+class FakeResponse:
+    def __init__(self, request: object, version: str) -> None:
+        url = request.full_url  # type: ignore[attr-defined]
+        if url == RELEASES_URL:
+            self._url = RELEASE_TAG_URL_PREFIX + f"v{version}"
+            self._body = b""
+        else:
+            self._url = url
+            self._body = (
+                "a" * 64 + "  Cat-Type-Linux-x64.tar.gz\n"
+            ).encode("ascii")
+        self.headers: dict[str, str] = {}
+
+    def __enter__(self) -> FakeResponse:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+    def geturl(self) -> str:
+        return self._url
+
+    def read(self, size: int = -1) -> bytes:
+        chunk, self._body = self._body, b""
+        return chunk
+
+
+class UpdateChecksOnlyOnRequestTests(unittest.TestCase):
     make_app = UpdateControllerTests.make_app
 
-    def test_run_schedules_startup_and_periodic_check_on_each_platform(self) -> None:
+    TWO_DAYS_MS = 48 * 60 * 60 * 1000
+
+    def launched_app(
+        self, platform_name: str, opener: RecordingOpener
+    ) -> CatTypeApp:
+        app = self.make_app(
+            service=UpdateService(current_version="1.0.0", opener=opener),
+            platform_name=platform_name,
+        )
+        app.root = SimulatedTkRoot(run_for_ms=self.TWO_DAYS_MS)
+        app._start_tray = Mock()
+        app._ensure_activity_monitoring = Mock()
+        app.animation = Mock()
+        app._first_run = False
+        app._requires_input_monitoring = False
+        app._input_monitoring_missing = Mock(return_value=False)
+        app._tick = Mock()
+        app._flush_usage_periodically = Mock()
+        return app
+
+    def test_running_for_two_days_makes_no_update_request(self) -> None:
         for platform_name in ("darwin", "win32", "linux"):
             with self.subTest(platform=platform_name):
-                app = CatTypeApp.__new__(CatTypeApp)
-                app._start_tray = Mock()
-                app._ensure_activity_monitoring = Mock()
-                app.animation = Mock()
-                app.tracker = Mock()
-                app.root = Mock()
-                app._first_run = False
-                app._platform_name = platform_name
-                app._report_failed_update_install = Mock()
+                opener = RecordingOpener()
+                app = self.launched_app(platform_name, opener)
 
                 app.run()
+                app._drain_update_events()
 
-                app._report_failed_update_install.assert_called_once_with()
-                app.root.after.assert_any_call(2000, app.check_for_updates)
-                app.root.after.assert_any_call(
-                    3_600_000, app._schedule_periodic_update_check
+                self.assertEqual(opener.requests, [])
+                self.assertEqual(
+                    app.update_ui_state,
+                    UpdateUiState("idle", "Ready to check for updates."),
                 )
 
-    def test_periodic_check_rearms_and_stops_after_shutdown(self) -> None:
-        app = self.make_app()
-        app.check_for_updates = Mock()
+    def test_check_for_updates_action_offers_a_newer_release(self) -> None:
+        opener = RecordingOpener(latest_version="1.1.0")
+        app = self.launched_app("linux", opener)
+        app.run()
+        self.assertEqual(opener.requests, [])
 
-        app._schedule_periodic_update_check()
-
-        app.check_for_updates.assert_called_once_with()
-        app.root.after.assert_called_once_with(
-            3_600_000, app._schedule_periodic_update_check
-        )
-
-        app.check_for_updates.reset_mock()
-        app.root.after.reset_mock()
-        app._shutting_down = True
-        app._schedule_periodic_update_check()
-
-        app.check_for_updates.assert_not_called()
-        app.root.after.assert_not_called()
-
-    def test_periodic_check_is_noop_while_operation_active(self) -> None:
-        service = FakeService(result=available_update())
-        app = self.make_app(service=service)
-        self.assertIsNotNone(app._begin_update_operation())
-
-        app._schedule_periodic_update_check()
-
-        self.assertEqual(service.check_calls, [])
-
-    def test_not_due_automatic_check_leaves_status_and_installer_alone(self) -> None:
-        installer = FakeInstaller()
-        installer.availability = Mock(wraps=installer.availability)  # type: ignore[method-assign]
-        runner = DeferredRunner()
-        app = self.make_app(installer=installer, state=FakeState(due=False), runner=runner)
-        before = app.update_ui_state
-
-        app._schedule_periodic_update_check()
+        app.primary_update_action()
         app._drain_update_events()
 
-        self.assertEqual(runner.jobs, [])
-        installer.availability.assert_not_called()
-        self.assertEqual(app.update_ui_state, before)
+        self.assertEqual(
+            app.update_ui_state,
+            UpdateUiState("available", "Cat Type 1.1.0 is available.", "1.1.0"),
+        )
+        self.assertEqual(app._update_menu_label(None), "Update to Cat Type 1.1.0")
+        self.assertGreaterEqual(len(opener.requests), 1)
 
 
 class InstallReportTests(unittest.TestCase):

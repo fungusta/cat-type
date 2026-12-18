@@ -136,17 +136,19 @@ Rewards are saved locally in `achievements.json` beside `settings.json` and
 `usage.json`. They remain unlocked even if activity totals later decrease.
 The feature uses existing aggregate counts and does not collect typed text.
 
-## Automatic updates
+## Updates
 
-Packaged Windows, macOS, and Linux builds check the GitHub releases page
-(`github.com/fungusta/cat-type/releases/latest`) for a newer stable release at
-startup and again while running. After a successful check, Cat Type
-waits at least 24 hours before checking automatically again. You can check at
-any time with the **Check for updates** link at the bottom of Settings.
-Checks never open a window.
+Cat Type checks for updates only when you ask. It never goes online on its
+own: nothing is checked at startup, on a timer, or while it runs. To look for
+a newer stable release, press the **Check for updates** link at the bottom of
+Settings, or choose **Check for Updates** in the tray menu (the menu bar on
+macOS). Packaged Windows, macOS, and Linux builds then ask the GitHub
+releases page (`github.com/fungusta/cat-type/releases/latest`) which release
+is the latest. Checks never open a window. A check chosen from the tray menu
+says how it went in a notification, since the menu closes when you click.
 
 When a newer release exists, that link becomes **Update to X** and the tray
-menu gains **Update to Cat Type X**. Choosing it downloads, verifies and
+menu item becomes **Update to Cat Type X**. Choosing it downloads, verifies and
 prepares the update in the background while Cat Type keeps running; the link
 shows progress. When it is ready, a notification says so and the link becomes
 **Restart to update**. Choosing it quits Cat Type, installs
@@ -190,7 +192,9 @@ protected folder shows instructions to update manually instead. Helper
 diagnostics go to `~/Library/Logs/Cat Type/update-helper.log`.
 
 To have a Mac install every new release without being asked, even while Cat
-Type isn't running, register the hourly background download:
+Type isn't running, register the hourly background download. This is a
+separate script, off unless you run it; once registered, it contacts GitHub
+every hour on its own:
 
 ```bash
 scripts/install_macos_auto_download.sh
@@ -202,7 +206,7 @@ Type if it was running. The log is `~/Library/Logs/Cat Type Auto Download.log`.
 Remove it with `scripts/install_macos_auto_download.sh --uninstall`.
 
 Source checkouts never self-install. Checking or downloading contacts
-GitHub's API and release download hosts; Cat Type does not include keyboard
+GitHub's release pages and download hosts; Cat Type does not include keyboard
 input or local usage metrics in those requests.
 
 ## Run from source
@@ -367,8 +371,10 @@ preserving the IDs used to derive each pose.
 
 ## Privacy
 
-Cat Type never records what you type, and the only network requests it makes
-are update checks. See the
+Cat Type never records what you type, and it never goes online on its own.
+The only network requests it makes are the update checks you start by
+pressing **Check for updates**, and the update download when you choose to
+update. See the
 [privacy policy](https://fungusta.github.io/cat-type/privacy.html).
 
 ## License

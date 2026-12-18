@@ -566,7 +566,6 @@ class CatTypeKeyActivityTests(unittest.TestCase):
         app.animation.show_startup.assert_called_once_with(12.5)
         app.animation.record_key.assert_not_called()
         app.tracker.notify_activity.assert_called_once_with(12.5)
-        app.root.after.assert_any_call(2000, app.check_for_updates)
         app.root.after.assert_any_call(
             app.USAGE_FLUSH_INTERVAL_MS,
             app._flush_usage_periodically,
