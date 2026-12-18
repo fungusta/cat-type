@@ -498,8 +498,16 @@ class RoundedChoice(tk.Radiobutton):
             return
         face = self._label_face
         room = self._size[0] - self._text_padding * 2 - 8
-        used = face.measure(self._icon_pad + self._label())
-        self._tail_pad = "\u00a0" * max(0, (room - used) // max(1, face.measure("\u00a0")))
+        line = self._icon_pad + self._label()
+        count = max(0, (room - face.measure(line)) // max(1, face.measure("\u00a0")))
+        # Kerning and rounding make a run of no-break spaces measure other
+        # than n times one (by several pixels on macOS), so settle on the
+        # longest run that still fits.
+        while count and face.measure(line + "\u00a0" * count) > room:
+            count -= 1
+        while face.measure(line + "\u00a0" * (count + 1)) <= room:
+            count += 1
+        self._tail_pad = "\u00a0" * count
 
     def _sync_icon_label(self) -> None:
         self._refresh_tail_pad()

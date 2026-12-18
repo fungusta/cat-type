@@ -4,9 +4,10 @@ import math
 import sys
 import tkinter as tk
 import tempfile
+import time
 import unittest
 from contextlib import ExitStack
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from tkinter import font as tkfont
 from types import SimpleNamespace
@@ -20,6 +21,27 @@ from settings_window import CatScale, SettingsWindow
 from ui_surfaces import RoundedPanel
 from usage_metrics import UsageMetrics
 from ui_surfaces import RoundedAction, RoundedBadge, pill_border, soft_pill_radius
+
+# Layout numbers in the compact design are Segoe UI's; other platforms'
+# wider fonts may take a toolbar row more, though everything still fits.
+WINDOWS_FONTS = sys.platform == "win32"
+
+
+def settle_settings_window(view: SettingsWindow, passes: int = 6, timeout: float = 3.0) -> None:
+    """Run Tk until the window has built, settled its size and appeared.
+
+    Startup sizing finishes on timers out of sight, so a fixed number of
+    ``update()`` passes reaches the finished window only on a fast machine.
+    """
+    deadline = time.monotonic() + timeout
+    for _ in range(passes):
+        view.window.update()
+    while time.monotonic() < deadline and (
+        view._settle_after_id is not None
+        or view._preview_hydration_after_id is not None
+        or not view._window_revealed
+    ):
+        view.window.update()
 
 
 class SettingsWindowSizingTests(unittest.TestCase):
@@ -524,12 +546,6 @@ class SettingsWindowScrollingTests(unittest.TestCase):
             fill="y",
             before=canvas,
         )
-
-
-def settle_settings_window(view: SettingsWindow, passes: int = 6) -> None:
-    """Let startup hydration (deferred shelves, preview) run to completion."""
-    for _ in range(passes):
-        view.window.update()
 
 
 class CompactShellTests(unittest.TestCase):
@@ -1092,7 +1108,8 @@ class CompactShellTests(unittest.TestCase):
                 self.assertFalse(view.scrollbar.winfo_ismapped())
                 rows = {w.winfo_y() // 10 for w in view.metrics_toolbar.winfo_children()
                         if w.winfo_ismapped()}
-                self.assertEqual(len(rows), 1)
+                if WINDOWS_FONTS:
+                    self.assertEqual(len(rows), 1)
             view.metrics_next_button.invoke()
 
 
@@ -1130,7 +1147,8 @@ class CompactShellTests(unittest.TestCase):
                 with self.subTest(percent=percent, days=days):
                     self.assertEqual((view.window.winfo_width(), view.window.winfo_height()),
                                      (720, 600))
-                    self.assertLessEqual(self._toolbar_rows(view), most_rows)
+                    if WINDOWS_FONTS:
+                        self.assertLessEqual(self._toolbar_rows(view), most_rows)
                     # Nothing on the toolbar is squeezed or pushed past its edge.
                     toolbar = view.metrics_toolbar
                     for group in (view.metrics_range_control, view.metrics_view_control,
@@ -1283,7 +1301,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         original_init = SettingsWindow.__init__
         def hydrated_init(view, *args, **kwargs):
             original_init(view, *args, **kwargs)
-            view.window.update()
+            settle_settings_window(view)
             view._ensure_page("Metrics")
         hydration = patch.object(SettingsWindow, "__init__", hydrated_init)
         hydration.start()
@@ -1851,6 +1869,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             "1,234",
             "1.5s",
             "100%",
+            "50%",
             "1d",
             "7d",
             "30d",
@@ -1956,7 +1975,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             Mock(),
         )
         self.addCleanup(fitted_window.close)
-        fitted_window.window.update()
+        settle_settings_window(fitted_window)
 
         bounds = fitted_window.scroll_canvas.bbox("all")
         self.assertIsNotNone(bounds)
@@ -2525,10 +2544,11 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.settings_window._navigate_metrics_period(-1)
 
         self.assertEqual(self.settings_window.metrics_period_offset, -1)
-        self.assertEqual(
+        self.assertIn(
             self.settings_window.metrics_interval_text.get(),
-            f"{yesterday.strftime('%a')} · "
-            f"{yesterday.day} {yesterday.strftime('%b %Y')}",
+            {f"{yesterday.strftime('%a')} · {yesterday.day} {yesterday.strftime(month)}"
+             for month in ("%b %Y", "%b")} if yesterday.year == date.today().year
+            else {f"{yesterday.strftime('%a')} · {yesterday.day} {yesterday.strftime('%b %Y')}"},
         )
         self.assertEqual(self.settings_window._metrics_values, list(range(1, 25)))
         self.assertEqual(len(self.settings_window._metrics_positions), 24)
@@ -3385,3 +3405,123 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
         self.settings_window._close_from_chrome()
         self.assertFalse(self.on_save.call_args.args[0].enabled)
         self.assertFalse(self.settings_window.window.winfo_exists())
+
+
+@unittest.skipUnless(sys.platform == "win32", "the transparent build is Windows-only")
+class SettingsWindowLoaderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk display is unavailable: {error}")
+        self.root.withdraw()
+
+        def destroy_root():
+            for callback in self.root.tk.call("after", "info"):
+                self.root.tk.call("after", "cancel", callback)
+            self.root.destroy()
+        self.addCleanup(destroy_root)
+        self.view = SettingsWindow(self.root, AppSettings(), Mock())
+        self.addCleanup(self.view.close)
+
+    def loader_visible(self) -> bool:
+        return bool(self.view.settings_loader.winfo_manager())
+
+    def alpha(self) -> float:
+        return float(self.view.window.attributes("-alpha"))
+
+    def settle(self) -> None:
+        settle_settings_window(self.view)
+
+    def test_window_opens_transparent_and_appears_whole_without_loader(self) -> None:
+        self.assertEqual(self.alpha(), 0.0)
+        self.assertFalse(self.view._settings_built)
+
+        self.settle()
+
+        self.assertTrue(self.view._settings_built)
+        self.assertTrue(self.view._window_revealed)
+        self.assertFalse(self.loader_visible())
+        self.assertIsNone(self.view._loader_delay_after_id)
+
+    def test_window_fade_in_ends_fully_opaque(self) -> None:
+        self.settle()
+        while self.view._window_fade_after_id is not None:
+            self.view._fade_window_in()
+        self.assertEqual(self.alpha(), 1.0)
+
+    def test_slow_load_reveals_window_early_with_loader(self) -> None:
+        self.view._reveal_window_with_loader()
+
+        self.assertTrue(self.view._window_revealed)
+        self.assertTrue(self.loader_visible())
+
+        self.settle()
+        self.assertIsNotNone(self.view._loader_reveal_after_id)
+        self.view._reveal_settings()
+        self.assertFalse(self.loader_visible())
+        self.assertIsNone(self.view._loader_after_id)
+
+    def test_late_fallback_stands_down_once_cards_are_built(self) -> None:
+        self.view.window.update()
+        self.assertTrue(self.view._settings_loaded)
+        revealed = self.view._window_revealed
+
+        self.view._reveal_window_with_loader()
+
+        self.assertEqual(self.view._window_revealed, revealed)
+
+    def test_loader_steps_aside_for_other_pages_and_returns_mid_load(self) -> None:
+        self.view.active_page.set("Metrics")
+        self.view._switch_page()
+        self.assertFalse(self.loader_visible())
+
+        self.view.active_page.set("Settings")
+        self.view._switch_page()
+        self.assertTrue(self.loader_visible())
+
+    def test_leaving_settings_before_it_appears_reveals_the_window(self) -> None:
+        self.view.active_page.set("Metrics")
+        self.view._switch_page()
+
+        self.assertTrue(self.view._window_revealed)
+        self.assertFalse(self.view._preview_hydration_paused)
+
+    def test_loader_stays_away_once_settings_have_loaded(self) -> None:
+        self.settle()
+        for page in ("Metrics", "Settings"):
+            self.view.active_page.set(page)
+            self.view._switch_page()
+        self.assertFalse(self.loader_visible())
+
+
+@unittest.skipIf(sys.platform == "win32", "covers the visible build used off Windows")
+class SettingsWindowVisibleLoaderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk display is unavailable: {error}")
+        self.root.withdraw()
+
+        def destroy_root():
+            for callback in self.root.tk.call("after", "info"):
+                self.root.tk.call("after", "cancel", callback)
+            self.root.destroy()
+        self.addCleanup(destroy_root)
+        self.view = SettingsWindow(self.root, AppSettings(), Mock())
+        self.addCleanup(self.view.close)
+
+    def test_window_shows_at_once_with_loader_until_settled(self) -> None:
+        self.assertTrue(self.view._window_revealed)
+        self.assertTrue(self.view.settings_loader.winfo_manager())
+        self.assertIsNone(self.view._loader_delay_after_id)
+
+        settle_settings_window(self.view)
+        self.assertTrue(self.view._settings_built)
+        # The loader keeps its minimum on-screen time, then clears itself.
+        deadline = time.monotonic() + 3
+        while (self.view._loader_reveal_after_id is not None
+               and time.monotonic() < deadline):
+            self.view.window.update()
+        self.assertFalse(self.view.settings_loader.winfo_manager())

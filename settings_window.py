@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import sys
+import time
 import tkinter as tk
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -564,6 +565,18 @@ class SettingsWindow:
     # With the 1px rule above it, the footer is the wireframe's 34px strip.
     FOOTER_VERTICAL_PADDING: tuple[int, int] = (4, 6)
     FOOTER_RULE_HEIGHT = 1
+    # The loader covers the page while cards build and the window settles.
+    # A minimum keeps a fast load from flashing the spinner for one frame.
+    LOADER_MIN_VISIBLE_MS = 350
+    # The window opens transparent and appears once complete. Only a load
+    # slower than this shows it early, with the loader covering the page.
+    LOADER_DELAY_MS = 600
+    WINDOW_FADE_STEPS = 6
+    WINDOW_FADE_FRAME_MS = 16
+    SETTLE_FRAME_MS = 16
+    SETTLE_TIMEOUT_MS = 800
+    LOADER_FRAME_MS = 24
+    LOADER_SIZE = 40
 
     def __init__(
         self,
@@ -610,6 +623,25 @@ class SettingsWindow:
         # or grows on its own, even when Settings is first built later.
         self._startup_fit_disarmed = False
         self._startup_hydration_started = False
+        self._settings_loaded = False
+        self._loader_after_id: str | None = None
+        self._loader_reveal_after_id: str | None = None
+        self._loader_shown_at = 0.0
+        self._loader_phase = 0
+        # Windows shows a toplevel before Tk paints it and grows it in
+        # visible steps, so there it is built transparent and faded in. On
+        # macOS setting -alpha this early creates the native window and runs
+        # events inside __init__, and many X11 setups ignore -alpha, so
+        # those show the window at once with the loader covering the page.
+        self._build_hidden = sys.platform == "win32"
+        self._window_revealed = not self._build_hidden
+        self._preview_hydration_started = False
+        self._settle_after_id: str | None = None
+        self._settle_signature: tuple[object, ...] | None = None
+        self._settle_deadline = 0.0
+        self._window_fade_step = 0
+        self._window_fade_after_id: str | None = None
+        self._loader_delay_after_id: str | None = None
         self._scroll_sync_after_id: str | None = None
         self._pending_wardrobe_new_ids = {item.id for item in newly_unlocked}
         self._preview_step = 0
@@ -626,6 +658,9 @@ class SettingsWindow:
 
         self.window = tk.Toplevel(parent)
         self.window.title("Cat Type Settings")
+        # Built and sized out of sight; see _reveal_window.
+        if self._build_hidden:
+            self._set_window_alpha(0.0)
         self.window.geometry(
             f"{self.PREFERRED_WIDTH}x{self.PREFERRED_HEIGHT}"
         )
@@ -706,7 +741,13 @@ class SettingsWindow:
         selected = next((variant for label, variant in CAT_STYLE_LABELS.items() if label == self.cat_style.get()), CAT_VARIANTS[0])
         ordered = (selected,) + tuple(variant for variant in CAT_VARIANTS if variant != selected) if selected in CAT_VARIANTS else CAT_VARIANTS
         self._preview_queue = [(variant, pose) for variant in ordered for pose in ("idle", "tap-left", "tap-right", "excited")]
+        self._preview_first_variant = ordered[0]
+        self._preview_hydration_paused = False
         self._animate_preview()
+        if self._build_hidden:
+            self._loader_delay_after_id = self.window.after(
+                self.LOADER_DELAY_MS, self._reveal_window_with_loader,
+            )
         self._last_saved_settings = self._settings_from_controls()
         for variable in (
             self.enabled,
@@ -1170,12 +1211,172 @@ class SettingsWindow:
         }
         self._build_mix_it_up_pill()
         self._refresh_usage_metrics()
+        self._build_settings_loader()
+
+    def _build_settings_loader(self) -> None:
+        # Placed over the page area rather than packed into it, so the cards
+        # build and the window resizes underneath, out of sight.
+        self.settings_loader = tk.Frame(self.scroll_host, background=self.BACKGROUND)
+        center = tk.Frame(self.settings_loader, background=self.BACKGROUND)
+        center.place(relx=.5, rely=.4, anchor="center")
+        dpi_scale = float(self.window.tk.call("tk", "scaling")) / (96 / 72)
+        size = max(24, round(self.LOADER_SIZE * dpi_scale))
+        stroke = max(3, round(size / 9))
+        inset = stroke / 2 + 1
+        self.settings_loader_spinner = tk.Canvas(
+            center, width=size, height=size,
+            background=self.BACKGROUND, highlightthickness=0,
+        )
+        self.settings_loader_spinner.pack()
+        box = (inset, inset, size - inset, size - inset)
+        self.settings_loader_spinner.create_oval(
+            *box, outline=self.TRACK, width=stroke,
+        )
+        self._loader_arc = self.settings_loader_spinner.create_arc(
+            *box, start=90, extent=-110, style="arc",
+            outline=self.ACCENT, width=stroke,
+        )
+        tk.Label(
+            center, text="Loading settings…",
+            background=self.BACKGROUND, foreground=self.MUTED,
+            font=self.fonts["small"],
+        ).pack(pady=(12, 0))
+        self._show_settings_loader()
+
+    def _show_settings_loader(self) -> None:
+        if self._settings_loaded or self.settings_loader.winfo_manager():
+            return
+        # The extra width reaches over the scrollbar beside the canvas, which
+        # otherwise flickers on and off as the cards land.
+        self.settings_loader.place(
+            in_=self.scroll_canvas, x=0, y=0, relwidth=1, relheight=1,
+            width=self.scrollbar.winfo_reqwidth(),
+        )
+        self.settings_loader.lift()
+        self._loader_shown_at = time.monotonic()
+        self._spin_settings_loader()
+
+    def _spin_settings_loader(self) -> None:
+        self._loader_after_id = None
+        if not self.settings_loader.winfo_manager():
+            return
+        if self.animations.get():
+            # The arc chases its own tail: the head turns steadily while the
+            # length breathes, so the motion never reads as a static wheel.
+            self._loader_phase += 1
+            start = 90 - self._loader_phase * 9
+            extent = -(150 + 100 * math.sin(self._loader_phase * .09))
+            self.settings_loader_spinner.itemconfigure(
+                self._loader_arc, start=start % 360, extent=extent,
+            )
+            self._loader_after_id = self.window.after(
+                self.LOADER_FRAME_MS, self._spin_settings_loader,
+            )
+
+    def _hide_settings_loader(self) -> None:
+        for name in ("_loader_after_id", "_loader_reveal_after_id"):
+            pending = getattr(self, name)
+            if pending is not None:
+                self.window.after_cancel(pending)
+                setattr(self, name, None)
+        self.settings_loader.place_forget()
+
+    def _finish_settings_hydration(self) -> None:
+        self._shelves_after_id = None
+        self._settings_loaded = True
+        self._settle_signature = None
+        self._settle_deadline = time.monotonic() + self.SETTLE_TIMEOUT_MS / 1000
+        self._check_layout_settled()
+
+    def _check_layout_settled(self) -> None:
+        # The cards reflow on <Configure> events, which only the event loop
+        # delivers, so the window needs a few turns to reach its final size.
+        # Fitting and polling here, out of sight, until neither the window
+        # nor the content changes keeps those steps off screen.
+        self._settle_after_id = None
+        if not self._startup_fit_disarmed:
+            self._fit_hydrated_content()
+        signature = (self.window.geometry(), self.scroll_canvas.bbox("all"))
+        settled = signature == self._settle_signature
+        if not settled and time.monotonic() < self._settle_deadline:
+            self._settle_signature = signature
+            self._settle_after_id = self.window.after(
+                self.SETTLE_FRAME_MS, self._check_layout_settled,
+            )
+            return
+        self._startup_fit_remaining = 0
+        if not self._window_revealed:
+            # Still transparent: the page is whole, so skip the loader.
+            self._hide_settings_loader()
+            self._reveal_window()
+        else:
+            elapsed = (time.monotonic() - self._loader_shown_at) * 1000
+            remaining = max(0, round(self.LOADER_MIN_VISIBLE_MS - elapsed))
+            self._loader_reveal_after_id = self.window.after(remaining, self._reveal_settings)
+
+    def _set_window_alpha(self, alpha: float) -> None:
+        try:
+            self.window.attributes("-alpha", alpha)
+        except tk.TclError:
+            pass
+
+    def _reveal_window_with_loader(self) -> None:
+        self._loader_delay_after_id = None
+        # Once the cards exist the settle check reveals the page itself;
+        # showing the loader now would flash it for a frame.
+        if not self._window_revealed and not self._settings_loaded:
+            self._reveal_window()
+
+    def _reveal_window(self) -> None:
+        if self._window_revealed:
+            return
+        self._window_revealed = True
+        if self._loader_delay_after_id is not None:
+            self.window.after_cancel(self._loader_delay_after_id)
+            self._loader_delay_after_id = None
+        # Paint everything while still transparent, so the first visible
+        # frame is the finished one rather than an unpainted rectangle.
+        self.window.update_idletasks()
+        # The loader's minimum time counts from when it can first be seen.
+        self._loader_shown_at = time.monotonic()
+        if self._preview_hydration_paused:
+            self._preview_hydration_paused = False
+            self._preview_hydration_after_id = self.window.after_idle(self._hydrate_preview_step)
+        if self.animations.get():
+            self._window_fade_step = 0
+            self._fade_window_in()
+        else:
+            self._set_window_alpha(1.0)
+
+    def _fade_window_in(self) -> None:
+        self._window_fade_after_id = None
+        self._window_fade_step += 1
+        progress = min(1.0, self._window_fade_step / self.WINDOW_FADE_STEPS)
+        # Ease out: most of the change lands early, so it never feels slow.
+        self._set_window_alpha(1 - (1 - progress) ** 2)
+        if progress < 1:
+            self._window_fade_after_id = self.window.after(
+                self.WINDOW_FADE_FRAME_MS, self._fade_window_in,
+            )
+
+    def _reveal_settings(self) -> None:
+        self._loader_reveal_after_id = None
+        self._hide_settings_loader()
 
     def _start_hydration(self, _event: tk.Event[tk.Misc]) -> None:
         if self._startup_hydration_started:
             return
         self._startup_hydration_started = True
+        # Queued first, so all three cards build before the first cat pose.
         self._shelves_after_id = self.window.after_idle(self._build_settings_shelves)
+        self._start_preview_hydration()
+
+    def _start_preview_hydration(self) -> None:
+        # Cat previews render one pose per idle turn, between the hidden
+        # settle checks rather than ahead of the cards.
+        if self._preview_hydration_started:
+            return
+        self._preview_hydration_started = True
         self._preview_hydration_after_id = self.window.after_idle(self._hydrate_preview_step)
 
     def _build_settings_shelves(self) -> None:
@@ -1187,17 +1388,7 @@ class SettingsWindow:
             self._build_settings_sections(self.columns)
             self._invalidate_scrollbar_reflow()
             self._display_preview()
-        self._shelves_after_id = self.window.after(0, self._finish_startup_fit)
-
-    def _finish_startup_fit(self) -> None:
-        """Fit the window to the hydrated page once, then stop auto-sizing.
-
-        Later content changes (a new Input Monitoring hint, a preview error)
-        scroll inside the window instead of growing it under the user.
-        """
-        if not self._startup_fit_disarmed:
-            self._fit_hydrated_content()
-        self._startup_fit_remaining = 0
+        self._finish_settings_hydration()
 
     def _fit_hydrated_content(self) -> None:
         self._shelves_after_id = None
@@ -1211,7 +1402,11 @@ class SettingsWindow:
         chrome_height = self.title_bar.winfo_reqheight() if self.title_bar.winfo_manager() else 0
         required = (bounds[3] - bounds[1] + self.footer.winfo_reqheight()
                     + sum(self.FOOTER_VERTICAL_PADDING) + self.FOOTER_RULE_HEIGHT + chrome_height)
-        desired = min(available, max(self.window.winfo_height(), required))
+        # Only startup sizing calls this, while the window is still ours to
+        # size. Measuring from the preferred height rather than the current
+        # one lets the window shrink back after the page was briefly taller
+        # mid-build (its cards reflow as they land).
+        desired = min(available, max(min(self.PREFERRED_HEIGHT, available), required))
         width = self.window.winfo_width()
         x = max(4, (self.window.winfo_screenwidth() - width) // 2)
         y = max(4, (self.window.winfo_screenheight() - desired - 32) // 2)
@@ -1270,8 +1465,18 @@ class SettingsWindow:
             self._preview_attempts.pop(item, None)
         finally:
             self._refresh_preview_error()
-            if self._preview_queue:
+            if self._preview_queue and self._preview_waits_for_reveal():
+                # Tk lays out geometry on the same idle queue, so the other
+                # cats would slow the hidden settle. _reveal_window resumes.
+                self._preview_hydration_paused = True
+            elif self._preview_queue:
                 self._preview_hydration_after_id = self.window.after_idle(self._hydrate_preview_step)
+
+    def _preview_waits_for_reveal(self) -> bool:
+        # The shown cat's poses render first, so the window never opens on
+        # a text placeholder; every other cat can wait until it is visible.
+        return (not self._window_revealed
+                and self._preview_queue[0][0] != self._preview_first_variant)
 
     def _refresh_preview_error(self) -> None:
         if bool(self._preview_errors) != bool(self.preview_error_surface.winfo_manager()):
@@ -1435,9 +1640,15 @@ class SettingsWindow:
         selected = self.active_page.get()
         self._startup_fit_disarmed = True
         self._startup_fit_remaining = 0
-        if (selected == "Settings" and self._startup_hydration_started
-                and self._shelves_after_id is None and not self._settings_built):
-            self._shelves_after_id = self.window.after_idle(self._build_settings_shelves)
+        if selected != "Settings":
+            # Other pages build at once; only the settings cards need covering.
+            self._hide_settings_loader()
+            self._reveal_window()
+        else:
+            self._show_settings_loader()
+            if (self._startup_hydration_started and self._shelves_after_id is None
+                    and not self._settings_built):
+                self._shelves_after_id = self.window.after_idle(self._build_settings_shelves)
         self._refresh_page_buttons()
         for page in self._page_views.values():
             page.pack_forget()
@@ -2730,6 +2941,10 @@ class SettingsWindow:
         flex = getattr(controls, "_cat_flex", None)
         children = controls.winfo_children()
         fixed = self._packed_width([child for child in children if flex is None or child is not flex[0]])
+        if flex is not None:
+            # The flexible control's own padding is fixed too: only its width
+            # gives way, so leaving the padding out overflows the row.
+            fixed += self._packed_width([flex[0]]) - flex[0].winfo_reqwidth()
         text = copy.winfo_children()[0]
         tip_width = sum(child.winfo_reqwidth() + 6 for child in copy.winfo_children()[1:])
         # Measured unwrapped, so wrapping a stacked label cannot flip the layout back.
@@ -2788,7 +3003,7 @@ class SettingsWindow:
         font = self.fonts["body"]
         # 190px, or wider when large text needs it for the longest choice.
         needed = max(font.measure(value) for value in values) + font.measure("▾") + 34
-        width = max(self.SELECT_SIZE[0], needed)
+        width = max(self._scaled(self.SELECT_SIZE[0]), needed)
         height = max(self._scaled(self.SELECT_SIZE[1]), font.metrics("linespace") + 10)
         select = SelectBox(controls, variable=variable, values=values, palette=palette,
                            font=font, width=width, height=height)
@@ -2815,10 +3030,11 @@ class SettingsWindow:
             background=self.CARD, trough=self.TRACK, accent=self.ACCENT,
             accent_dark=self.ACCENT_DARK,
         )
-        scale.configure(width=self.SLIDER_WIDTH)
+        slider_width = self._scaled(self.SLIDER_WIDTH)
+        scale.configure(width=slider_width)
         scale.pack(side="right", padx=(0, 8))
         value_label.configure(text=formatter(str(variable.get())))
-        controls._cat_flex = (scale, self.SLIDER_WIDTH, self.SLIDER_MIN_WIDTH)  # type: ignore[attr-defined]
+        controls._cat_flex = (scale, slider_width, self.SLIDER_MIN_WIDTH)  # type: ignore[attr-defined]
         return scale
 
     def _build_settings_sections(self, parent: tk.Frame) -> None:
@@ -3058,6 +3274,7 @@ class SettingsWindow:
         if self.window.winfo_height() < getattr(self, "_last_fitted_window_height", 0):
             # An explicit shrink takes ownership away from startup auto-sizing.
             self._startup_fit_remaining = 0
+            self._startup_fit_disarmed = True
         self.scroll_canvas.itemconfigure(
             self._scroll_content_id,
             width=event.width,
@@ -3589,7 +3806,9 @@ class SettingsWindow:
                 except Exception as error:  # closing must never fail
                     print(f"Cat Type: couldn't save settings: {error!r}", file=sys.stderr)
             for name in ("_preview_hydration_after_id", "_shelves_after_id",
-                         "_scroll_sync_after_id", "_update_revert_after_id"):
+                         "_scroll_sync_after_id", "_update_revert_after_id",
+                         "_loader_after_id", "_loader_reveal_after_id",
+                         "_window_fade_after_id", "_loader_delay_after_id", "_settle_after_id"):
                 callback = getattr(self, name, None)
                 if callback is not None:
                     self.window.after_cancel(callback)
