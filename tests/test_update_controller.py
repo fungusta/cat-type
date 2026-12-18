@@ -851,6 +851,63 @@ class TrayUpdateItemTests(unittest.TestCase):
         app.shutdown.assert_called_once_with()
 
 
+class TrayCheckNoticeTests(unittest.TestCase):
+    """A check started from the tray says how it went in a notification."""
+
+    make_app = UpdateControllerTests.make_app
+
+    def choose_tray_item(self, app: CatTypeApp) -> list[tuple[str, str]]:
+        app._shutdown_signal = None
+        app.shutdown = Mock()
+        app.events = queue.SimpleQueue()
+        app.events.put(AppEvent("update-action", 0.0))
+        app.events.put(AppEvent("quit", 0.0))
+        with patch("cat_type.post_notice", return_value=True) as notice:
+            app._tick()
+            app._drain_update_events()
+        return [(call.args[0], call.args[1]) for call in notice.call_args_list]
+
+    def test_tray_check_says_when_cat_type_is_up_to_date(self) -> None:
+        notices = self.choose_tray_item(self.make_app(service=FakeService()))
+
+        self.assertEqual(len(notices), 1)
+        title, body = notices[0]
+        self.assertEqual(title, "Cat Type is up to date")
+        self.assertIn(APP_VERSION, body)
+
+    def test_tray_check_says_when_an_update_is_available(self) -> None:
+        app = self.make_app(service=FakeService(result=available_update()))
+
+        notices = self.choose_tray_item(app)
+
+        self.assertEqual(len(notices), 1)
+        title, body = notices[0]
+        self.assertEqual(title, "Cat Type update available")
+        self.assertIn("Update to Cat Type 1.1.0", body)
+        self.assertEqual(app.update_ui_state.phase, "available")
+
+    def test_tray_check_says_when_the_check_failed(self) -> None:
+        app = self.make_app(
+            service=FakeService(error=UpdateError("network unavailable"))
+        )
+
+        notices = self.choose_tray_item(app)
+
+        self.assertEqual(len(notices), 1)
+        title, body = notices[0]
+        self.assertEqual(title, "Couldn't check for updates")
+        self.assertIn("network unavailable", body.lower())
+
+    def test_settings_check_posts_no_notice(self) -> None:
+        app = self.make_app(service=FakeService(result=available_update()))
+
+        with patch("cat_type.post_notice", return_value=True) as notice:
+            app.primary_update_action()
+            app._drain_update_events()
+
+        notice.assert_not_called()
+
+
 class ProductionUpdateRunnerTests(unittest.TestCase):
     def test_all_operations_reuse_one_daemon_worker_thread(self) -> None:
         runner = _DaemonUpdateRunner()

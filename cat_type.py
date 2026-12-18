@@ -1897,6 +1897,10 @@ class CatTypeApp:
         # A check that runs while Update is already offered stays out of
         # sight: it only ever moves the offer to a newer version.
         self._quiet_check_operation_id: int | None = None
+        # A check chosen from the tray reports its result in a notification:
+        # the menu closes on click, so its label alone would go unseen.
+        self._notify_next_check = False
+        self._notified_check_operation_id: int | None = None
         self._available_update: AvailableUpdate | None = None
         self._ready_update: tuple[AvailableUpdate, object] | None = None
         self.update_ui_state = UpdateUiState(
@@ -1944,6 +1948,9 @@ class CatTypeApp:
             return
         quiet = self.update_ui_state.phase == "available"
         self._quiet_check_operation_id = operation_id if quiet else None
+        notify = self._notify_next_check and not quiet
+        self._notified_check_operation_id = operation_id if notify else None
+        self._notify_next_check = False
         if not quiet:
             self._set_update_ui(UpdateUiState("checking", "Checking for updates…"))
 
@@ -2010,6 +2017,41 @@ class CatTypeApp:
             self.download_update()
         elif phase == "ready":
             self.restart_to_update()
+
+    def _tray_update_action(self) -> None:
+        """The tray item: the Settings action, but a check it starts says
+        how it went in a notification."""
+        if self.update_ui_state.phase == "idle":
+            self._notify_next_check = True
+        self.primary_update_action()
+
+    def _post_check_result_notice(self, event: UpdateEvent) -> None:
+        if event.kind == "check-result" and event.update is None:
+            self._post_update_notice(
+                "Cat Type is up to date",
+                f"Cat Type {APP_VERSION} is the newest version.",
+                "update-check-result",
+            )
+        elif event.kind == "check-result":
+            assert event.update is not None
+            version = event.update.version
+            self._post_update_notice(
+                "Cat Type update available",
+                f"Cat Type {version} is available. Choose Update to Cat Type "
+                f"{version} in the menu to get it.",
+                "update-check-result",
+            )
+        elif event.kind == "error":
+            reason = (event.message or "Unknown update error").rstrip(".")
+            self._post_update_notice(
+                "Couldn't check for updates",
+                f"{reason[:1].upper()}{reason[1:]}. Try again in a little while.",
+                "update-check-result",
+            )
+        elif event.kind == "unavailable":
+            self._post_update_notice(
+                "Cat Type updates", event.message, "update-check-result"
+            )
 
     def _update_menu_label(self, _item: object) -> str:
         state = self.update_ui_state
@@ -2163,12 +2205,20 @@ class CatTypeApp:
             "check-result",
         }
         quiet = event.operation_id == self._quiet_check_operation_id
+        notify = terminal and event.operation_id == self._notified_check_operation_id
         if terminal:
             self._finish_update_operation(event.operation_id)
             if quiet:
                 self._quiet_check_operation_id = None
+            if notify:
+                self._notified_check_operation_id = None
         if self._shutting_down:
             return
+        self._show_update_result(event, quiet)
+        if notify:
+            self._post_check_result_notice(event)
+
+    def _show_update_result(self, event: UpdateEvent, quiet: bool) -> None:
         if quiet:
             # Only a newer release changes what is already offered.
             current = self._available_update
@@ -2853,7 +2903,7 @@ class CatTypeApp:
             elif event.kind == "toggle":
                 self._set_enabled(not self.settings.enabled)
             elif event.kind == "update-action":
-                self.primary_update_action()
+                self._tray_update_action()
             elif event.kind == "hook-error":
                 self._hook_failed = True
             elif event.kind == "key":

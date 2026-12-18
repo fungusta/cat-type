@@ -144,7 +144,8 @@ a newer stable release, press the **Check for updates** link at the bottom of
 Settings, or choose **Check for Updates** in the tray menu (the menu bar on
 macOS). Packaged Windows, macOS, and Linux builds then ask the GitHub
 releases page (`github.com/fungusta/cat-type/releases/latest`) which release
-is the latest. Checks never open a window.
+is the latest. Checks never open a window. A check chosen from the tray menu
+says how it went in a notification, since the menu closes when you click.
 
 When a newer release exists, that link becomes **Update to X** and the tray
 menu item becomes **Update to Cat Type X**. Choosing it downloads, verifies and
