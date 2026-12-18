@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.1.0",
+    "date": "2026-12-18",
+    "size": "minor",
+    "headline": "Cat Type checks for updates only when you ask",
+    "points": [
+      "Cat Type no longer goes online at startup or while it runs.",
+      "Check for Updates is now in the menu too, and says how it went.",
+      "Cat Type no longer has a quit shortcut"
+    ]
+  },
+  {
     "version": "1.0.68",
     "date": "2026-12-18",
     "size": "patch",
