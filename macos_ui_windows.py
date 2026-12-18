@@ -8,15 +8,25 @@ callbacks. Wording and logic stay in Python.
 
 from __future__ import annotations
 
+import random
 import sys
+from collections import deque
 from collections.abc import Callable
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 from datetime import datetime
 
 from app_version import APP_VERSION, IS_BETA_BUILD
+from achievements import progress
 from auto_update import UpdateUiState
-from cat_accessories import Accessory
-from cat_settings import AppSettings
+from cat_accessories import (
+    ACCESSORY_BY_ID,
+    ACCESSORY_SLOTS,
+    SLOT_LABELS,
+    Accessory,
+    mixed_outfit,
+    visible_accessories,
+)
+from cat_settings import CAT_VARIANTS, AppSettings
 from macos_ui_bridge import BRIDGE_VERSION, Bridge
 from metrics_chart import chart_period, to_payload, totals
 from permission_guide import PRIMARY_LABELS, STATUS_COPY, STEPS, guide_stage, step_states
@@ -29,7 +39,9 @@ from settings_copy import (
     ROWS,
     SECTIONS,
 )
+from ui_image_cache import STAGE_POSES, STAGE_SEQUENCE
 from usage_metrics import UsageMetrics
+from wardrobe_view import tile_tooltip
 
 GUIDE_TITLE = "Set Up Cat Type"
 GUIDE_HEADING = "Let your cat see you type"
@@ -256,6 +268,8 @@ class MacSettingsWindow:
         *,
         image_cache: object | None = None,
         now: Callable[[], datetime] = lambda: datetime.now().astimezone(),
+        defer: Callable[[Callable[[], None]], object] | None = None,
+        choice: Callable[[list[str]], str] = random.choice,
     ) -> None:
         self._bridge = bridge
         self._on_save = on_save
@@ -275,11 +289,27 @@ class MacSettingsWindow:
         self._input_monitoring_granted = bool(input_monitoring_granted)
         self._input_monitoring_request_attempted = input_monitoring_request_attempted
         self._now = now
+        # Rendering art takes ~10-30 ms a picture, so all but the first cat
+        # is drawn one picture per idle moment (``defer``); None runs it now.
+        self._defer = defer
+        self._choice = choice
+        self._jobs: deque[Callable[[], None]] = deque()
+        self._pumping = False
+        self._stage_frames: dict[str, dict[str, str]] = {}
+        self._stage_generation = 0
+        self._try_on: str | None = None
+        self._try_on_token = 0
+        self._prerendered: tuple | None = None
+        self._focus_item: str | None = None
         self._metrics_range_days = 7
         self._metrics_offset = 0
         self.page = "Settings"
         self._open = True
+        # No window yet: art drawn before it opens goes in the first payload.
+        self._handle: int | None = None
+        self._reset_stage(send=False)
         self._handle = bridge.open("settings", self._payload(), self._handle_event)
+        self._queue_thumbnails()
 
     # Payload pieces -------------------------------------------------------
 
@@ -305,7 +335,56 @@ class MacSettingsWindow:
         )
 
     def _stage(self) -> dict:
-        return {}
+        return {
+            "variants": self._stage_variants(),
+            "frames": dict(self._stage_frames),
+            "sequence": list(STAGE_SEQUENCE),
+            "animate": self.settings.animations,
+            "try_on": self._try_on,
+        }
+
+    def _stage_variants(self) -> list[str]:
+        if self.settings.cat_style == "alternate":
+            return list(CAT_VARIANTS)
+        return [self.settings.cat_style]
+
+    def _allowed_outfit(self) -> dict[str, str]:
+        """The saved outfit, minus anything not unlocked (as the Tk window)."""
+        return {
+            slot: value if value in self.unlocked_accessories else "none"
+            for slot, value in self.settings.outfit().items()
+        }
+
+    def _render_variant(self, variant: str, outfit: dict[str, str]) -> dict[str, str]:
+        assert self._image_cache is not None
+        return {
+            pose: str(self._image_cache.frame(variant, outfit, pose))
+            for pose in STAGE_POSES
+        }
+
+    def _reset_stage(self, *, send: bool = True) -> None:
+        """Redraw the stage for the current style and outfit."""
+        self._stage_generation += 1
+        self._stage_frames = {}
+        self._prerendered = None
+        if self._image_cache is not None:
+            variants = self._stage_variants()
+            outfit = self._allowed_outfit()
+            try:
+                self._stage_frames[variants[0]] = self._render_variant(variants[0], outfit)
+            except (OSError, ValueError) as error:
+                print(f"Cat Type: couldn't draw the cat: {error}", file=sys.stderr)
+            generation = self._stage_generation
+            for variant in variants[1:]:
+                self._queue(lambda variant=variant: self._fill_variant(variant, outfit, generation))
+        if send:
+            self._send({"stage": self._stage()})
+
+    def _fill_variant(self, variant: str, outfit: dict[str, str], generation: int) -> None:
+        if generation != self._stage_generation:
+            return
+        self._stage_frames[variant] = self._render_variant(variant, outfit)
+        self._send({"stage": self._stage()})
 
     def _metrics(self) -> dict:
         now = self._now()
@@ -320,11 +399,156 @@ class MacSettingsWindow:
             "chart": to_payload(period),
         }
 
+    def _progress_for(self, item: Accessory) -> tuple[int, int] | None:
+        if item.metric == "beta":
+            return None
+        return progress(item, self.usage_metrics), item.target
+
+    def _visible_items(self) -> tuple[Accessory, ...]:
+        return visible_accessories(self.unlocked_accessories)
+
     def _wardrobe(self) -> dict:
-        return {}
+        outfit = self._allowed_outfit()
+        visible = self._visible_items()
+        slots = []
+        for slot in ACCESSORY_SLOTS:
+            items = []
+            for item in (item for item in visible if item.slot == slot):
+                if item.id not in self.unlocked_accessories:
+                    state, tooltip = "locked", tile_tooltip(item, "locked", self._progress_for(item))
+                elif outfit[slot] == item.id:
+                    state, tooltip = "worn", tile_tooltip(item, "equipped", None)
+                else:
+                    state, tooltip = "unlocked", tile_tooltip(item, "unlocked", None)
+                thumbnail = (
+                    self._image_cache.cached_thumbnail(item.id)
+                    if self._image_cache is not None
+                    else None
+                )
+                items.append({
+                    "id": item.id,
+                    "name": item.name,
+                    "thumbnail": str(thumbnail) if thumbnail is not None else None,
+                    "state": state,
+                    "tooltip": tooltip,
+                    "is_new": item.id in self._new_ids,
+                })
+            slots.append({"slot": slot, "label": SLOT_LABELS[slot], "items": items})
+        return {"slots": slots, "focus_item": self._focus_item}
+
+    # Idle work -------------------------------------------------------------
+
+    def _queue(self, job: Callable[[], None]) -> None:
+        if self._defer is None:
+            self._run_job(job)
+            return
+        self._jobs.append(job)
+        if not self._pumping:
+            self._pumping = True
+            self._defer(self._pump)
+
+    def _pump(self) -> None:
+        self._pumping = False
+        if not self._open:
+            self._jobs.clear()
+            return
+        if self._jobs:
+            self._run_job(self._jobs.popleft())
+        if self._jobs and self._open:
+            self._pumping = True
+            self._defer(self._pump)
+
+    def _run_job(self, job: Callable[[], None]) -> None:
+        if not self._open:
+            return
+        try:
+            job()
+        except (OSError, ValueError) as error:
+            print(f"Cat Type: couldn't draw wardrobe art: {error}", file=sys.stderr)
+
+    def _later(self, job: Callable[[], None]) -> None:
+        """Run ``job`` at the next idle moment, ahead of the queued art."""
+        if self._defer is None:
+            self._run_job(job)
+        else:
+            self._defer(lambda: self._run_job(job))
+
+    def _queue_thumbnails(self) -> None:
+        if self._image_cache is None:
+            return
+        cache = self._image_cache
+        for slot in ACCESSORY_SLOTS:
+            items = [item for item in self._visible_items() if item.slot == slot]
+            for index, item in enumerate(items):
+                last = index == len(items) - 1
+
+                def job(item_id: str = item.id, last: bool = last) -> None:
+                    cache.thumbnail(item_id)
+                    if last:
+                        self._send({"wardrobe": self._wardrobe()})
+
+                self._queue(job)
+
+    def _prerender_try_ons(self) -> None:
+        """Draw every visible item on the cat ahead of time, so hovering a
+        tile shows it at once."""
+        if self._image_cache is None:
+            return
+        outfit = self._allowed_outfit()
+        variants = self._stage_variants()
+        visible = self._visible_items()
+        key = (tuple(variants), tuple(sorted(outfit.items())), tuple(item.id for item in visible))
+        if key == self._prerendered:
+            return
+        self._prerendered = key
+        cache = self._image_cache
+        for variant in variants:
+            for item in visible:
+                tried = {**outfit, item.slot: item.id}
+                self._queue(lambda variant=variant, tried=tried: cache.frame(variant, tried, "idle"))
+
+    # Try-on ----------------------------------------------------------------
+
+    def _try_on_item(self, event: dict) -> None:
+        item = ACCESSORY_BY_ID.get(event.get("item"))  # type: ignore[arg-type]
+        variants = self._stage_variants()
+        variant = event.get("variant", variants[0])
+        if (
+            item is None
+            or item.slot != event.get("slot")
+            or item not in self._visible_items()
+            or variant not in variants
+            or self._image_cache is None
+        ):
+            return
+        self._try_on_token += 1
+        token = self._try_on_token
+        outfit = {**self._allowed_outfit(), item.slot: item.id}
+        cached = self._image_cache.cached_frame(variant, outfit, "idle")
+        if cached is not None:
+            self._show_try_on(str(cached))
+            return
+        cache = self._image_cache
+
+        def render() -> None:
+            if token != self._try_on_token:
+                return
+            path = cache.frame(variant, outfit, "idle")
+            if token == self._try_on_token:
+                self._show_try_on(str(path))
+
+        self._later(render)
+
+    def _end_try_on(self) -> None:
+        self._try_on_token += 1
+        self._show_try_on(None)
+
+    def _show_try_on(self, path: str | None) -> None:
+        self._try_on = path
+        self._send({"stage": {"try_on": path}})
 
     def _send(self, patch: dict) -> None:
-        if self._open:
+        if self._open and self._handle is not None:
             self._bridge.update(self._handle, patch)
 
     # Events from the window ----------------------------------------------
@@ -355,10 +579,20 @@ class MacSettingsWindow:
             self._handle_page_event(name, event)
 
     def _page_changed(self) -> None:
-        pass
+        if self.page == "Wardrobe":
+            self._prerender_try_ons()
 
     def _handle_page_event(self, name: object, event: dict) -> None:
-        if name == "metrics-period":
+        if name == "try-on":
+            self._try_on_item(event)
+        elif name == "try-on-ended":
+            self._end_try_on()
+        elif name == "mix-it-up":
+            mixed = mixed_outfit(
+                self.unlocked_accessories, self.settings.outfit(), choice=self._choice
+            )
+            self._commit(replace(self.settings, **mixed).normalized(), echo=True)
+        elif name == "metrics-period":
             range_days, offset = event.get("range_days"), event.get("offset")
             if type(range_days) is not int or range_days not in METRIC_RANGES or type(offset) is not int:
                 return
@@ -368,8 +602,12 @@ class MacSettingsWindow:
 
     def _save(self, values: object) -> None:
         settings = _settings_from_event(values)
-        if settings is None:
-            return
+        if settings is not None:
+            self._commit(settings, echo=False)
+
+    def _commit(self, settings: AppSettings, *, echo: bool) -> None:
+        """Save ``settings``; ``echo`` also shows them in the window, for
+        changes the window didn't make itself."""
         previous = self.settings
         self.settings = settings
         try:
@@ -378,11 +616,24 @@ class MacSettingsWindow:
             # Saving is silent; a failure is only logged, and the next change
             # tries again.
             print(f"Cat Type: couldn't save settings: {error}", file=sys.stderr)
+        if echo:
+            self._send({"settings": asdict(self.settings)})
         self._settings_saved(previous)
 
     def _settings_saved(self, previous: AppSettings) -> None:
         if self.settings.metrics_view != previous.metrics_view:
             self._send({"metrics": self._metrics()})
+        look_changed = (
+            self.settings.outfit() != previous.outfit()
+            or self.settings.cat_style != previous.cat_style
+        )
+        if look_changed:
+            self._reset_stage()
+            self._send({"wardrobe": self._wardrobe()})
+            if self.page == "Wardrobe":
+                self._prerender_try_ons()
+        elif self.settings.animations != previous.animations:
+            self._send({"stage": self._stage()})
 
     # Calls from the app ----------------------------------------------------
 
@@ -394,10 +645,18 @@ class MacSettingsWindow:
             self._bridge.show(self._handle, activate=True)
 
     def show_page(self, label: str) -> None:
-        if label in PAGES:
-            self.page = label
-            self._send({"page": label})
-            self._page_changed()
+        if label not in PAGES:
+            return
+        self.page = label
+        patch: dict = {"page": label}
+        if label == "Wardrobe" and self._new_ids:
+            # Opened for a new unlock: scroll to the first new item.
+            self._focus_item = next(
+                (item.id for item in self._visible_items() if item.id in self._new_ids), None
+            )
+            patch["wardrobe"] = self._wardrobe()
+        self._send(patch)
+        self._page_changed()
 
     def set_enabled(self, enabled: bool) -> None:
         """Reflect application state without treating it as a new user edit."""
@@ -415,9 +674,13 @@ class MacSettingsWindow:
     def update_unlocks(
         self, unlocked: set[str], newly_unlocked: tuple[Accessory, ...] = (),
     ) -> None:
+        outfit_before = self._allowed_outfit()
         self.unlocked_accessories = set(unlocked)
         self._new_ids.update(item.id for item in newly_unlocked)
+        if self._allowed_outfit() != outfit_before:
+            self._reset_stage()
         self._send({"wardrobe": self._wardrobe()})
+        self._queue_thumbnails()
 
     def set_new_unlocks(self, newly_unlocked: tuple[Accessory, ...]) -> None:
         if newly_unlocked:

@@ -39,21 +39,9 @@ struct SettingsRootView: View {
         case "Metrics":
             MetricsPage(model: model)
         case "Wardrobe":
-            PagePlaceholder(symbol: "tshirt")
+            WardrobePage(model: model)
         default:
             SettingsPage(model: model)
         }
-    }
-}
-
-/// Stands in for a page until its own view is built.
-private struct PagePlaceholder: View {
-    let symbol: String
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.largeTitle)
-            .foregroundStyle(.tertiary)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

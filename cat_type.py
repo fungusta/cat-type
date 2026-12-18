@@ -2719,13 +2719,29 @@ class CatTypeApp:
                 print(f"Cat Type: using Tk windows: {error}", file=sys.stderr)
         return PermissionGuideWindow(self.root, **options)
 
+    def _stage_image_cache(self) -> object | None:
+        """Cat and item art as files for the SwiftUI window, made once."""
+        if not hasattr(self, "_ui_image_cache"):
+            from ui_image_cache import StageImageCache
+
+            try:
+                self._ui_image_cache = StageImageCache(ASSETS_ROOT)
+            except OSError as error:
+                print(f"Cat Type: no art cache for the settings window: {error}", file=sys.stderr)
+                self._ui_image_cache = None
+        return self._ui_image_cache
+
     def _create_settings_window(self, *args: object, **options: object) -> object:
         bridge = self._swiftui_bridge()
         if bridge is not None:
             from macos_ui_windows import MacSettingsWindow
 
             try:
-                return MacSettingsWindow(bridge, *args, **options)
+                return MacSettingsWindow(
+                    bridge, *args, **options,
+                    image_cache=self._stage_image_cache(),
+                    defer=self.root.after_idle,
+                )
             except RuntimeError as error:
                 print(f"Cat Type: using Tk windows: {error}", file=sys.stderr)
         return SettingsWindow(self.root, *args, **options)

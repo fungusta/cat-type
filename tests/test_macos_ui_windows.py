@@ -429,11 +429,29 @@ class SettingsFactoryTests(unittest.TestCase):
     def test_factory_picks_mac_when_bridge(self) -> None:
         bridge = FakeBridge()
         app = self.make_app(bridge)
+        app._ui_image_cache = FakeImageCache()
         with patch.object(cat_type, "SettingsWindow") as tk_window:
-            window = app._create_settings_window(AppSettings(), Mock(), None)
+            window = app._create_settings_window(AppSettings(cat_style="gray"), Mock(), None)
 
         tk_window.assert_not_called()
         self.assertIsInstance(window, MacSettingsWindow)
+        self.assertTrue(bridge.opened[0][1]["stage"]["frames"]["gray"])
+        app.root.after_idle.assert_called()
+
+    def test_factory_builds_image_cache_once(self) -> None:
+        app = self.make_app(FakeBridge())
+        with patch("ui_image_cache.StageImageCache") as cache_class:
+            first = app._stage_image_cache()
+            second = app._stage_image_cache()
+
+        cache_class.assert_called_once_with(cat_type.ASSETS_ROOT)
+        self.assertIs(first, second)
+
+    def test_image_cache_failure_gives_no_art(self) -> None:
+        app = self.make_app(FakeBridge())
+        with patch("ui_image_cache.StageImageCache", side_effect=OSError("read-only")), \
+                patch("sys.stderr"):
+            self.assertIsNone(app._stage_image_cache())
 
     def test_factory_falls_back_to_tk(self) -> None:
         app = self.make_app(None)
@@ -528,3 +546,279 @@ class MacSettingsMetricsTests(unittest.TestCase):
         self.bridge.deliver({"event": "settings-changed", "settings": fields})
 
         self.assertEqual(self.bridge.updates[-1][1]["metrics"]["view"], "columns")
+
+
+from pathlib import Path  # noqa: E402
+
+from achievements import progress  # noqa: E402
+from cat_accessories import ACCESSORY_BY_ID, visible_accessories  # noqa: E402
+from cat_settings import CAT_VARIANTS  # noqa: E402
+from ui_image_cache import STAGE_POSES, STAGE_SEQUENCE  # noqa: E402
+from wardrobe_view import tile_tooltip  # noqa: E402
+
+
+class FakeImageCache:
+    def __init__(self) -> None:
+        self.rendered: set[tuple] = set()
+        self.renders: list[tuple] = []
+
+    @staticmethod
+    def _key(variant, outfit, pose):
+        return ("frame", variant, tuple(sorted(outfit.items())), pose)
+
+    @staticmethod
+    def _path(key) -> Path:
+        return Path("/cache") / ("-".join(str(part) for part in key).replace("/", "_") + ".png")
+
+    def frame(self, variant, outfit, pose):
+        key = self._key(variant, outfit, pose)
+        if key not in self.rendered:
+            self.rendered.add(key)
+            self.renders.append(key)
+        return self._path(key)
+
+    def cached_frame(self, variant, outfit, pose):
+        key = self._key(variant, outfit, pose)
+        return self._path(key) if key in self.rendered else None
+
+    def thumbnail(self, item_id):
+        key = ("item", item_id)
+        if key not in self.rendered:
+            self.rendered.add(key)
+            self.renders.append(key)
+        return self._path(key)
+
+    def cached_thumbnail(self, item_id):
+        key = ("item", item_id)
+        return self._path(key) if key in self.rendered else None
+
+
+class IdleQueue:
+    def __init__(self) -> None:
+        self.jobs: list = []
+
+    def __call__(self, job) -> None:
+        self.jobs.append(job)
+
+    def run_one(self) -> None:
+        self.jobs.pop(0)()
+
+    def run_all(self, limit: int = 10_000) -> None:
+        while self.jobs and limit:
+            self.run_one()
+            limit -= 1
+
+
+UNLOCKED = {"ribbon-clip", "round-glasses", "beanie", "angel-wings"}
+
+
+class MacSettingsWardrobeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.bridge = FakeBridge()
+        self.cache = FakeImageCache()
+        self.idle = IdleQueue()
+        self.on_save = Mock()
+
+    def window(self, settings: AppSettings | None = None, **options) -> MacSettingsWindow:
+        defaults = dict(
+            usage_metrics=UsageMetrics(total_keystrokes=600),
+            unlocked_accessories=set(UNLOCKED),
+            image_cache=self.cache,
+            defer=self.idle,
+            now=lambda: METRICS_NOW,
+        )
+        defaults.update(options)
+        return MacSettingsWindow(
+            self.bridge, settings or AppSettings(glasses="round-glasses"), self.on_save, **defaults
+        )
+
+    def payload(self) -> dict:
+        return self.bridge.opened[0][1]
+
+    def last(self, key: str):
+        for _handle, patch_ in reversed(self.bridge.updates):
+            if key in patch_:
+                return patch_[key]
+        return self.payload()[key]
+
+    def test_stage_payload_for_one_style(self) -> None:
+        self.window(AppSettings(cat_style="white", glasses="round-glasses", animations=False))
+
+        stage = self.payload()["stage"]
+        self.assertEqual(stage["variants"], ["white"])
+        self.assertEqual(stage["sequence"], list(STAGE_SEQUENCE))
+        self.assertFalse(stage["animate"])
+        self.assertIsNone(stage["try_on"])
+        outfit = AppSettings(glasses="round-glasses").outfit()
+        self.assertEqual(
+            stage["frames"]["white"],
+            {pose: str(self.cache.frame("white", outfit, pose)) for pose in STAGE_POSES},
+        )
+
+    def test_alternate_style_fills_other_variants_when_idle(self) -> None:
+        self.window()
+
+        stage = self.payload()["stage"]
+        self.assertEqual(stage["variants"], list(CAT_VARIANTS))
+        self.assertEqual(list(stage["frames"]), [CAT_VARIANTS[0]], "only the first cat renders up front")
+
+        self.idle.run_all()
+
+        self.assertEqual(list(self.last("stage")["frames"]), list(CAT_VARIANTS))
+
+    def test_stage_uses_only_unlocked_items(self) -> None:
+        self.window(AppSettings(cat_style="gray", hat="crown", glasses="round-glasses"))
+
+        outfit_hats = {key[2] for key in self.cache.renders if key[0] == "frame"}
+        self.assertTrue(all(dict(outfit)["hat"] == "none" for outfit in outfit_hats))
+
+    def test_wardrobe_payload_hides_secret_locked_items(self) -> None:
+        self.window()
+
+        ids = [item["id"] for slot in self.payload()["wardrobe"]["slots"] for item in slot["items"]]
+        self.assertEqual(sorted(ids), sorted(item.id for item in visible_accessories(UNLOCKED)))
+        self.assertIn("angel-wings", ids)
+        self.assertNotIn("butterfly-wings", ids)
+
+    def test_wardrobe_payload_states_and_tooltip(self) -> None:
+        metrics = UsageMetrics(total_keystrokes=600)
+        self.window(usage_metrics=metrics)
+
+        slots = {slot["slot"]: slot for slot in self.payload()["wardrobe"]["slots"]}
+        self.assertEqual(slots["glasses"]["label"], "Glasses")
+        items = {item["id"]: item for slot in slots.values() for item in slot["items"]}
+        self.assertEqual(items["round-glasses"]["state"], "worn")
+        self.assertEqual(items["beanie"]["state"], "unlocked")
+        self.assertEqual(items["bell-collar"]["state"], "locked")
+        self.assertEqual(items["round-glasses"]["tooltip"],
+                         tile_tooltip(ACCESSORY_BY_ID["round-glasses"], "equipped", None))
+        self.assertEqual(items["beanie"]["tooltip"],
+                         tile_tooltip(ACCESSORY_BY_ID["beanie"], "unlocked", None))
+        bell = ACCESSORY_BY_ID["bell-collar"]
+        self.assertEqual(items["bell-collar"]["tooltip"],
+                         tile_tooltip(bell, "locked", (progress(bell, metrics), bell.target)))
+        self.assertEqual(items["beanie"]["name"], "Beanie")
+        self.assertFalse(items["beanie"]["is_new"])
+
+    def test_thumbnails_arrive_when_idle(self) -> None:
+        self.window()
+        items = [item for slot in self.payload()["wardrobe"]["slots"] for item in slot["items"]]
+        self.assertTrue(all(item["thumbnail"] is None for item in items))
+
+        self.idle.run_all()
+
+        items = [item for slot in self.last("wardrobe")["slots"] for item in slot["items"]]
+        self.assertTrue(all(item["thumbnail"] for item in items))
+
+    def test_try_on_cached_frame_sends_at_once(self) -> None:
+        self.window(AppSettings(cat_style="gray"))
+        outfit = {**AppSettings().outfit(), "hat": "beanie"}
+        path = self.cache.frame("gray", outfit, "idle")
+
+        self.bridge.deliver({"event": "try-on", "slot": "hat", "item": "beanie", "variant": "gray"})
+
+        self.assertEqual(self.bridge.updates[-1][1], {"stage": {"try_on": str(path)}})
+
+    def test_try_on_miss_renders_when_idle(self) -> None:
+        self.window(AppSettings(cat_style="gray"))
+        self.idle.jobs.clear()
+
+        self.bridge.deliver({"event": "try-on", "slot": "hat", "item": "crown", "variant": "gray"})
+        self.assertEqual(self.bridge.updates, [])
+        self.idle.run_one()
+
+        try_on = self.bridge.updates[-1][1]["stage"]["try_on"]
+        self.assertIn("crown", try_on, "locked items can be tried on too")
+
+    def test_try_on_render_arrives_after_leave_is_ignored(self) -> None:
+        self.window(AppSettings(cat_style="gray"))
+        self.idle.jobs.clear()
+
+        self.bridge.deliver({"event": "try-on", "slot": "hat", "item": "crown", "variant": "gray"})
+        self.bridge.deliver({"event": "try-on-ended"})
+        self.idle.run_all()
+
+        stage_patches = [patch_["stage"] for _handle, patch_ in self.bridge.updates if "stage" in patch_]
+        self.assertEqual(stage_patches[-1], {"try_on": None})
+        self.assertEqual([p for p in stage_patches if p.get("try_on")], [])
+
+    def test_try_on_rejects_unknown_or_mismatched_items(self) -> None:
+        self.window(AppSettings(cat_style="gray"))
+        self.idle.jobs.clear()
+
+        self.bridge.deliver({"event": "try-on", "slot": "hat", "item": "round-glasses", "variant": "gray"})
+        self.bridge.deliver({"event": "try-on", "slot": "hat", "item": "nope", "variant": "gray"})
+        self.bridge.deliver({"event": "try-on", "slot": "hat", "item": "beanie", "variant": "dog"})
+
+        self.assertEqual(self.idle.jobs, [])
+        self.assertEqual(self.bridge.updates, [])
+
+    def test_mix_it_up_saves_mixed_outfit(self) -> None:
+        self.window(choice=lambda options: options[-1])
+
+        self.bridge.deliver({"event": "mix-it-up"})
+
+        saved = self.on_save.call_args.args[0]
+        self.assertEqual(saved.ears, "ribbon-clip")
+        self.assertEqual(saved.hat, "beanie")
+        self.assertEqual(saved.back, "angel-wings")
+        self.assertEqual(self.last("settings")["hat"], "beanie")
+
+    def test_wearing_an_item_refreshes_stage_and_wardrobe(self) -> None:
+        self.window(AppSettings(cat_style="gray"))
+        fields = asdict(AppSettings(cat_style="gray"))
+        fields["hat"] = "beanie"
+
+        self.bridge.deliver({"event": "settings-changed", "settings": fields})
+
+        items = {item["id"]: item for slot in self.last("wardrobe")["slots"] for item in slot["items"]}
+        self.assertEqual(items["beanie"]["state"], "worn")
+        outfit = {**AppSettings().outfit(), "hat": "beanie"}
+        self.assertEqual(self.last("stage")["frames"]["gray"]["idle"],
+                         str(self.cache.frame("gray", outfit, "idle")))
+
+    def test_new_unlock_sets_focus_item(self) -> None:
+        window = self.window(newly_unlocked=(ACCESSORY_BY_ID["beanie"], ACCESSORY_BY_ID["ribbon-clip"]))
+        self.assertIsNone(self.payload()["wardrobe"]["focus_item"])
+
+        window.show_page("Wardrobe")
+
+        wardrobe = self.last("wardrobe")
+        self.assertEqual(wardrobe["focus_item"], "ribbon-clip", "the first new item in wardrobe order")
+        items = {item["id"]: item for slot in wardrobe["slots"] for item in slot["items"]}
+        self.assertTrue(items["beanie"]["is_new"])
+
+    def test_wardrobe_page_prerenders_try_on_frames(self) -> None:
+        self.window(AppSettings(cat_style="gray"))
+        self.idle.run_all()
+        before = len(self.cache.renders)
+
+        self.bridge.deliver({"event": "page-changed", "page": "Wardrobe"})
+        self.idle.run_all()
+
+        outfit = AppSettings().outfit()
+        for item in visible_accessories(UNLOCKED):
+            self.assertIsNotNone(
+                self.cache.cached_frame("gray", {**outfit, item.slot: item.id}, "idle"), item.id
+            )
+        self.assertGreater(len(self.cache.renders), before)
+
+    def test_idle_work_stops_after_close(self) -> None:
+        self.window()
+        self.bridge.deliver({"event": "closed"})
+        count = len(self.bridge.updates)
+
+        self.idle.run_all()
+
+        self.assertEqual(len(self.bridge.updates), count)
+
+    def test_synchronous_art_opens_with_every_cat(self) -> None:
+        self.window(defer=None)
+
+        self.assertEqual(list(self.payload()["stage"]["frames"]), list(CAT_VARIANTS))
+        items = [item for slot in self.last("wardrobe")["slots"] for item in slot["items"]]
+        self.assertTrue(all(item["thumbnail"] for item in items))
+
+    def test_without_image_cache_stage_is_empty(self) -> None:
+        MacSettingsWindow(self.bridge, AppSettings(), Mock())
+        self.assertEqual(self.payload()["stage"]["frames"], {})

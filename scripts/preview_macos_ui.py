@@ -18,7 +18,7 @@ import macos_ui_bridge  # noqa: E402
 from macos_ui_bridge import CrashMarker, load_bridge  # noqa: E402
 
 
-def scenes(bridge):
+def scenes(bridge, root):
     from macos_ui_windows import MacPermissionGuideWindow
 
     def guide(granted: bool, opened: bool):
@@ -51,14 +51,23 @@ def scenes(bridge):
         total_keystrokes=48210, daily=sample_daily, hourly=sample_hourly,
     )
 
+    from cat_type import ASSETS_ROOT
+    from cat_accessories import ACCESSORY_BY_ID
+    from ui_image_cache import StageImageCache
+
+    image_cache = StageImageCache(ASSETS_ROOT, Path(tempfile.mkdtemp()))
+    unlocked = {"ribbon-clip", "round-glasses", "bell-collar", "bow-tie", "beanie", "party-hat", "angel-wings"}
+
     def settings(page: str = "Settings", settings: AppSettings | None = None, **options):
+        options.setdefault("unlocked_accessories", unlocked)
+        options.setdefault("defer", root.after_idle)
         window = MacSettingsWindow(
             bridge, settings or AppSettings(sounds=True), lambda _settings: None,
             usage_metrics=sample_metrics,
             requires_input_monitoring=True, input_monitoring_granted=False,
             on_request_input_monitoring=lambda: None,
             on_check_for_updates=lambda: None, on_open_release_page=lambda: None,
-            update_status="Cat Type is up to date.", **options,
+            update_status="Cat Type is up to date.", image_cache=image_cache, **options,
         )
         window.show_page(page)
         return window
@@ -75,7 +84,10 @@ def scenes(bridge):
     yield "settings-metrics-columns", lambda: settings(
         "Metrics", AppSettings(metrics_view="columns")
     )
-    yield "settings-wardrobe", lambda: settings("Wardrobe")
+    yield "settings-wardrobe", lambda: settings(
+        "Wardrobe", AppSettings(cat_style="ginger", hat="beanie", glasses="round-glasses"),
+        newly_unlocked=(ACCESSORY_BY_ID["party-hat"],),
+    )
 
 
 def main() -> None:
@@ -91,7 +103,7 @@ def main() -> None:
     snapshot = bridge._library.catui_debug_snapshot
     snapshot.argtypes = [ctypes.c_int64, ctypes.c_char_p, ctypes.c_int32]
     snapshot.restype = ctypes.c_int32
-    queue = [(name, make) for name, make in scenes(bridge) if not wanted or name.split("-")[0] in wanted]
+    queue = [(name, make) for name, make in scenes(bridge, root) if not wanted or name.split("-")[0] in wanted]
 
     def step() -> None:
         if not queue:
@@ -99,7 +111,15 @@ def main() -> None:
             root.after(100, root.quit)
             return
         name, make = queue.pop(0)
-        window = make()
+        try:
+            window = make()
+        except Exception:
+            import traceback
+
+            traceback.print_exc()
+            bridge.shutdown()
+            root.quit()
+            return
         handle = window._handle
 
         def shoot() -> None:
@@ -110,7 +130,8 @@ def main() -> None:
             window.close()
             root.after(200, step)
 
-        root.after(700, shoot)
+        # Long enough for the idle work (thumbnails, other cats) to finish.
+        root.after(2500, shoot)
 
     root.after(100, step)
     root.mainloop()
