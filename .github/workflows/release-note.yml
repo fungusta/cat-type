@@ -1,0 +1,38 @@
+name: Release note
+
+# A pull request that will release (a feat, fix, perf or breaking commit, or
+# such a title when squash-merged) needs a "## Release note" section that
+# fits the limits for its size. Other pull requests may leave it out.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Read the pull request's commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/commits" --paginate --slurp \
+            | jq '[.[][] | .commit.message]' > "$RUNNER_TEMP/messages.json"
+
+      - name: Check the release note
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_COMMITS_FILE: ${{ runner.temp }}/messages.json
+        run: python -m scripts.release_notes check-pr

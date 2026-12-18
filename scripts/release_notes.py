@@ -196,11 +196,12 @@ def note_errors(note: ReleaseNote, bump: str) -> list[str]:
     raise ValueError(f"unknown bump: {bump!r}")
 
 
-FORMAT_HELP = (
-    "fix: one sentence (100 characters at most). "
-    "feat: a headline (60 at most), then 1 to 3 \"- \" points (90 each). "
-    "breaking: a headline, one summary line (240 at most), then 2 to 5 points."
-)
+FORMAT_HELP = {
+    "patch": "Write one sentence of 100 characters at most.",
+    "minor": 'Write a headline of 60 characters at most, then 1 to 3 "- " points of 90 at most.',
+    "major": ('Write a headline of 60 characters at most, one summary line of 240 at most, '
+              'then 2 to 5 "- " points of 90 at most.'),
+}
 
 
 def check_pull_request(body: str | None, messages: list[str], title: str = "") -> list[str]:
@@ -212,11 +213,12 @@ def check_pull_request(body: str | None, messages: list[str], title: str = "") -
     note = pr_section(body)
     if note is None:
         return [f"This pull request releases a {bump} version ({word}), so its description needs a "
-                f"\"## Release note\" section for people using Cat Type. {FORMAT_HELP}"]
+                f"\"## Release note\" section for people using Cat Type. {FORMAT_HELP[bump]}"]
     if note is NONE:
         return [f"The Release note says \"none\", but this pull request releases a {bump} version "
-                f"({word}). Describe what changes for people using Cat Type. {FORMAT_HELP}"]
-    return [f"Release note: {error}." for error in note_errors(note, bump)]
+                f"({word}). Describe what changes for people using Cat Type. {FORMAT_HELP[bump]}"]
+    errors = note_errors(note, bump)
+    return [f"Release note ({word}): {error}. {FORMAT_HELP[bump]}" for error in errors]
 
 
 @dataclass(frozen=True)
