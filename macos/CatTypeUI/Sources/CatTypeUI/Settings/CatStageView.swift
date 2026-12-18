@@ -51,7 +51,7 @@ struct CatStageView: View {
                 }
                 .buttonStyle(.plain)
                 .padding(6)
-                .help("Show every cat in turn")
+                .help("Wear a random outfit")
             }
         }
         .frame(height: 96)
