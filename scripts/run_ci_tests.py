@@ -54,6 +54,7 @@ TEST_MODULES = (
     "tests.test_goatcounter_check",
     "tests.test_release_version_check",
     "tests.test_release_notes",
+    "tests.test_prepare_release",
     "tests.test_auto_update",
     "tests.test_update_controller",
     "tests.test_platform_updater",
