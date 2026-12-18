@@ -6,3 +6,4 @@ build/
 dist/
 .worktrees/
 macos/CatTypeUI/.build/
+node_modules/

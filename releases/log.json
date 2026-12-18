@@ -1,0 +1,218 @@
+[
+  {
+    "version": "1.0.68",
+    "date": "2026-12-18",
+    "size": "patch",
+    "summary": "Check for updates works again on every Mac."
+  },
+  {
+    "version": "1.0.67",
+    "date": "2026-12-18",
+    "size": "minor",
+    "headline": "Native Settings on the Mac",
+    "points": [
+      "On macOS 14 or later, Settings, Metrics and Wardrobe open in a native Mac window.",
+      "The Metrics chart shows any day or hour on hover, as a line or as columns.",
+      "Check for updates, update and restart from the link at the bottom of Settings."
+    ]
+  },
+  {
+    "version": "1.0.66",
+    "date": "2026-12-18",
+    "size": "minor",
+    "headline": "A compact Settings window and cat sounds",
+    "points": [
+      "Settings, Metrics and Wardrobe share one window, and every page fits without scrolling.",
+      "Optional cat sounds: soft paw taps, a heavier pad on Enter and the odd meow.",
+      "Updating takes two clicks: Update, then Restart to update."
+    ]
+  },
+  {
+    "version": "1.0.65",
+    "date": "2026-12-17",
+    "size": "minor",
+    "headline": "Five Christmas outfits",
+    "points": [
+      "Type on different days in December to unlock a Santa hat, holly, antlers and more.",
+      "December days you've already typed count, and progress carries over to next year.",
+      "A Christmas section in Achievements groups the holiday rewards."
+    ]
+  },
+  {
+    "version": "1.0.64",
+    "date": "2026-12-08",
+    "size": "patch",
+    "summary": "The cat stays on top of Firefox and other apps on the Mac instead of slipping behind."
+  },
+  {
+    "version": "1.0.63",
+    "date": "2026-12-06",
+    "size": "minor",
+    "headline": "Your cat and its accessories move",
+    "points": [
+      "The cat blinks, stomps on Enter and squints after a run of Backspaces.",
+      "Wings flap, capes flutter, clips swing, and some accessories sparkle or throw confetti.",
+      "Turn it all off with Animate my cat in Settings."
+    ]
+  },
+  {
+    "version": "1.0.62",
+    "date": "2026-11-26",
+    "size": "patch",
+    "summary": "Update prompts take the keyboard when you ask, and update errors read as plain sentences."
+  },
+  {
+    "version": "1.0.61",
+    "date": "2026-11-25",
+    "size": "minor",
+    "headline": "Mac updates install themselves",
+    "points": [
+      "Install Update downloads, checks and swaps in the new version, then reopens Cat Type.",
+      "Cat Type checks for updates daily while it's open, not only at launch.",
+      "A setup guide on the Mac walks you through turning on Input Monitoring."
+    ]
+  },
+  {
+    "version": "1.0.60",
+    "date": "2026-11-25",
+    "size": "minor",
+    "headline": "Twelve new accessories",
+    "points": [
+      "Unlock a chef's hat, cowboy hat, frog hat, tuxedo, fishing rod, headphones and more.",
+      "On the Mac, unlock notices show your cat wearing what it just earned.",
+      "A clearer NEW badge marks fresh rewards in Achievements."
+    ]
+  },
+  {
+    "version": "1.0.58",
+    "date": "2026-11-24",
+    "size": "patch",
+    "summary": "Every cat has a little nose, and Leo's pale eye rings are back."
+  },
+  {
+    "version": "1.0.56",
+    "date": "2026-11-18",
+    "size": "minor",
+    "headline": "Meet Mushroom, Donut, Peanut, Leo, Maru and Allie",
+    "points": [
+      "The cat style picker shows each cat's name instead of a coat color.",
+      "Peanut and Leo are redrawn to look like the real cats they're based on."
+    ]
+  },
+  {
+    "version": "1.0.55",
+    "date": "2026-11-14",
+    "size": "patch",
+    "summary": "On the Mac, Settings has a light title bar in Dark Mode and scrolls smoothly with a trackpad."
+  },
+  {
+    "version": "1.0.54",
+    "date": "2026-11-04",
+    "size": "minor",
+    "headline": "A new Wardrobe and Achievements",
+    "points": [
+      "Wardrobe is an accessory locker: hover any item to try it on, click to wear it.",
+      "Achievements is a reward album with progress bars and the reward you're closest to.",
+      "Settings text is larger and clearer, and you can resize the window."
+    ]
+  },
+  {
+    "version": "1.0.50",
+    "date": "2026-11-03",
+    "size": "minor",
+    "headline": "A smoother Settings window",
+    "points": [
+      "Your cat stays in view at the top of the side rail on every Settings page.",
+      "Buttons lift gently on hover, and switches and sliders animate smoothly.",
+      "Paging through the Wardrobe is near-instant."
+    ]
+  },
+  {
+    "version": "1.0.47",
+    "date": "2026-11-03",
+    "size": "minor",
+    "headline": "A themed Settings window",
+    "points": [
+      "Settings has a new rounded look and scrolls with the keyboard.",
+      "The Wardrobe and Achievements are split into pages.",
+      "Settings opens faster."
+    ]
+  },
+  {
+    "version": "1.0.45",
+    "date": "2026-10-28",
+    "size": "patch",
+    "summary": "Settings windows keep their scrollbar and layout steady at every size."
+  },
+  {
+    "version": "1.0.44",
+    "date": "2026-09-15",
+    "size": "patch",
+    "summary": "The Windows notification-area icon starts normally again."
+  },
+  {
+    "version": "1.0.43",
+    "date": "2026-09-14",
+    "size": "patch",
+    "summary": "The Cat Type icon shows up in the Windows notification area."
+  },
+  {
+    "version": "1.0.42",
+    "date": "2026-09-11",
+    "size": "minor",
+    "headline": "NEW badges for fresh rewards",
+    "points": [
+      "Newly unlocked achievements and wardrobe items carry a NEW badge.",
+      "The tray menu tells you when a reward arrives while Settings is closed."
+    ]
+  },
+  {
+    "version": "1.0.41",
+    "date": "2026-09-11",
+    "size": "patch",
+    "summary": "Bow ties, bandanas, scarves and goggles fit each cat's outline cleanly."
+  },
+  {
+    "version": "1.0.40",
+    "date": "2026-09-11",
+    "size": "minor",
+    "headline": "Twelve new achievements",
+    "points": [
+      "Unlock a ribbon clip, wizard hat, dragon wings, laurel wreath and more.",
+      "Milestones now run from 250 to 2,000,000 keystrokes and 3 to 365 active days.",
+      "Capes are now short shoulder capes that fit each cat."
+    ]
+  },
+  {
+    "version": "1.0.39",
+    "date": "2026-09-08",
+    "size": "minor",
+    "headline": "Settings save as you go",
+    "points": [
+      "Every setting and outfit change saves and applies straight away.",
+      "Close replaces Save changes and Cancel; closing keeps your changes."
+    ]
+  },
+  {
+    "version": "1.0.38",
+    "date": "2026-09-08",
+    "size": "minor",
+    "headline": "A bigger Wardrobe and new achievements",
+    "points": [
+      "New neckwear, back and ear slots: bow ties, bandanas, scarves, capes and wings.",
+      "Wardrobe and Achievements have their own tabs.",
+      "New milestones: Helping Paw, Daily Purr, Faithful Feline and Million Meows."
+    ]
+  },
+  {
+    "version": "1.0.36",
+    "date": "2026-09-07",
+    "size": "minor",
+    "headline": "A Wardrobe of hats and glasses",
+    "points": [
+      "Earn hats and glasses by typing, and dress any of the six cats from Settings.",
+      "Unlocks run from Round glasses at 1,000 keystrokes to a Crown at 100,000.",
+      "Your typing so far counts toward every reward."
+    ]
+  }
+]

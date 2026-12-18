@@ -100,10 +100,11 @@ Use the x64 filename when building on Intel.
 ## GitHub Actions
 
 The `Release` workflow builds `Cat-Type-macOS-x64.dmg` on `macos-15-intel`
-and `Cat-Type-macOS-arm64.dmg` on `macos-15`. A version tag publishes both
-notarized DMGs together with the Windows and Linux assets and
-`SHA256SUMS.txt`. A manual workflow run builds and verifies the artifacts
-without publishing a GitHub Release.
+and `Cat-Type-macOS-arm64.dmg` on `macos-15`. It runs on every push to `main`
+that contains a releasable commit (see "Releases" in the README) and
+publishes both notarized DMGs together with the Windows and Linux assets and
+`SHA256SUMS.txt` once every build passes. A manual workflow run does the
+same for `main`, and does nothing when there is nothing new to release.
 
 Configure this repository variable:
 

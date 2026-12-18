@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import datetime
+import html
 import json
 import os
 import re
@@ -16,6 +18,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from cat_accessories import ACCESSORIES, ACCESSORY_BLURBS, ACCESSORY_BY_ID, Accessory  # noqa: E402
 from cat_settings import CAT_VARIANTS  # noqa: E402
+from scripts.release_notes import RELEASE_LOG, entry_errors, version_key  # noqa: E402
 
 
 SHOWCASE_IDS = ("beanie", "frog-hat", "party-hat", "chef-hat", "superhero-cape", "dragon-wings")
@@ -24,6 +27,8 @@ EQUIPPED_ID = "beanie"
 # and Track bands both read from it so their numbers always agree.
 PRETEND_WEEK = (1180, 1620, 940, 1850, 1410, 2060, 1440)
 ANALYTICS_MARKER = "<!-- analytics -->"
+RELEASES_MARKER = "<!-- releases -->"
+RELEASE_TAGS = {"major": "Major", "minor": "Feature"}
 
 
 def analytics_tag(code: str) -> str:
@@ -79,8 +84,48 @@ def catalog() -> dict:
     }
 
 
-def build_site(out_dir: Path = PROJECT_ROOT / "build" / "site", goatcounter_code: str | None = None) -> Path:
+def _release_html(entry: dict) -> str:
+    version = html.escape(entry["version"])
+    day = datetime.date.fromisoformat(entry["date"])
+    size = entry["size"]
+    meta = (f'<a class="release-version" href="#v{version}">v{version}</a>'
+            f' <span aria-hidden="true">·</span> '
+            f'<time datetime="{day.isoformat()}">{day.day} {day:%b %Y}</time>')
+    if size == "patch":
+        return (f'<article class="release release-patch" id="v{version}">\n'
+                f'  <p class="release-meta">{meta}</p>\n'
+                f'  <p class="release-summary">{html.escape(entry["summary"])}</p>\n'
+                f'</article>')
+    tag = f'<span class="release-tag release-tag-{size}">{RELEASE_TAGS[size]}</span>'
+    parts = [
+        f'<article class="release release-{size}" id="v{version}">',
+        f'  <p class="release-meta">{meta}{tag}</p>',
+        f'  <h2>{html.escape(entry["headline"])}</h2>',
+    ]
+    if size == "major":
+        parts.append(f'  <p class="release-summary">{html.escape(entry["summary"])}</p>')
+    parts.append("  <ul>" + "".join(f"<li>{html.escape(point)}</li>" for point in entry["points"]) + "</ul>")
+    parts.append("</article>")
+    return "\n".join(parts)
+
+
+def render_releases(entries: list[dict]) -> str:
+    """The release log as static HTML, newest first. Invalid entries raise."""
+    errors = [error for entry in entries for error in entry_errors(entry)]
+    if errors:
+        raise ValueError("releases/log.json: " + "; ".join(errors))
+    ordered = sorted(entries, key=lambda entry: version_key(entry["version"]), reverse=True)
+    body = "\n".join(_release_html(entry) for entry in ordered)
+    return f'<div class="release-list">\n{body}\n</div>'
+
+
+def build_site(
+    out_dir: Path = PROJECT_ROOT / "build" / "site",
+    goatcounter_code: str | None = None,
+    release_log: Path = RELEASE_LOG,
+) -> Path:
     data = catalog()
+    releases = render_releases(json.loads(release_log.read_text(encoding="utf-8")))
     if goatcounter_code is None:
         goatcounter_code = os.environ.get("GOATCOUNTER_CODE", "").strip()
     tag = analytics_tag(goatcounter_code)
@@ -98,8 +143,8 @@ def build_site(out_dir: Path = PROJECT_ROOT / "build" / "site", goatcounter_code
             raise ValueError(f"Secret accessory cannot be published: {item_id}")
         shutil.copy2(PROJECT_ROOT / "assets" / "accessories" / f"{item_id}.svg", accessories)
     for page in out_dir.glob("*.html"):
-        text = page.read_text(encoding="utf-8")
-        page.write_text(text.replace(ANALYTICS_MARKER, tag), encoding="utf-8")
+        text = page.read_text(encoding="utf-8").replace(ANALYTICS_MARKER, tag)
+        page.write_text(text.replace(RELEASES_MARKER, releases), encoding="utf-8")
     (out_dir / "catalog.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     return out_dir
 
