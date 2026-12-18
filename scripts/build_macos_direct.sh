@@ -73,6 +73,14 @@ retry codesign --force --deep --strict --timestamp \
     "$app_path"
 codesign --verify --deep --strict --verbose=2 "$app_path"
 
+# Without the SwiftUI library every Mac silently falls back to the Tk windows.
+swiftui_library="$app_path/Contents/Frameworks/libCatTypeUI.dylib"
+if [[ ! -f "$swiftui_library" ]]; then
+    echo "The SwiftUI windows library is missing from $app_path" >&2
+    exit 1
+fi
+codesign --verify --strict "$swiftui_library"
+
 signature_details="$(codesign --display --verbose=4 "$app_path" 2>&1)"
 grep -Fq "Authority=Developer ID Application:" <<< "$signature_details"
 grep -Fq "TeamIdentifier=9B98U2J5Q2" <<< "$signature_details"

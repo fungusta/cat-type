@@ -17,6 +17,12 @@ protocol HostedWindowModel: AnyObject {
     func apply(_ patch: JSONValue)
     func makeView() -> AnyView
     var config: WindowConfig { get }
+    /// Last chance to send events before `closed`.
+    func willClose()
+}
+
+extension HostedWindowModel {
+    func willClose() {}
 }
 
 /// A blank window: Task 2's bridge test target and a smoke check.
@@ -119,6 +125,7 @@ final class WindowHost: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard !closed else { return }
         closed = true
+        model.willClose()
         onClosed(handle)
     }
 }

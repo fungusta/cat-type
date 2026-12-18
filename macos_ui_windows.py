@@ -558,11 +558,15 @@ class MacSettingsWindow:
         name = event.get("event")
         if name == "closed":
             self._open = False
-            if self._save_failed:
-                # One last attempt, as the Tk window makes. Closing never fails.
-                self._try_save()
-            if self._on_close is not None:
-                self._on_close()
+            try:
+                if self._save_failed:
+                    # One last attempt, as the Tk window makes.
+                    self._try_save()
+            except Exception as error:  # noqa: BLE001 - closing never fails
+                print(f"Cat Type: couldn't save settings: {error!r}", file=sys.stderr)
+            finally:
+                if self._on_close is not None:
+                    self._on_close()
             return
         if not self._open:
             return
@@ -671,7 +675,9 @@ class MacSettingsWindow:
     def set_enabled(self, enabled: bool) -> None:
         """Reflect application state without treating it as a new user edit."""
         self.settings.enabled = bool(enabled)
-        self._send({"settings": asdict(self.settings)})
+        # Only the changed key: the window merges it, and a whole-settings
+        # patch would reset a slider the person is still dragging.
+        self._send({"settings": {"enabled": self.settings.enabled}})
 
     def update_keystroke_count(self, count: int) -> None:
         self.usage_metrics.total_keystrokes = max(0, count)

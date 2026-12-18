@@ -67,7 +67,12 @@ final class SettingsModel: HostedWindowModel {
     /// How long the stage keeps a try-on after the pointer leaves a tile.
     @ObservationIgnored var tryOnRestoreDelay: Double = 0.09
     @ObservationIgnored var pendingRestore: Task<Void, Never>?
-    @ObservationIgnored private var sliderDragged = false
+    /// The slider being moved and not yet saved.
+    @ObservationIgnored private var draggingKey: String?
+    /// How long a slider rests before its value saves without a release:
+    /// arrow keys and VoiceOver change a slider without ever releasing it.
+    @ObservationIgnored var sliderCommitDelay: Double = 0.4
+    @ObservationIgnored private var pendingCommit: Task<Void, Never>?
 
     init(payload: JSONValue, emit: @escaping EventSink) throws {
         self.emit = emit
@@ -85,9 +90,11 @@ final class SettingsModel: HostedWindowModel {
         if let value = patch["release_notes_label"]?.stringValue { releaseNotesLabel = value }
         if let value = patch["privacy"]?.stringValue { privacy = value }
         if let value = patch["update_status"]?.stringValue { updateStatus = value }
-        if let values = patch["settings"]?.objectValue {
+        if var values = patch["settings"]?.objectValue {
+            // A patch mid-drag (the menu bar, the permission poll) mustn't
+            // snap the slider back under the pointer.
+            if let key = draggingKey { values[key] = nil }
             settings.merge(values) { $1 }
-            sliderDragged = false
         }
         if let items = patch["sections"]?.arrayValue {
             sections = items.map { section in
@@ -158,14 +165,30 @@ final class SettingsModel: HostedWindowModel {
     /// Moves a slider without saving; `commitSlider` saves on release.
     func dragSlider(_ key: String, _ value: Double) {
         guard settings[key]?.doubleValue != value else { return }
+        if let other = draggingKey, other != key { commitSlider() }
         settings[key] = .number(value)
-        sliderDragged = true
+        draggingKey = key
+        pendingCommit?.cancel()
+        let delay = sliderCommitDelay
+        pendingCommit = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            self?.commitSlider()
+        }
     }
 
     func commitSlider() {
-        guard sliderDragged else { return }
-        sliderDragged = false
+        pendingCommit?.cancel()
+        pendingCommit = nil
+        guard draggingKey != nil else { return }
+        draggingKey = nil
         emitSettings()
+    }
+
+    /// Saves a slider value still waiting for its pause, before the window's
+    /// closed event goes out.
+    func willClose() {
+        commitSlider()
     }
 
     private func set(_ key: String, _ value: JSONValue) {

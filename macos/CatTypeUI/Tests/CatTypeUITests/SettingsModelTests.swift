@@ -95,6 +95,35 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(savedSettings.count, 1, "a release with no drag saves nothing")
     }
 
+    func testPatchDuringADragKeepsTheDraggedValue() throws {
+        // The menu bar or the permission poll can patch "enabled" mid-drag.
+        let model = try model()
+        model.dragSlider("size_percent", 130)
+        model.apply(.object(["settings": .object(["enabled": .bool(false), "size_percent": .number(100)])]))
+        XCTAssertEqual(model.number("size_percent"), 130)
+        XCTAssertEqual(model.bool("enabled"), false)
+        model.commitSlider()
+        XCTAssertEqual(savedSettings.first?["size_percent"]?.doubleValue, 130)
+    }
+
+    func testSliderSavesAfterAPauseWithoutRelease() async throws {
+        // Arrow keys and VoiceOver change a slider without a drag ending.
+        let model = try model()
+        model.sliderCommitDelay = 0.01
+        model.dragSlider("sound_volume", 70)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(savedSettings.count, 1)
+        XCTAssertEqual(savedSettings.first?["sound_volume"]?.doubleValue, 70)
+    }
+
+    func testClosingSavesAPendingSlider() throws {
+        let model = try model()
+        model.dragSlider("hold_seconds", 2.5)
+        model.willClose()
+        XCTAssertEqual(savedSettings.count, 1)
+        XCTAssertEqual(savedSettings.first?["hold_seconds"]?.doubleValue, 2.5)
+    }
+
     func testVolumeDisabledWhenSoundsOff() throws {
         XCTAssertFalse(try model().volumeEnabled)
         XCTAssertTrue(try model(settings: ["sounds": .bool(true)]).volumeEnabled)

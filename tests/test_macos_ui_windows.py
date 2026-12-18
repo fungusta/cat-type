@@ -353,6 +353,16 @@ class MacSettingsWindowTests(unittest.TestCase):
         self.assertEqual(self.on_save.call_count, 2)
         self.on_close.assert_called_once_with()
 
+    def test_close_reaches_on_close_whatever_the_retry_raises(self) -> None:
+        # At quit the retry runs after the tray and sounds have stopped.
+        self.on_save.side_effect = [OSError("disk full"), RuntimeError("tray stopped")]
+        self.window()
+        with patch("sys.stderr"):
+            self.bridge.deliver({"event": "settings-changed", "settings": asdict(AppSettings())})
+            self.bridge.deliver({"event": "closed"})
+
+        self.on_close.assert_called_once_with()
+
     def test_no_retry_after_successful_save(self) -> None:
         self.window()
         self.bridge.deliver({"event": "settings-changed", "settings": asdict(AppSettings())})
@@ -371,7 +381,9 @@ class MacSettingsWindowTests(unittest.TestCase):
         window.set_enabled(False)
 
         handle, patch_ = self.bridge.updates[-1]
-        self.assertEqual(patch_["settings"]["enabled"], False)
+        # Only the changed key: a whole-settings patch would reset a slider
+        # the person is still dragging.
+        self.assertEqual(patch_, {"settings": {"enabled": False}})
         self.on_save.assert_not_called()
 
     def test_actions_route_to_callbacks(self) -> None:
@@ -449,6 +461,25 @@ class SwiftUIBridgeSelectionTests(unittest.TestCase):
             self.assertIs(app._swiftui_bridge(), load.return_value)
 
 
+class MacQuitTests(unittest.TestCase):
+    def test_system_quit_goes_through_the_apps_own_shutdown(self) -> None:
+        # Log out, restart and Activity Monitor's Quit send a quit Apple event.
+        # Tk's default is Tcl exit, which skips shutdown(), so the SwiftUI
+        # crash marker stays behind and the next launch drops to Tk.
+        import queue
+
+        app = CatTypeApp.__new__(CatTypeApp)
+        app.root = Mock()
+        app.events = queue.Queue()
+
+        app._install_macos_quit_handler()
+
+        name, callback = app.root.createcommand.call_args.args
+        self.assertEqual(name, "::tk::mac::Quit")
+        callback()
+        self.assertEqual(app.events.get_nowait().kind, "quit")
+
+
 class SettingsFactoryTests(unittest.TestCase):
     def make_app(self, bridge) -> CatTypeApp:
         app = CatTypeApp.__new__(CatTypeApp)
@@ -482,6 +513,25 @@ class SettingsFactoryTests(unittest.TestCase):
         with patch("ui_image_cache.StageImageCache", side_effect=OSError("read-only")), \
                 patch("sys.stderr"):
             self.assertIsNone(app._stage_image_cache())
+
+    def test_any_error_building_the_mac_window_falls_back_to_tk(self) -> None:
+        app = self.make_app(FakeBridge())
+        app._ui_image_cache = FakeImageCache()
+        with patch.object(cat_type, "SettingsWindow") as tk_window, \
+                patch("macos_ui_windows.MacSettingsWindow", side_effect=KeyError("tooltip")), \
+                patch("sys.stderr"):
+            window = app._create_settings_window(AppSettings(), Mock(), None)
+
+        self.assertIs(window, tk_window.return_value)
+
+    def test_any_error_building_the_mac_guide_falls_back_to_tk(self) -> None:
+        app = self.make_app(FakeBridge())
+        with patch.object(cat_type, "PermissionGuideWindow") as tk_guide, \
+                patch("macos_ui_windows.MacPermissionGuideWindow", side_effect=TypeError("payload")), \
+                patch("sys.stderr"):
+            guide = app._create_permission_guide(granted=False)
+
+        self.assertIs(guide, tk_guide.return_value)
 
     def test_factory_falls_back_to_tk(self) -> None:
         app = self.make_app(None)

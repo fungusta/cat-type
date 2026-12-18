@@ -123,6 +123,16 @@ class PackagingContractTests(unittest.TestCase):
         self.assertIn("Cat-Type-macOS-$package_arch.dmg", script)
         self.assertIn("CAT_TYPE_PYTHON", script)
         self.assertNotIn("embedded.provisionprofile", script)
+
+    def test_macos_release_fails_without_the_swiftui_library(self) -> None:
+        # Without the library every Mac silently gets the Tk windows, so the
+        # release build checks it is in the signed bundle.
+        script = (
+            PROJECT_ROOT / "scripts" / "build_macos_direct.sh"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn('swiftui_library="$app_path/Contents/Frameworks/libCatTypeUI.dylib"', script)
+        self.assertIn('codesign --verify --strict "$swiftui_library"', script)
         self.assertNotIn("productbuild", script)
 
     def test_pyinstaller_explicitly_bundles_update_runtime_modules(self) -> None:

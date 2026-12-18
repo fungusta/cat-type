@@ -45,7 +45,12 @@ public enum JSONValue: Codable, Equatable, Sendable {
 
     public var stringValue: String? { if case .string(let value) = self { return value }; return nil }
     public var doubleValue: Double? { if case .number(let value) = self { return value }; return nil }
-    public var intValue: Int? { doubleValue.map { Int($0) } }
+    /// nil for numbers no Int can hold: `Int(Double)` would trap on them.
+    public var intValue: Int? {
+        guard let value = doubleValue, value.isFinite,
+              value >= Double(Int.min), value < Double(Int.max) else { return nil }
+        return Int(value)
+    }
     public var boolValue: Bool? { if case .bool(let value) = self { return value }; return nil }
     public var arrayValue: [JSONValue]? { if case .array(let value) = self { return value }; return nil }
     public var objectValue: [String: JSONValue]? { if case .object(let value) = self { return value }; return nil }

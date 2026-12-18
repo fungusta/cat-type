@@ -20,4 +20,12 @@ final class EventEncodingTests: XCTestCase {
         XCTAssertEqual(value["a"]?[3], .null)
         XCTAssertEqual(value["b"]?["c"]?.stringValue, "d")
     }
+
+    func testIntValueOfAnOutOfRangeNumberIsNilNotACrash() {
+        // A corrupt usage file can hold any count; Int(Double) would trap.
+        XCTAssertNil(JSONValue.number(1e300).intValue)
+        XCTAssertNil(JSONValue.number(.infinity).intValue)
+        XCTAssertNil(JSONValue.number(.nan).intValue)
+        XCTAssertEqual(JSONValue.number(42).intValue, 42)
+    }
 }

@@ -1783,6 +1783,8 @@ class CatTypeApp:
         self.root = _create_tk_root()
         # SwiftUI windows are for the running app; test doubles stay on Tk.
         self._swiftui_windows = IS_MACOS
+        if IS_MACOS:
+            self._install_macos_quit_handler()
         activation_policy = _macos_activation_policy_accessors_for_app()
         if activation_policy is not None:
             activation_policy[1](_NSAPPLICATION_ACTIVATION_POLICY_ACCESSORY)
@@ -2708,6 +2710,15 @@ class CatTypeApp:
 
         return load_bridge(lambda callback: self.root.after(16, callback))
 
+    def _install_macos_quit_handler(self) -> None:
+        """Quit Apple events (log out, restart, Activity Monitor) go through
+        shutdown(), not Tk's default Tcl exit, which skips it: usage would go
+        unflushed and the SwiftUI crash marker would stay behind."""
+        self.root.createcommand(
+            "::tk::mac::Quit",
+            lambda: self.events.put(AppEvent("quit", time.monotonic())),
+        )
+
     def _create_permission_guide(self, **options: object) -> object:
         bridge = self._swiftui_bridge()
         if bridge is not None:
@@ -2715,7 +2726,7 @@ class CatTypeApp:
 
             try:
                 return MacPermissionGuideWindow(bridge, **options)
-            except RuntimeError as error:
+            except Exception as error:  # noqa: BLE001 - any failure falls back to Tk
                 print(f"Cat Type: using Tk windows: {error}", file=sys.stderr)
         return PermissionGuideWindow(self.root, **options)
 
@@ -2742,7 +2753,7 @@ class CatTypeApp:
                     image_cache=self._stage_image_cache(),
                     defer=self.root.after_idle,
                 )
-            except RuntimeError as error:
+            except Exception as error:  # noqa: BLE001 - any failure falls back to Tk
                 print(f"Cat Type: using Tk windows: {error}", file=sys.stderr)
         return SettingsWindow(self.root, *args, **options)
 
