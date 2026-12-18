@@ -1,5 +1,11 @@
 [
   {
+    "version": "1.1.1",
+    "date": "2026-12-18",
+    "size": "patch",
+    "summary": "On Mac, Cat Type can install updates itself instead of asking you to download them."
+  },
+  {
     "version": "1.1.0",
     "date": "2026-12-18",
     "size": "minor",
