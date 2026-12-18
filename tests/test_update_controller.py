@@ -823,20 +823,18 @@ class TrayUpdateItemTests(unittest.TestCase):
     def test_tray_update_item_follows_phase(self) -> None:
         app = self.make_app()
         expected = {
-            "idle": (False, False, None),
-            "checking": (False, False, None),
-            "available": (True, True, "Update to Cat Type 1.1.0"),
-            "downloading": (True, False, "Downloading Update…"),
-            "ready": (True, True, "Restart to Update"),
+            "idle": (True, "Check for Updates"),
+            "checking": (False, "Checking for Updates…"),
+            "available": (True, "Update to Cat Type 1.1.0"),
+            "downloading": (False, "Downloading Update…"),
+            "ready": (True, "Restart to Update"),
         }
-        for phase, (visible, enabled, label) in expected.items():
+        for phase, (enabled, label) in expected.items():
             with self.subTest(phase=phase):
                 app.update_ui_state = UpdateUiState(phase, "", "1.1.0")  # type: ignore[arg-type]
 
-                self.assertEqual(app._update_menu_visible(None), visible)
                 self.assertEqual(app._update_menu_enabled(None), enabled)
-                if label is not None:
-                    self.assertEqual(app._update_menu_label(None), label)
+                self.assertEqual(app._update_menu_label(None), label)
 
     def test_update_action_event_runs_primary_update_action(self) -> None:
         app = self.make_app()
