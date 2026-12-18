@@ -177,5 +177,118 @@ class PullRequestCheckTests(unittest.TestCase):
         self.assertTrue(any("feature note" in error for error in errors))
 
 
+def source(bump, note=None, messages=(), label="abc1234"):
+    return rn.NoteSource(bump=bump, note=note, messages=tuple(messages), label=label)
+
+
+def note(lines, points=()):
+    return rn.ReleaseNote(tuple(lines), tuple(points))
+
+
+class BuildEntryTests(unittest.TestCase):
+    def build(self, bump, sources, version="1.1.0"):
+        entry, warnings = rn.build_entry(version, bump, "2027-01-05", sources)
+        self.assertEqual(rn.entry_errors(entry), [], entry)
+        return entry, warnings
+
+    def test_patch_keeps_the_newest_summary(self):
+        entry, warnings = self.build("patch", [
+            source("patch", note(["Newest fix."]), ["fix: b"]),
+            source("patch", note(["Older fix."]), ["fix: a"]),
+        ], version="1.0.69")
+        self.assertEqual(entry, {"version": "1.0.69", "date": "2027-01-05", "size": "patch", "summary": "Newest fix."})
+        self.assertEqual(warnings, [])
+
+    def test_minor_takes_the_feature_note_then_other_notes_as_points(self):
+        entry, _ = self.build("minor", [
+            source("patch", note(["Update checks work again."]), ["fix: x"], "PR #3"),
+            source("minor", note(["Christmas outfits"], ["A Santa hat.", "Reindeer antlers."]), ["feat: y"], "PR #2"),
+            source("patch", note(["The cat stays on top."]), ["fix: z"], "PR #1"),
+        ])
+        self.assertEqual(entry["headline"], "Christmas outfits")
+        self.assertEqual(entry["points"], ["A Santa hat.", "Reindeer antlers.", "Update checks work again."])
+        self.assertNotIn("summary", entry)
+
+    def test_minor_with_only_a_fix_note_uses_the_fallback_headline(self):
+        entry, warnings = self.build("minor", [
+            source("minor", None, ["feat(wardrobe): five Christmas outfits"], "def5678"),
+            source("patch", note(["Update checks work again."]), ["fix: x"], "PR #4"),
+        ])
+        self.assertEqual(entry["headline"], "New in v1.1.0")
+        self.assertEqual(entry["points"], ["Update checks work again.", "Five Christmas outfits"])
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("def5678", warnings[0])
+
+    def test_no_notes_falls_back(self):
+        entry, warnings = self.build("patch", [source("patch", None, ["fix: a"], "aaa1111")], version="1.0.69")
+        self.assertEqual(entry["summary"], "Bug fixes and small improvements.")
+        self.assertIn("aaa1111", warnings[0])
+        entry, _ = self.build("minor", [source("minor", None, [
+            "feat: one", "feat(macos): two", "feat: three", "feat: four"])])
+        self.assertEqual(entry["points"], ["One", "Two", "Three"])
+
+    def test_explicit_none_is_skipped_without_a_warning(self):
+        entry, warnings = self.build("patch", [source("patch", rn.NONE, ["fix: a"])], version="1.0.69")
+        self.assertEqual(entry["summary"], "Bug fixes and small improvements.")
+        self.assertEqual(warnings, [])
+
+    def test_major_fallback_summary_comes_from_the_breaking_commit(self):
+        entry, _ = self.build("major", [source("major", None, ["fix(update)!: updates come from a new address"])],
+                              version="2.0.0")
+        self.assertEqual(entry["headline"], "New in v2.0.0")
+        self.assertEqual(entry["summary"], "Updates come from a new address")
+        self.assertGreaterEqual(len(entry["points"]), 2)
+
+    def test_major_note_is_used_whole(self):
+        entry, _ = self.build("major", [source("major", note(["A new cat", "Everything changed."], ["One.", "Two."]),
+                                               ["feat!: x"])], version="2.0.0")
+        self.assertEqual((entry["headline"], entry["summary"], entry["points"]),
+                         ("A new cat", "Everything changed.", ["One.", "Two."]))
+
+    def test_over_long_text_never_breaks_the_limits(self):
+        long_subject = "feat: " + "a very long feature subject " * 6
+        entry, _ = self.build("minor", [source("minor", None, [long_subject])])
+        self.assertTrue(entry["points"][0].endswith("…"))
+        self.assertLessEqual(len(entry["points"][0]), 90)
+        entry, warnings = self.build("patch", [source("patch", note(["x" * 150]), ["fix: a"], "PR #9")],
+                                     version="1.0.69")
+        self.assertEqual(entry["summary"], "Bug fixes and small improvements.")
+        self.assertIn("PR #9", warnings[0])
+
+    def test_duplicate_points_are_dropped(self):
+        entry, _ = self.build("minor", [
+            source("minor", note(["Hats"], ["A hat."]), ["feat: a"]),
+            source("patch", note(["A hat."]), ["fix: b"]),
+        ])
+        self.assertEqual(entry["points"], ["A hat."])
+
+
+class EntryTests(unittest.TestCase):
+    def test_entry_errors_catch_bad_shapes(self):
+        self.assertTrue(rn.entry_errors({"version": "1.0", "date": "2027-01-05", "size": "patch", "summary": "x"}))
+        self.assertTrue(rn.entry_errors({"version": "1.0.1", "date": "5 Jan", "size": "patch", "summary": "x"}))
+        self.assertTrue(rn.entry_errors({"version": "1.0.1", "date": "2027-01-05", "size": "huge", "summary": "x"}))
+        self.assertTrue(rn.entry_errors({"version": "1.0.1", "date": "2027-01-05", "size": "patch",
+                                         "summary": "x", "points": ["y"]}))
+        self.assertTrue(rn.entry_errors({"version": "1.1.0", "date": "2027-01-05", "size": "minor", "headline": "x"}))
+
+    def test_markdown(self):
+        self.assertEqual(rn.entry_markdown({"version": "1.0.69", "date": "2027-01-05", "size": "patch",
+                                            "summary": "Fixed."}), "Fixed.\n")
+        self.assertEqual(rn.entry_markdown({"version": "1.1.0", "date": "2027-01-05", "size": "minor",
+                                            "headline": "Hats", "points": ["One.", "Two."]}),
+                         "**Hats**\n\n- One.\n- Two.\n")
+        self.assertEqual(rn.entry_markdown({"version": "2.0.0", "date": "2027-01-05", "size": "major",
+                                            "headline": "New", "summary": "Big.", "points": ["One.", "Two."]}),
+                         "**New**\n\nBig.\n\n- One.\n- Two.\n")
+
+    def test_add_entry_replaces_the_same_version_and_keeps_newest_first(self):
+        log = [{"version": "1.0.68"}, {"version": "1.0.9"}]
+        log = rn.add_entry(log, {"version": "1.0.69", "summary": "old"})
+        log = rn.add_entry(log, {"version": "1.0.69", "summary": "new"})
+        self.assertEqual([e["version"] for e in log], ["1.0.69", "1.0.68", "1.0.9"])
+        self.assertEqual(log[0]["summary"], "new")
+
+
 if __name__ == "__main__":
     unittest.main()
