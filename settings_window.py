@@ -4,6 +4,7 @@ import math
 import sys
 import time
 import tkinter as tk
+import webbrowser
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from tkinter import font as tkfont
@@ -19,12 +20,20 @@ from cat_settings import CAT_VARIANTS, AppSettings
 from usage_metrics import UsageMetrics
 import metrics_chart
 from settings_copy import (
+    ABOUT_HEADING,
+    ABOUT_LINKS,
+    ABOUT_SECTION,
+    ABOUT_TEXT,
+    CODE_ACTION,
+    CODE_PROMPT,
+    CODE_SECTION,
     CAT_STYLE_LABELS,
     INPUT_MONITORING_ACTIONS,
     INPUT_MONITORING_HINTS,
     PLACEMENT_LABELS,
     PRIVACY_TEXT,
     ROWS,
+    code_message,
 )
 from cat_accessories import ACCESSORY_BY_ID, Accessory, normalize_accessory
 from wardrobe_view import WardrobeView
@@ -589,8 +598,11 @@ class SettingsWindow:
         on_request_input_monitoring: Callable[[], object] | None = None,
         unlocked_accessories: set[str] | None = None,
         newly_unlocked: tuple[Accessory, ...] = (),
+        on_redeem_code: Callable[[str], object] | None = None,
     ) -> None:
         self._on_save = on_save
+        # Takes a typed code and returns an ``achievements.Redemption``.
+        self._on_redeem_code = on_redeem_code
         self.unlocked_accessories = set(unlocked_accessories or ())
         self._assets_root = Path(icon_path).parent if icon_path else Path(__file__).resolve().parent / "assets"
         self._on_check_for_updates = on_check_for_updates
@@ -1200,6 +1212,7 @@ class SettingsWindow:
         self._page_factories: dict[str, Callable[[], tk.Misc]] = {
             "Metrics": self._create_metrics_page,
             "Wardrobe": self._create_wardrobe_page,
+            "About": self._create_about_page,
         }
         self._build_mix_it_up_pill()
         self._refresh_usage_metrics()
@@ -1428,6 +1441,93 @@ class SettingsWindow:
         self._display_preview()
         return self.wardrobe
 
+    def _create_about_page(self) -> tk.Misc:
+        """A few words about Cat Type, its links, and a box for unlock codes."""
+        self.about_page = page = tk.Frame(self.page_host, background=self.BACKGROUND)
+        padx = self._scaled(self.ROW_PADX) - self.PANEL_SIDE_GAP
+        about = tk.Frame(self._section(page, ABOUT_SECTION), background=self.CARD)
+        about.pack(fill="x", padx=padx, pady=(8, 10))
+        tk.Label(
+            about, text=ABOUT_HEADING, font=self.fonts["section"], background=self.CARD,
+            foreground=self.INK, anchor="w", borderwidth=0, padx=0, pady=0,
+        ).pack(fill="x")
+        tk.Label(
+            about, text=f"Version {APP_VERSION}" + (" \u00b7 Beta" if IS_BETA_BUILD else ""),
+            font=self.fonts["small"], background=self.CARD, foreground=self.MUTED,
+            anchor="w", borderwidth=0, padx=0, pady=0,
+        ).pack(fill="x", pady=(2, 0))
+        wrapped = [tk.Label(
+            about, text=ABOUT_TEXT, font=self.fonts["body"], background=self.CARD,
+            foreground=self.INK, anchor="w", justify="left", borderwidth=0, padx=0, pady=0,
+        )]
+        wrapped[0].pack(fill="x", pady=(8, 0))
+        links = tk.Frame(about, background=self.CARD)
+        links.pack(fill="x", pady=(8, 0))
+        self.about_links: dict[str, RoundedAction] = {}
+        for label, url in ABOUT_LINKS:
+            link = self.about_links[label] = RoundedAction(
+                links, text=label, command=lambda url=url: webbrowser.open(url),
+                link=True, link_color=self.ACCENT_DARK, font=self.fonts["small"],
+                cursor=BUTTON_CURSOR, takefocus=True,
+            )
+            link.pack(side="left", padx=(0, 8))
+        if self._on_redeem_code is not None:
+            codes = tk.Frame(self._section(page, CODE_SECTION), background=self.CARD)
+            codes.pack(fill="x", padx=padx, pady=(8, 10))
+            wrapped.append(tk.Label(
+                codes, text=CODE_PROMPT, font=self.fonts["body"], background=self.CARD,
+                foreground=self.INK, anchor="w", justify="left", borderwidth=0, padx=0, pady=0,
+            ))
+            wrapped[-1].pack(fill="x")
+            row = tk.Frame(codes, background=self.CARD)
+            row.pack(fill="x", pady=(8, 0))
+            self.code_text = tk.StringVar(master=self.window, value="")
+            self.code_entry = tk.Entry(
+                row, textvariable=self.code_text, font=self.fonts["body"], width=18,
+                relief="flat", borderwidth=0, background=self.BACKGROUND,
+                foreground=self.INK, insertbackground=self.INK,
+                highlightthickness=2, highlightbackground=self.BORDER,
+                highlightcolor=self.FOCUS,
+            )
+            self.code_entry.pack(side="left", ipady=5, ipadx=6)
+            self.code_entry.bind("<Return>", self._redeem_code_from_key)
+            self.code_entry.bind("<KP_Enter>", self._redeem_code_from_key)
+            self.redeem_button = RoundedAction(
+                row, text=CODE_ACTION, command=self._redeem_code,
+                style=self.primary_button_style, cursor=BUTTON_CURSOR, takefocus=True,
+            )
+            self.redeem_button.pack(side="left", padx=(10, 0))
+            self.code_feedback = tk.StringVar(master=self.window, value="")
+            wrapped.append(tk.Label(
+                codes, textvariable=self.code_feedback, font=self.fonts["small"],
+                background=self.CARD, foreground=self.MUTED, anchor="w", justify="left",
+                borderwidth=0, padx=0, pady=0,
+            ))
+            wrapped[-1].pack(fill="x", pady=(6, 0))
+
+        def rewrap(event: tk.Event[tk.Misc]) -> None:
+            for label in wrapped:
+                label.configure(wraplength=max(120, event.width))
+
+        about.bind("<Configure>", rewrap, add="+")
+        return page
+
+    def _redeem_code_from_key(self, _event: tk.Event[tk.Misc]) -> str:
+        self._redeem_code()
+        return "break"
+
+    def _redeem_code(self) -> None:
+        """Hand the typed code to the app and say what it did."""
+        if self._on_redeem_code is None:
+            return
+        result = self._on_redeem_code(self.code_text.get())
+        status = getattr(result, "status", "unknown")
+        names = tuple(item.name for item in getattr(result, "items", ()))
+        self.code_feedback.set(code_message(status, names))
+        if status == "unlocked":
+            self.code_text.set("")
+        self._invalidate_scrollbar_reflow()
+
     def _ensure_page(self, label: str) -> tk.Misc:
         if label not in self._page_views:
             self._page_views[label] = self._page_factories[label]()
@@ -1591,7 +1691,7 @@ class SettingsWindow:
         self.preview_retry_button.pack(anchor="w")
         self._refresh_page_buttons()
 
-    PAGE_LABELS = ("Settings", "Metrics", "Wardrobe")
+    PAGE_LABELS = ("Settings", "Metrics", "Wardrobe", "About")
     RAIL_WIDTH = 176
     RAIL_PADDING = 12
     RAIL_STAGE_HEIGHT = 96

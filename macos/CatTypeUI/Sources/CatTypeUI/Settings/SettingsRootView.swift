@@ -46,6 +46,7 @@ struct SettingsRootView: View {
         "Settings": "gearshape",
         "Metrics": "chart.bar",
         "Wardrobe": "tshirt",
+        "About": "info.circle",
     ]
 
     private func step(_ offset: Int) -> KeyPress.Result {
@@ -62,6 +63,8 @@ struct SettingsRootView: View {
             MetricsPage(model: model)
         case "Wardrobe":
             WardrobePage(model: model)
+        case "About":
+            AboutPage(model: model)
         default:
             SettingsPage(model: model)
         }

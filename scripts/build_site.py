@@ -21,7 +21,7 @@ from cat_settings import CAT_VARIANTS  # noqa: E402
 from scripts.release_notes import RELEASE_LOG, entry_errors, version_key  # noqa: E402
 
 
-SHOWCASE_IDS = ("beanie", "frog-hat", "party-hat", "chef-hat", "superhero-cape", "dragon-wings")
+SHOWCASE_IDS = ("beanie", "frog-hat", "party-hat", "chef-hat", "balloon-bunch", "dragon-wings")
 EQUIPPED_ID = "beanie"
 # One pretend first-week user, oldest day first and today last. The Unlock
 # and Track bands both read from it so their numbers always agree.

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+  <title>Raincoat</title>
+  <desc>Editable bright yellow raincoat with a turned-down collar, a front placket and dark toggles, fitted to the cat's chest behind the typing paws.</desc>
+  <g id="raincoat" stroke="#4a3a12" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <g id="raincoat-coat" data-clip-to-body="true">
+      <path fill="#f7c937" d="M2 78 C24 81 42 81 60 81 C78 81 96 81 118 78 L118 119 L2 119 Z"/>
+      <path fill="none" stroke="#d9a81c" stroke-width="1.6" d="M18 96 Q24 92 30 96 M90 96 Q96 92 102 96"/>
+      <path fill="none" stroke="#4a3a12" stroke-width="1.6" d="M60 86 L60 120"/>
+    </g>
+    <path fill="#fadf73" d="M38 79 L59 82 L52 92 Q44 90 38 79 Z M82 79 L61 82 L68 92 Q76 90 82 79 Z"/>
+    <path fill="#3a3326" stroke-width="1.2" d="M55.5 88.5 L64.5 88.5 Q65.5 90.3 64.5 92 L55.5 92 Q54.5 90.3 55.5 88.5 Z"/>
+    <path fill="#3a3326" stroke-width="1.2" d="M55.5 95 L64.5 95 Q65.5 96.8 64.5 98.5 L55.5 98.5 Q54.5 96.8 55.5 95 Z"/>
+  </g>
+</svg>

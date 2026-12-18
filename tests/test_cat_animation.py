@@ -147,8 +147,8 @@ class ItemMotionTests(unittest.TestCase):
         d.appear(10.0)
         self.assertEqual(d.frame_state(10.3, "idle").motion, ())
 
-    def test_cape_flutters_only_while_typing_fast(self):
-        d = director({"back": "superhero-cape"})
+    def test_parasol_twirls_only_while_typing_fast(self):
+        d = director({"back": "paper-parasol"})
         d.appear(10.0)
         self.assertEqual(self.motion(d, 11.0, "tap-left"), 0)
         frames = [self.motion(d, 11.0 + i * 0.05, "excited") for i in range(8)]
@@ -500,8 +500,8 @@ class RunToCompletionTests(unittest.TestCase):
                 self.assertEqual(after.motion, (), "a burst starts with the wings at rest")
                 self.assertIn(before.motion, ((), (("back", 3),)), "after a finished beat")
 
-    def test_a_cape_finishes_its_flutter_and_a_glint_still_gets_its_turn(self):
-        d = director({"back": "royal-cape", "hat": "crown"})
+    def test_a_parasol_finishes_its_twirl_and_a_glint_still_gets_its_turn(self):
+        d = director({"back": "paper-parasol", "hat": "crown"})
         d.appear(10.0)
         states = typing(d, 10.3, 12.0, 0.06, pose="excited")
         flutters = runs(states, lambda s: dict(s.motion).get("back", 0))

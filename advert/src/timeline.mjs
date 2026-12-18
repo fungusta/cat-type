@@ -49,13 +49,13 @@ const CUSTOMISE_LOOKS = {
   dj: { cat: "ginger", outfit: { ears: "headphones", glasses: "heart-glasses" } },
   frog: { cat: "brown-tabby", outfit: { hat: "frog-hat" } },
   sailor: { cat: "black-white", outfit: { hat: "sailor-hat", neck: "bell-collar" } },
-  hero: { cat: "charcoal", outfit: { back: "superhero-cape", glasses: "aviator-goggles" } },
+  hero: { cat: "charcoal", outfit: { back: "balloon-bunch", glasses: "aviator-goggles" } },
   angler: { cat: "white", outfit: { hat: "fishing-hat", neck: "fish-necklace" } },
-  dapper: { cat: "gray", outfit: { neck: "tuxedo", glasses: "pixel-glasses" } },
-  laurel: { cat: "ginger", outfit: { hat: "laurel-wreath", neck: "suit-and-tie" } },
+  dapper: { cat: "gray", outfit: { body: "tuxedo", glasses: "pixel-glasses" } },
+  laurel: { cat: "ginger", outfit: { hat: "laurel-wreath", body: "suit-and-tie" } },
   partyStar: { cat: "brown-tabby", outfit: { hat: "party-hat", glasses: "star-glasses" } },
   golden: { cat: "charcoal", outfit: { back: "golden-wings", ears: "leaf-sprout" } },
-  royal: { cat: "gray", outfit: { hat: "crown", back: "royal-cape" } },
+  royal: { cat: "gray", outfit: { hat: "crown", back: "rainbow" } },
 };
 
 export const LOOKS = {

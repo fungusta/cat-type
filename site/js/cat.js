@@ -11,8 +11,8 @@ const PART_CLASSES = {
   "mouth-idle": "cat-mouth-idle",
   "mouth-excited": "cat-mouth-excited",
 };
-// Layer order matches the app: back, neck, glasses, hat, ears.
-const SLOT_ORDER = ["back", "neck", "glasses", "hat", "ears"];
+// Layer order matches the app: back, body, neck, glasses, hat, ears.
+const SLOT_ORDER = ["back", "body", "neck", "glasses", "hat", "ears"];
 
 const sources = new Map();
 
@@ -62,8 +62,8 @@ function addAccessory(root, accessory, slot) {
   }
   if (slot === "back") {
     root.insertBefore(layer, root.firstElementChild);
-  } else if (slot === "neck") {
-    // Neckwear sits behind the animated paws, as in the app.
+  } else if (slot === "body" || slot === "neck") {
+    // Outfits and neckwear sit behind the animated paws, as in the app.
     insertBeforePawLeft(root, layer);
     return;
   } else {

@@ -56,7 +56,8 @@ def scenes(bridge, root):
     from ui_image_cache import StageImageCache
 
     image_cache = StageImageCache(ASSETS_ROOT, Path(tempfile.mkdtemp()))
-    unlocked = {"ribbon-clip", "round-glasses", "bell-collar", "bow-tie", "beanie", "party-hat", "angel-wings"}
+    unlocked = {"ribbon-clip", "round-glasses", "bell-collar", "bow-tie", "beanie", "party-hat", "angel-wings",
+                "striped-tee", "cozy-sweater", "balloon-bunch"}
 
     def settings(page: str = "Settings", settings: AppSettings | None = None, **options):
         options.setdefault("unlocked_accessories", unlocked)
@@ -85,9 +86,19 @@ def scenes(bridge, root):
         "Metrics", AppSettings(metrics_view="columns")
     )
     yield "settings-wardrobe", lambda: settings(
-        "Wardrobe", AppSettings(cat_style="ginger", hat="beanie", glasses="round-glasses"),
+        "Wardrobe", AppSettings(cat_style="ginger", hat="beanie", glasses="round-glasses", body="striped-tee"),
         newly_unlocked=(ACCESSORY_BY_ID["party-hat"],),
     )
+
+    def about():
+        from achievements import Redemption
+
+        window = settings("About", on_redeem_code=lambda _code: Redemption(
+            "unlocked", (ACCESSORY_BY_ID["flower-crown"],)))
+        window._redeem_code("sample")
+        return window
+
+    yield "settings-about", about
 
 
 def main() -> None:

@@ -369,6 +369,10 @@ def nav_icon_image(kind: str, size: int, color: str = BUTTON_INK) -> Image.Image
             pen.arc((side * .4, side * .1, side * .6, side * .3), 180, 90, fill=color, width=stroke)
             pen.line(at(.5, .3, .5, .38, .08, .72, .92, .72, .5, .38), fill=color,
                      width=stroke, joint="curve")
+        elif kind == "about":  # an "i" in a circle
+            pen.ellipse((side * .08, side * .08, side * .92, side * .92), outline=color, width=stroke)
+            dot(.5, .3, .07)
+            pen.line(at(.5, .45, .5, .72), fill=color, width=stroke)
         else:
             raise ValueError(f"no navigation icon named {kind!r}")
         return image.resize((size, size), Image.Resampling.LANCZOS)

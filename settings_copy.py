@@ -6,6 +6,8 @@ wording stays the same on every platform.
 
 from __future__ import annotations
 
+from help_links import HELP_URL, PRIVACY_URL, RELEASE_NOTES_URL, SITE_URL
+
 
 CAT_STYLE_LABELS = {
     "Mix it up": "alternate",
@@ -58,3 +60,36 @@ PRIVACY_TEXT = (
     "text, app names, or window titles, and it never sends usage "
     "data."
 )
+
+# The About page: a few words about Cat Type, its links, and unlock codes.
+ABOUT_SECTION = "ABOUT"
+ABOUT_HEADING = "Cat Type"
+ABOUT_TEXT = (
+    "A small cat that keeps you company while you type. It notices that "
+    "you're typing, never what you type, and wanders off when you stop."
+)
+# (label, URL) for the About page's links, in order.
+ABOUT_LINKS = (
+    ("Website", SITE_URL),
+    ("Help", HELP_URL),
+    ("Privacy", PRIVACY_URL),
+    ("What's new", RELEASE_NOTES_URL),
+)
+CODE_SECTION = "UNLOCK CODES"
+CODE_PROMPT = "Got a code? Enter it to unlock a gift for the wardrobe."
+CODE_PLACEHOLDER = "Enter a code"
+CODE_ACTION = "Redeem"
+CODE_MESSAGES = {
+    "owned": "You already have everything from this code.",
+    "unknown": "That code didn't work. Check the spelling and try again.",
+    "empty": "Type a code first.",
+}
+
+
+def code_message(status: str, names: tuple[str, ...] = ()) -> str:
+    """What the About page says after a code is entered."""
+    if status == "unlocked" and names:
+        listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+        return f"Unlocked: {listed}. It's waiting in the Wardrobe." if len(names) == 1 else (
+            f"Unlocked: {listed}. They're waiting in the Wardrobe.")
+    return CODE_MESSAGES.get(status, CODE_MESSAGES["unknown"])

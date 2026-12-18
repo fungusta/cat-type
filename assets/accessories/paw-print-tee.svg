@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+  <title>Paw print tee</title>
+  <desc>Editable lavender tee with a white paw print on the front and a deeper lavender crew neck, fitted to the cat's chest behind the typing paws.</desc>
+  <g id="paw-print-tee" stroke="#3a2f5a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <g id="paw-print-tee-shirt" data-clip-to-body="true">
+      <path fill="#b8a6ea" d="M2 78 C24 81 42 81 60 81 C78 81 96 81 118 78 L118 119 L2 119 Z"/>
+      <path fill="none" stroke="#8a74cf" stroke-width="3.4" d="M2 79.5 C24 82.5 42 82.5 60 82.5 C78 82.5 96 82.5 118 79.5"/>
+    </g>
+    <g id="paw-print-tee-print" fill="#fffaf2" stroke="#3a2f5a" stroke-width="1.5" transform="translate(60 94) scale(0.92) translate(-60 -98)">
+      <path d="M60 94 Q66.5 94 67.5 100 Q68 104 64 104 Q61.5 103.2 60 103.2 Q58.5 103.2 56 104 Q52 104 52.5 100 Q53.5 94 60 94 Z"/>
+      <ellipse cx="52.5" cy="92" rx="2.3" ry="2.9"/>
+      <ellipse cx="57.6" cy="89" rx="2.3" ry="3"/>
+      <ellipse cx="62.4" cy="89" rx="2.3" ry="3"/>
+      <ellipse cx="67.5" cy="92" rx="2.3" ry="2.9"/>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+  <title>Holiday sweater</title>
+  <desc>Editable red knit holiday sweater with a green ribbed collar, a white zigzag band and a little tree with a gold star, fitted to the cat's chest behind the typing paws.</desc>
+  <g id="holiday-sweater" stroke="#4a1a1f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <g id="holiday-sweater-knit" data-clip-to-body="true">
+      <path fill="#c93a44" d="M2 78 C24 81 42 81 60 81 C78 81 96 81 118 78 L118 119 L2 119 Z"/>
+      <path fill="#2f8a5c" d="M2 78 C24 81 42 81 60 81 C78 81 96 81 118 78 L118 85 C96 88 78 88 60 88 C42 88 24 88 2 85 Z"/>
+      <path fill="none" stroke="#256f49" stroke-width="1.3" d="M14 80.5 L14 86 M24 81 L24 86.5 M34 81.5 L34 87 M86 81.5 L86 87 M96 81 L96 86.5 M106 80.5 L106 86"/>
+      <path fill="none" stroke="#fff6ee" stroke-width="2" d="M0 95 L5 91 L10 95 L15 91 L20 95 L25 91 L30 95 L35 91 L40 95 M80 95 L85 91 L90 95 L95 91 L100 95 L105 91 L110 95 L115 91 L120 95"/>
+      <circle cx="10" cy="101" r="1.4" fill="#fff6ee" stroke="none"/>
+      <circle cx="22" cy="101" r="1.4" fill="#fff6ee" stroke="none"/>
+      <circle cx="98" cy="101" r="1.4" fill="#fff6ee" stroke="none"/>
+      <circle cx="110" cy="101" r="1.4" fill="#fff6ee" stroke="none"/>
+      <path fill="#2f8a5c" stroke-width="1.6" d="M60 89 L67 98 L63.5 98 L69 105 L51 105 L56.5 98 L53 98 Z"/>
+      <path fill="#8a5a3c" stroke-width="1.2" d="M58 105 L62 105 L62 109 L58 109 Z"/>
+      <circle cx="57" cy="100" r="1.2" fill="#fff6ee" stroke="none"/>
+      <circle cx="63" cy="102.5" r="1.2" fill="#fff6ee" stroke="none"/>
+    </g>
+    <path fill="#f2c55c" stroke="#8a6a2c" stroke-width="1.2" d="M60 84.5 L61.3 87.3 L64.3 87.6 L62 89.6 L62.7 92.5 L60 91 L57.3 92.5 L58 89.6 L55.7 87.6 L58.7 87.3 Z"/>
+  </g>
+</svg>

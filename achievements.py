@@ -3,11 +3,25 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
 from cat_accessories import ACCESSORIES, ACCESSORY_BY_ID, Accessory, normalize_accessory
+from unlock_codes import items_for_code
 from usage_metrics import UsageMetrics
+
+
+@dataclass(frozen=True)
+class Redemption:
+    """What entering an unlock code did.
+
+    ``status`` is "unlocked" (``items`` are new), "owned" (every item the
+    code gives was already unlocked), "unknown" (not a code) or "empty".
+    """
+
+    status: str
+    items: tuple[Accessory, ...] = ()
 
 
 def progress(item: Accessory, metrics: UsageMetrics, *, beta_eligible: bool = False) -> int:
@@ -25,6 +39,9 @@ def progress(item: Accessory, metrics: UsageMetrics, *, beta_eligible: bool = Fa
         count = max(((later - earlier).days - 1 for earlier, later in zip(days, days[1:])), default=0)
     elif item.metric == "beta":
         count = int(beta_eligible)
+    elif item.metric == "code":
+        # Only redeeming a code unlocks these; activity never does.
+        count = 0
     else:
         raise ValueError(f"Unknown achievement metric: {item.metric}")
     return min(item.target, max(0, count))
@@ -45,6 +62,8 @@ def requirement(item: Accessory) -> str:
         return f"Return after {item.target} full inactive days"
     if item.metric == "beta":
         return "Run a designated beta build"
+    if item.metric == "code":
+        return "Redeem an unlock code"
     raise ValueError(f"Unknown achievement metric: {item.metric}")
 
 
@@ -136,6 +155,22 @@ class AchievementTracker:
         else:
             value = progress(item, metrics, beta_eligible=self.beta_eligible)
         return min(item.target, max(0, value))
+
+    def redeem(self, code: object) -> Redemption:
+        """Unlock the items ``code`` gives, and save them at once."""
+        if not isinstance(code, str) or not code.strip():
+            return Redemption("empty")
+        items = tuple(ACCESSORY_BY_ID[item_id] for item_id in items_for_code(code)
+                      if item_id in ACCESSORY_BY_ID)
+        if not items:
+            return Redemption("unknown")
+        fresh = tuple(item for item in items if item.id not in self.unlocked)
+        if not fresh:
+            return Redemption("owned", items)
+        self.unlocked.update(item.id for item in fresh)
+        self._dirty = True
+        self.flush()
+        return Redemption("unlocked", fresh)
 
     def flush(self) -> bool:
         if self._dirty:

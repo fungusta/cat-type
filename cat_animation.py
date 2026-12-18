@@ -73,14 +73,14 @@ ITEM_MOTIONS: dict[str, MotionSpec] = {
     "angel-wings": MotionSpec("flap", 4),
     "golden-wings": MotionSpec("flap", 4),
     "butterfly-wings": MotionSpec("flap", 4),
-    "superhero-cape": MotionSpec("flutter", 3),
-    "royal-cape": MotionSpec("flutter", 3),
-    "adventure-cape": MotionSpec("flutter", 3),
+    # The parasol twirls while typing is fast.
+    "paper-parasol": MotionSpec("flutter", 3),
     # Swing frames: 1 big left, 2 small left, 3 big right, 4 small right.
     "bell-collar": MotionSpec("swing", 5),
     "leaf-sprout": MotionSpec("swing", 5),
     "daisy-clip": MotionSpec("swing", 5),
     "sunflower-clip": MotionSpec("swing", 5),
+    "balloon-bunch": MotionSpec("swing", 5),
     "fishing-rod": MotionSpec("bob", 2),
     "frog-hat": MotionSpec("echo-blink", 2),
 }

@@ -218,6 +218,7 @@ from cat_settings import AppSettings  # noqa: E402
 from macos_ui_windows import MacSettingsWindow, settings_payload, update_action  # noqa: E402
 from settings_copy import ROWS, SECTIONS  # noqa: E402
 from usage_metrics import UsageMetrics  # noqa: E402
+from app_version import APP_VERSION  # noqa: E402
 
 
 class UpdateActionTests(unittest.TestCase):
@@ -448,6 +449,77 @@ class MacSettingsWindowTests(unittest.TestCase):
         window.show()
         self.assertEqual(self.bridge.updates, [])
         self.assertEqual(self.bridge.shown, [])
+
+
+class MacAboutPageTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.bridge = FakeBridge()
+
+    def window(self, **options) -> MacSettingsWindow:
+        return MacSettingsWindow(self.bridge, AppSettings(), Mock(), **options)
+
+    def test_about_is_a_page_with_its_words_and_links(self) -> None:
+        self.window(on_redeem_code=Mock())
+        payload = self.bridge.opened[0][1]
+        self.assertEqual(payload["pages"], ["Settings", "Metrics", "Wardrobe", "About"])
+        about = payload["about_page"]
+        self.assertEqual(about["heading"], "Cat Type")
+        self.assertIn(APP_VERSION, about["version"])
+        self.assertTrue(all(link["url"].startswith("https://") for link in about["links"]))
+        self.assertTrue(about["codes_enabled"])
+
+    def test_codes_are_offered_only_when_the_app_can_redeem_them(self) -> None:
+        self.window()
+        self.assertFalse(self.bridge.opened[0][1]["about_page"]["codes_enabled"])
+        self.bridge.deliver({"event": "redeem-code", "code": "ANYTHING"})
+        self.assertEqual(self.bridge.updates, [])
+
+    def test_redeeming_reports_what_the_code_did(self) -> None:
+        from achievements import Redemption
+        from cat_accessories import ACCESSORY_BY_ID
+
+        redeem = Mock(return_value=Redemption("unlocked", (ACCESSORY_BY_ID["monocle"],)))
+        self.window(on_redeem_code=redeem)
+        self.bridge.deliver({"event": "redeem-code", "code": "  some code "})
+        redeem.assert_called_once_with("  some code ")
+        self.assertEqual(self.bridge.updates[-1][1]["code_result"], {
+            "status": "unlocked", "message": "Unlocked: Monocle. It's waiting in the Wardrobe.",
+        })
+        redeem.return_value = Redemption("unknown")
+        self.bridge.deliver({"event": "redeem-code", "code": "nope"})
+        self.assertEqual(self.bridge.updates[-1][1]["code_result"]["status"], "unknown")
+        self.bridge.deliver({"event": "redeem-code", "code": 42})
+        self.assertEqual(redeem.call_count, 2)
+
+    def test_the_page_can_be_shown_by_name(self) -> None:
+        window = self.window()
+        window.show_page("About")
+        self.assertEqual(self.bridge.updates[-1][1], {"page": "About"})
+
+
+class RedeemFromAppTests(unittest.TestCase):
+    def test_a_redeemed_gift_reaches_the_open_wardrobe(self) -> None:
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch as patch_
+        import unlock_codes
+        from achievements import AchievementStore, AchievementTracker
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        app = CatTypeApp.__new__(CatTypeApp)
+        app.achievement_tracker = AchievementTracker(
+            AchievementStore(Path(directory.name) / "achievements.json"), UsageMetrics())
+        app._settings_window = Mock()
+        app._settings_window.exists.return_value = True
+        with patch_.dict(unlock_codes.CODES, {unlock_codes.code_hash("MEWMEW"): ("monocle",)}):
+            result = app.redeem_unlock_code("mew-mew")
+            self.assertEqual(result.status, "unlocked")
+            app._settings_window.update_unlocks.assert_called_once_with(
+                app.achievement_tracker.unlocked, result.items)
+            app._settings_window.update_unlocks.reset_mock()
+            self.assertEqual(app.redeem_unlock_code("mewmew").status, "owned")
+            app._settings_window.update_unlocks.assert_not_called()
 
 
 class SwiftUIBridgeSelectionTests(unittest.TestCase):

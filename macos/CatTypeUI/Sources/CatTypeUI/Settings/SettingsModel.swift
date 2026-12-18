@@ -1,7 +1,7 @@
 import Observation
 import SwiftUI
 
-/// The Settings window (Settings, Metrics, Wardrobe pages).
+/// The Settings window (Settings, Metrics, Wardrobe and About pages).
 ///
 /// Python owns the saved settings and every word. Applying Python's payload
 /// never reports anything back; only the person's own edits send
@@ -66,6 +66,12 @@ final class SettingsModel: HostedWindowModel {
     var wardrobeSlots: [WardrobeSlot] = []
     var focusItem: String?
     var chart = MetricsChartData()
+    var about = AboutData()
+    /// The unlock code being typed on the About page.
+    var codeText = ""
+    /// What the last code did, from Python, and its status ("unlocked", ...).
+    var codeFeedback = ""
+    var codeStatus = ""
     /// The highlighted chart point, from hovering or the arrow keys.
     var chartSelection: Int?
 
@@ -147,6 +153,12 @@ final class SettingsModel: HostedWindowModel {
             if let selected = chartSelection, selected >= chart.points.count { chartSelection = nil }
         }
         if let value = patch["wardrobe"] { applyWardrobe(value) }
+        if let value = patch["about_page"] { about = AboutData(value) }
+        if let value = patch["code_result"] {
+            codeFeedback = value["message"]?.stringValue ?? ""
+            codeStatus = value["status"]?.stringValue ?? ""
+            if codeStatus == "unlocked" { codeText = "" }
+        }
     }
 
     private static func options(_ items: [JSONValue]) -> [Option] {
@@ -218,6 +230,7 @@ final class SettingsModel: HostedWindowModel {
     func checkForUpdates() { emit(UIEvent("check-updates")) }
     func openReleaseNotes() { emit(UIEvent("open-release-page")) }
     func requestInputMonitoring() { emit(UIEvent("request-input-monitoring")) }
+    func redeemCode() { emit(UIEvent("redeem-code", ["code": .string(codeText)])) }
 
     // MARK: Window
 
