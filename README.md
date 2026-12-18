@@ -141,12 +141,13 @@ The feature uses existing aggregate counts and does not collect typed text.
 Cat Type checks for updates only when you ask. It never goes online on its
 own: nothing is checked at startup, on a timer, or while it runs. To look for
 a newer stable release, press the **Check for updates** link at the bottom of
-Settings. Packaged Windows, macOS, and Linux builds then ask the GitHub
+Settings, or choose **Check for Updates** in the tray menu (the menu bar on
+macOS). Packaged Windows, macOS, and Linux builds then ask the GitHub
 releases page (`github.com/fungusta/cat-type/releases/latest`) which release
 is the latest. Checks never open a window.
 
 When a newer release exists, that link becomes **Update to X** and the tray
-menu gains **Update to Cat Type X**. Choosing it downloads, verifies and
+menu item becomes **Update to Cat Type X**. Choosing it downloads, verifies and
 prepares the update in the background while Cat Type keeps running; the link
 shows progress. When it is ready, a notification says so and the link becomes
 **Restart to update**. Choosing it quits Cat Type, installs

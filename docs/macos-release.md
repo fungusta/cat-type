@@ -71,10 +71,10 @@ updater, check on a real Mac:
    with Input Monitoring still granted and settings and achievements intact.
 4. Quit and reopen the first test build and leave it running for a few minutes
    while typing in another app; confirm it makes no network connection
-   (`nettop -p "Cat Type"` stays empty) and the tray menu shows no update item.
-   Then press **Check for updates** in Settings, close Settings and keep typing
-   in another app; confirm no window appears or takes focus, and the tray menu
-   offers **Update to Cat Type 1.0.62**.
+   (`nettop -p "Cat Type"` stays empty) and the menu bar item still reads
+   **Check for Updates**. Then choose **Check for Updates** in the menu bar and
+   keep typing in another app; confirm no window appears or takes focus, and
+   the menu bar offers **Update to Cat Type 1.0.62**.
 5. Repeat from `~/Applications/Cat Type 2.app`, and confirm that running from
    the mounted DMG shows the "Move Cat Type to Applications" message.
 
