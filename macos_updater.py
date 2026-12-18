@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import plistlib
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -124,6 +125,29 @@ class PreparedMacUpdate:
     staging_dir: Path
 
 
+def _owner_can_write(path: Path) -> bool:
+    """Whether the file permissions let this user change ``path``.
+
+    Not ``os.access``: on macOS 13 and later App Management makes it answer
+    "no" for app bundles in most processes, even the owner's. macOS lets an
+    app signed by the same team replace its own bundle, so that answer would
+    wrongly turn self-updates off. A bundle owned by another user (such as
+    root) still can't be replaced, and this catches that.
+    """
+    try:
+        info = os.stat(path)
+    except OSError:
+        return False
+    user = os.geteuid()
+    if user == 0:
+        return True
+    if info.st_uid == user:
+        return bool(info.st_mode & stat.S_IWUSR)
+    if info.st_gid == os.getegid() or info.st_gid in os.getgroups():
+        return bool(info.st_mode & stat.S_IWGRP)
+    return bool(info.st_mode & stat.S_IWOTH)
+
+
 class MacBundleInstaller:
     """Stage and hand off atomic updates of a writable macOS app bundle."""
 
@@ -183,7 +207,7 @@ class MacBundleInstaller:
             raise RuntimeError(PROTECTED_STATUS) from error
         if read_only:
             raise RuntimeError(MOVE_TO_APPLICATIONS_STATUS)
-        if not self._parent_is_writable(parent) or not os.access(bundle, os.W_OK):
+        if not self._parent_is_writable(parent) or not _owner_can_write(bundle):
             raise RuntimeError(PROTECTED_STATUS)
         if not self._helper.is_file() or not os.access(self._helper, os.X_OK):
             raise RuntimeError(NO_HELPER_STATUS)

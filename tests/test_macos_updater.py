@@ -199,6 +199,36 @@ class MacCapabilityTests(MacInstallerTestCase):
                 self.assertIn(expected, availability.status)
                 self.assertIn(RELEASES_URL, availability.status)
 
+    def test_app_management_answer_from_access_does_not_block_updates(
+        self,
+    ) -> None:
+        # macOS App Management makes access(W_OK) on an app bundle answer
+        # "no" for most processes, even to the bundle's owner. Cat Type is
+        # signed by the same team as the bundle it replaces, which macOS
+        # allows, so that answer must not stop an update.
+        real_access = os.access
+
+        def app_management_access(path: object, mode: int, **kwargs: object) -> bool:
+            if mode & os.W_OK and Path(path).resolve() == self.installed.resolve():
+                return False
+            return real_access(path, mode, **kwargs)
+
+        with patch("macos_updater.os.access", side_effect=app_management_access):
+            availability = self.installer().availability()
+
+        self.assertTrue(availability.can_install)
+
+    def test_app_that_is_read_only_to_this_user_cannot_update_itself(
+        self,
+    ) -> None:
+        self.installed.chmod(0o555)
+        self.addCleanup(self.installed.chmod, 0o755)
+
+        availability = self.installer().availability()
+
+        self.assertFalse(availability.can_install)
+        self.assertIn("can't update itself in this location", availability.status)
+
     def test_capability_probe_leaves_no_files_behind(self) -> None:
         before = set(self.parent.iterdir())
 
