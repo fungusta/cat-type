@@ -83,16 +83,20 @@ class KeyboardClassificationTests(unittest.TestCase):
             (FakePortableKey(name="media_volume_up"), "alternate"),
         )
 
-        for key, expected in cases:
-            with self.subTest(key=vars(key)):
-                self.assertEqual(classify_portable_key(key), expected)
+        with patch("cat_type.IS_MACOS", False):
+            for key, expected in cases:
+                with self.subTest(key=vars(key)):
+                    self.assertEqual(classify_portable_key(key), expected)
 
     def test_enter_and_backspace_are_gestures_not_key_names(self) -> None:
         self.assertEqual(classify_windows_key(0x0D), "stomp")
         self.assertEqual(classify_windows_key(0x08), "erase")
         self.assertEqual(classify_portable_key(FakePortableKey(name="enter")), "stomp")
-        self.assertEqual(classify_portable_key(FakePortableKey(char="\r")), "stomp")
         self.assertEqual(classify_portable_key(FakePortableKey(name="backspace")), "erase")
+        with patch("cat_type.IS_MACOS", False):
+            self.assertEqual(
+                classify_portable_key(FakePortableKey(char="\r")), "stomp"
+            )
 
     def test_gestures_map_onto_existing_poses(self) -> None:
         state = AnimationState()
@@ -102,10 +106,11 @@ class KeyboardClassificationTests(unittest.TestCase):
         self.assertEqual(state.frame_name(2.01), "tap-right")
 
     def test_shifted_semicolon_stays_on_the_right(self) -> None:
-        self.assertEqual(
-            classify_portable_key(FakePortableKey(char=":")),
-            "right",
-        )
+        with patch("cat_type.IS_MACOS", False):
+            self.assertEqual(
+                classify_portable_key(FakePortableKey(char=":")),
+                "right",
+            )
 
     def test_macos_keypad_metadata_takes_precedence_over_characters(self) -> None:
         keypad_keys = {
@@ -136,6 +141,83 @@ class KeyboardClassificationTests(unittest.TestCase):
                         classify_portable_key(FakePortableKey(char=char, vk=vk)),
                         "right",
                     )
+
+    def test_macos_paws_follow_key_position_on_the_keyboard(self) -> None:
+        left = {
+            "`": 0x32, "1": 0x12, "2": 0x13, "3": 0x14, "4": 0x15, "5": 0x17,
+            "q": 0x0C, "w": 0x0D, "e": 0x0E, "r": 0x0F, "t": 0x11,
+            "a": 0x00, "s": 0x01, "d": 0x02, "f": 0x03, "g": 0x05,
+            "z": 0x06, "x": 0x07, "c": 0x08, "v": 0x09, "b": 0x0B,
+            "ISO section": 0x0A,
+        }
+        right = {
+            "6": 0x16, "7": 0x1A, "8": 0x1C, "9": 0x19, "0": 0x1D,
+            "-": 0x1B, "=": 0x18,
+            "y": 0x10, "u": 0x20, "i": 0x22, "o": 0x1F, "p": 0x23,
+            "[": 0x21, "]": 0x1E, "\\": 0x2A,
+            "h": 0x04, "j": 0x26, "k": 0x28, "l": 0x25, ";": 0x29, "'": 0x27,
+            "n": 0x2D, "m": 0x2E, ",": 0x2B, ".": 0x2F, "/": 0x2C,
+            "JIS yen": 0x5D, "JIS underscore": 0x5E,
+        }
+
+        with patch("cat_type.IS_MACOS", True):
+            for paw, keys in (("left", left), ("right", right)):
+                for label, vk in keys.items():
+                    with self.subTest(key=label):
+                        self.assertEqual(
+                            classify_portable_key(FakePortableKey(vk=vk)), paw
+                        )
+
+    def test_macos_paws_never_read_the_typed_character(self) -> None:
+        class CharacterlessKey:
+            def __init__(self, vk: int) -> None:
+                self.vk = vk
+                self.name = None
+
+            @property
+            def char(self) -> str:
+                raise AssertionError("the typed character was read")
+
+        with patch("cat_type.IS_MACOS", True):
+            # Y position, whatever character the layout would make of it.
+            self.assertEqual(classify_portable_key(CharacterlessKey(0x10)), "right")
+            self.assertEqual(classify_portable_key(CharacterlessKey(0x0C)), "left")
+            self.assertEqual(
+                classify_portable_key(CharacterlessKey(0x53)), "right"
+            )  # keypad 1
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS-only listener")
+    def test_macos_listener_hands_over_key_positions_without_characters(
+        self,
+    ) -> None:
+        import Quartz
+        from pynput import keyboard
+        from pynput.keyboard import _darwin
+
+        listener_type = KeyboardMonitor._portable_listener_type(keyboard.Listener)
+        self.assertIsNot(listener_type, keyboard.Listener)
+        listener = listener_type.__new__(listener_type)
+
+        def no_characters(*_args: object) -> object:
+            raise AssertionError("pynput was asked for the typed character")
+
+        cases = (
+            (0x0C, None),  # Q position
+            (0x10, None),  # Y position
+            (0x31, keyboard.Key.space),
+            (0x24, keyboard.Key.enter),
+            (0x33, keyboard.Key.backspace),
+        )
+        with patch.object(_darwin, "CGEventKeyboardGetUnicodeString", no_characters):
+            for vk, special in cases:
+                with self.subTest(vk=vk):
+                    event = Quartz.CGEventCreateKeyboardEvent(None, vk, True)
+                    key = listener._event_to_key(event)
+                    if special is not None:
+                        self.assertIs(key, special)
+                    else:
+                        self.assertEqual(key.vk, vk)
+                        self.assertIsNone(key.char)
 
     def test_macos_top_row_digits_keep_the_qwerty_split(self) -> None:
         with patch("cat_type.IS_MACOS", True):
@@ -280,25 +362,25 @@ class KeyboardMonitorEventTests(unittest.TestCase):
                 key = listener._event_to_key(display, event)
                 self.assertEqual(classify_portable_key(key), expected)
 
-    def test_alt_gr_counts_as_alt_for_ctrl_alt_q_quit(self) -> None:
+    def test_ctrl_alt_q_is_ordinary_typing_not_quit(self) -> None:
         from pynput import keyboard
 
         events: queue.SimpleQueue[AppEvent] = queue.SimpleQueue()
         monitor = KeyboardMonitor(events)
 
         class PlaybackListener:
-            def __init__(self, on_press: object, on_release: object) -> None:
+            def __init__(self, on_press: object) -> None:
                 self.on_press = on_press
-                self.on_release = on_release
 
             def run(self) -> None:
                 self.on_press(keyboard.Key.ctrl)
                 self.on_press(keyboard.Key.alt_gr)
                 self.on_press(keyboard.KeyCode.from_char("q"))
-                self.on_release(keyboard.Key.alt_gr)
-                self.on_release(keyboard.Key.ctrl)
 
-        with patch.object(keyboard, "Listener", PlaybackListener):
+        with (
+            patch.object(keyboard, "Listener", PlaybackListener),
+            patch("cat_type.IS_MACOS", False),
+        ):
             monitor._run_portable()
 
         emitted = []
@@ -307,7 +389,7 @@ class KeyboardMonitorEventTests(unittest.TestCase):
             emitted.append((event.kind, event.paw))
         self.assertEqual(
             emitted,
-            [("key", "left"), ("key", "right"), ("quit", None)],
+            [("key", "left"), ("key", "right"), ("key", "left")],
         )
 
 
