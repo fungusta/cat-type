@@ -45,6 +45,16 @@ final class MetricsModelTests: XCTestCase {
         XCTAssertFalse(chart.isEmpty)
     }
 
+    func testYAxisLeavesRoomAboveTheBusiestPointForTheCallout() throws {
+        let chart = try model(metrics(values: [3, 0, 20, 9])).chart
+        XCTAssertEqual(chart.yDomainTop, 27, accuracy: 0.001)
+    }
+
+    func testYAxisOfAnEmptyChartIsNotDegenerate() throws {
+        let chart = try model(metrics(values: [0, 0, 0])).chart
+        XCTAssertEqual(chart.yDomainTop, 1)
+    }
+
     func testNextDisabledWhenCannotGoNext() throws {
         let model = try model(metrics(canGoNext: false))
         XCTAssertFalse(model.chart.canGoNext)

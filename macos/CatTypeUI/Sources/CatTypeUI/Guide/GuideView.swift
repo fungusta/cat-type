@@ -33,9 +33,7 @@ struct GuideView: View {
                         .keyboardShortcut(.cancelAction)
                 }
                 Button(model.primaryLabel) { model.primary() }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.butter)
-                    .foregroundStyle(Theme.butterInk)
+                    .buttonStyle(ButterButtonStyle())
                     .keyboardShortcut(.defaultAction)
             }
         }

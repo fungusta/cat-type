@@ -15,6 +15,35 @@ enum Theme {
     static let butterInk = Color(red: 0x30 / 255, green: 0x2A / 255, blue: 0x33 / 255)
 }
 
+/// The one prominent button: Butter Sun with dark ink text.
+///
+/// `.borderedProminent` draws its label white in a real window whatever the
+/// foreground style says, and white on Butter Sun is unreadable, so the fill
+/// is drawn here. It stays Butter Sun when the window is in the background,
+/// like the other Butter Sun marks.
+struct ButterButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.medium))
+            .foregroundStyle(Theme.butterInk)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 20)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Theme.butter)
+                    .brightness(configuration.isPressed ? -0.08 : 0)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Theme.butterInk.opacity(0.12))
+            )
+            .opacity(isEnabled ? 1 : 0.5)
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
 struct PayloadError: Error, CustomStringConvertible {
     let description: String
     init(_ description: String) { self.description = description }

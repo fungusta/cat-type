@@ -30,6 +30,13 @@ struct MetricsPage: View {
 
     private var toolbar: some View {
         HStack(spacing: 12) {
+            segmentedControls
+            periodControls
+        }
+    }
+
+    private var segmentedControls: some View {
+        HStack(spacing: 12) {
             Picker("Range", selection: Binding(get: { chart.rangeDays }, set: { model.selectRange($0) })) {
                 Text("1d").tag(1)
                 Text("7d").tag(7)
@@ -46,7 +53,14 @@ struct MetricsPage: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
+        }
+        // A tinted segment draws its label white, unreadable on Butter Sun;
+        // untinted segments use the system's raised selected segment.
+        .tint(nil)
+    }
 
+    private var periodControls: some View {
+        HStack(spacing: 12) {
             Spacer(minLength: 8)
 
             Button { model.previousPeriod() } label: { Image(systemName: "chevron.left") }
@@ -115,7 +129,7 @@ private struct ActivityChart: View {
             }
         }
         .chartXScale(domain: -0.5...(Double(max(chart.points.count, 1)) - 0.5))
-        .chartYScale(domain: 0...max(1, Double(chart.maxValue) * 1.15))
+        .chartYScale(domain: 0...chart.yDomainTop)
         .chartXAxis {
             AxisMarks(values: chart.points.filter { $0.label != nil }.map(\.id)) { value in
                 AxisGridLine()
@@ -192,7 +206,7 @@ private struct ActivityChart: View {
             .foregroundStyle(.secondary.opacity(0.5))
             .annotation(
                 position: .top, spacing: 4,
-                overflowResolution: .init(x: .fit(to: .chart), y: .disabled)
+                overflowResolution: .init(x: .fit(to: .plot), y: .fit(to: .chart))
             ) {
                 Text(chart.inspectionText(at: index))
                     .font(.caption)

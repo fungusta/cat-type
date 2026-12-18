@@ -28,6 +28,9 @@ struct MetricsChartData: Equatable {
 
     var isEmpty: Bool { points.allSatisfy { $0.value == 0 } }
     var maxValue: Int { points.map(\.value).max() ?? 0 }
+    /// Top of the y axis: 35% above the busiest point, leaving a band at the
+    /// top of the plot for the selection callout so it never covers the line.
+    var yDomainTop: Double { max(1, Double(maxValue) * 1.35) }
 
     /// The current hour or day is still filling up: the last point of a
     /// period that ends today (the Tk chart's `partial_index`).

@@ -37,10 +37,18 @@ struct CatStageView: View {
             }
             .padding(8)
             if model.page == "Wardrobe" {
-                Button { model.mixItUp() } label: { Image(systemName: "shuffle") }
-                    .buttonStyle(.borderless)
-                    .padding(6)
-                    .background(.regularMaterial, in: Circle())
+                Button { model.mixItUp() } label: {
+                    // Drawn by hand: a tinted borderless icon is Butter Sun
+                    // on a Butter Sun stage, which nobody can see.
+                    Image(systemName: "shuffle")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.butterInk)
+                        .frame(width: 24, height: 24)
+                        .background(Color.white.opacity(0.85), in: Circle())
+                        .overlay(Circle().strokeBorder(Theme.butterInk.opacity(0.15)))
+                        .contentShape(Circle())
+                }
+                    .buttonStyle(.plain)
                     .padding(6)
                     .help("Mix it up")
                     .accessibilityLabel("Mix it up")
