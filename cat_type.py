@@ -15,7 +15,6 @@ import tkinter as tk
 import webbrowser
 from collections import deque
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
 from pathlib import Path
 from tkinter import messagebox
 from typing import TYPE_CHECKING, Callable, Literal, Protocol
@@ -1522,11 +1521,7 @@ class ControllerUpdateService(Protocol):
 
 
 class ControllerUpdateState(Protocol):
-    """Successful-check schedule state used by the update worker."""
-
-    def is_due(self, now: datetime) -> bool: ...
-
-    def record_success(self, now: datetime) -> None: ...
+    """Remembers an install across the restart that applies it."""
 
     def record_install_attempt(self, version: str) -> None: ...
 
@@ -1663,7 +1658,6 @@ class CatTypeApp:
     TRANSPARENT_COLOR = "#00ff01"
     MAX_CONTINUITY_SNAPSHOT_AGE_SECONDS = 0.25
     USAGE_FLUSH_INTERVAL_MS = 30_000
-    UPDATE_RECHECK_INTERVAL_MS = 3_600_000
     SECURE_INPUT_POLL_MS = 2_000
     KEY_SOUND_MAX_WAIT_SECONDS = 0.25
 
@@ -1680,7 +1674,6 @@ class CatTypeApp:
         platform_name: str = sys.platform,
         machine: str | None = None,
         frozen: bool | None = None,
-        now: Callable[[], datetime] | None = None,
         shutdown_signal: ControllerShutdownSignal | None = None,
         usage_tracker: UsageTracker | None = None,
         requires_input_monitoring: bool | None = None,
@@ -1802,7 +1795,6 @@ class CatTypeApp:
             platform_name=platform_name,
             machine=machine or runtime_platform.machine(),
             frozen=is_frozen,
-            now=now or (lambda: datetime.now(timezone.utc)),
         )
 
         self.root = _create_tk_root()
@@ -1884,7 +1876,6 @@ class CatTypeApp:
         platform_name: str,
         machine: str,
         frozen: bool,
-        now: Callable[[], datetime],
         before_handoff: Callable[[UpdateHandoffStage], None] | None = None,
     ) -> None:
         self.update_events: queue.SimpleQueue[UpdateEvent] = queue.SimpleQueue()
@@ -1896,7 +1887,6 @@ class CatTypeApp:
         self._platform_name = platform_name
         self._machine = machine
         self._frozen = frozen
-        self._update_now = now
         self._before_update_handoff = before_handoff or (lambda _stage: None)
         self._update_worker: object | None = None
         self._update_worker_active = False
@@ -1936,28 +1926,21 @@ class CatTypeApp:
             self._update_worker = None
             return True
 
-    def check_for_updates(self, manual: bool = False) -> None:
+    def check_for_updates(self) -> None:
+        """Look for a newer release. Only the person using Cat Type starts this.
+
+        Cat Type never goes online on its own: no check runs at startup or on
+        a timer, only when Check for updates is pressed.
+        """
         if self.update_ui_state.phase in {"downloading", "ready"}:
             # Update was already chosen; a newer release can wait.
             return
-        if not manual:
-            if not (
-                self._platform_name == "darwin"
-                or self._platform_name == "win32"
-                or self._platform_name.startswith("linux")
-            ):
-                return
-            # The hourly timer must stay silent until a check is due: no
-            # status churn and no installer capability probes.
-            if self._frozen and not self._update_state.is_due(self._update_now()):
-                return
 
         operation_id = self._begin_update_operation()
         if operation_id is None:
-            if manual:
-                with self._update_lifecycle_lock:
-                    if not self._shutting_down:
-                        self._pending_manual_update_check = True
+            with self._update_lifecycle_lock:
+                if not self._shutting_down:
+                    self._pending_manual_update_check = True
             return
         quiet = self.update_ui_state.phase == "available"
         self._quiet_check_operation_id = operation_id if quiet else None
@@ -1981,17 +1964,10 @@ class CatTypeApp:
                         )
                     )
                     return
-                if not manual and not self._update_state.is_due(
-                    self._update_now()
-                ):
-                    self.update_events.put(UpdateEvent(operation_id, "not-due"))
-                    return
                 update = self._update_service.check(
                     self._platform_name,
                     self._machine,
                 )
-                checked_at = self._update_now()
-                self._update_state.record_success(checked_at)
                 if update is not None and not availability.can_install:
                     self.update_events.put(
                         UpdateEvent(
@@ -2009,7 +1985,6 @@ class CatTypeApp:
                         operation_id,
                         "check-result",
                         update=update,
-                        manual=manual,
                     )
                 )
             except Exception as error:
@@ -2026,23 +2001,11 @@ class CatTypeApp:
             "update-check",
         )
 
-    def _schedule_periodic_update_check(self) -> None:
-        """Run an automatic check and re-arm; is_due limits it to once a day."""
-        if self._shutting_down:
-            return
-        self.check_for_updates()
-        if self._shutting_down:
-            return
-        self.root.after(
-            self.UPDATE_RECHECK_INTERVAL_MS,
-            self._schedule_periodic_update_check,
-        )
-
     def primary_update_action(self) -> None:
         """The Settings button and tray item: check, Update or Restart."""
         phase = self.update_ui_state.phase
         if phase == "idle":
-            self.check_for_updates(manual=True)
+            self.check_for_updates()
         elif phase == "available":
             self.download_update()
         elif phase == "ready":
@@ -2119,7 +2082,7 @@ class CatTypeApp:
             if self._shutting_down or not self._pending_manual_update_check:
                 return
             self._pending_manual_update_check = False
-        self.check_for_updates(manual=True)
+        self.check_for_updates()
 
     def _set_update_ui(self, state: UpdateUiState) -> None:
         previous = self.update_ui_state
@@ -2192,7 +2155,6 @@ class CatTypeApp:
             return
 
         terminal = event.kind in {
-            "not-due",
             "unavailable",
             "error",
             "cancelled",
@@ -2218,10 +2180,6 @@ class CatTypeApp:
                 )
             ):
                 self._offer_update(event.update)
-            return
-        if event.kind == "not-due":
-            self._set_update_ui(UpdateUiState("idle", "Ready to check for updates."))
-            self._replay_pending_manual_update_check()
             return
         if event.kind == "unavailable":
             self._clear_pending_manual_update_check()
@@ -2447,12 +2405,9 @@ class CatTypeApp:
         if platform_name in {"darwin", "win32"} or platform_name.startswith(
             "linux"
         ):
+            # Reads a local file only. Update checks never start here: Cat
+            # Type goes online only when Check for updates is pressed.
             self._report_failed_update_install()
-            self.root.after(2000, self.check_for_updates)
-            self.root.after(
-                self.UPDATE_RECHECK_INTERVAL_MS,
-                self._schedule_periodic_update_check,
-            )
         if getattr(self, "_requires_input_monitoring", False) and platform_name == "darwin":
             self.root.after(self.SECURE_INPUT_POLL_MS, self._poll_secure_input)
         if self._input_monitoring_missing():
