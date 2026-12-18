@@ -12,7 +12,7 @@ from typing import Callable, Sequence
 from PIL import Image, ImageDraw, ImageTk
 
 from achievements import progress, requirement
-from cat_accessories import ACCESSORY_BY_ID, ACCESSORY_SLOTS, Accessory, visible_accessories
+from cat_accessories import ACCESSORY_BY_ID, ACCESSORY_SLOTS, Accessory, mixed_outfit, visible_accessories
 from cat_artwork import item_art
 from usage_metrics import UsageMetrics
 from ui_surfaces import (
@@ -565,15 +565,13 @@ class WardrobeView(tk.Frame):
 
     def mix_it_up(self) -> None:
         """Choose one unlocked accessory for each slot, then persist it."""
-        visible = visible_accessories(self.unlocked)
+        current = {slot: variable.get() for slot, variable in self.slots.items()}
+        mixed = mixed_outfit(self.unlocked, current, choice=lambda options: random.choice(options))
         changed = False
         for slot, variable in self.slots.items():
-            choices = [item.id for item in visible if item.slot == slot and item.id in self.unlocked]
-            if choices:
-                choice = random.choice(choices)
-                if variable.get() != choice:
-                    variable.set(choice)
-                    changed = True
+            if variable.get() != mixed[slot]:
+                variable.set(mixed[slot])
+                changed = True
         if changed:
             self._choose()
 

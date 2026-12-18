@@ -1,5 +1,7 @@
 """Shared accessory catalog; independent of rendering and saved progression."""
 
+import random
+from collections.abc import Callable
 from dataclasses import dataclass
 
 
@@ -128,6 +130,21 @@ ACCESSORY_BLURBS = {
 
 def visible_accessories(unlocked: set[str]) -> tuple[Accessory, ...]:
     return tuple(item for item in ACCESSORIES if not item.hidden or item.id in unlocked)
+
+
+def mixed_outfit(
+    unlocked: set[str],
+    outfit: dict[str, str],
+    choice: Callable[[list[str]], str] = random.choice,
+) -> dict[str, str]:
+    """One unlocked accessory per slot; a slot with nothing unlocked keeps its value."""
+    visible = visible_accessories(unlocked)
+    mixed = dict(outfit)
+    for slot in ACCESSORY_SLOTS:
+        choices = [item.id for item in visible if item.slot == slot and item.id in unlocked]
+        if choices:
+            mixed[slot] = choice(choices)
+    return mixed
 
 
 def normalize_accessory(value: object, slot: str) -> str:

@@ -17,6 +17,15 @@ from auto_update import UpdateUiState
 from cat_artwork import load_frame
 from cat_settings import CAT_VARIANTS, AppSettings
 from usage_metrics import UsageMetrics
+import metrics_chart
+from settings_copy import (
+    CAT_STYLE_LABELS,
+    INPUT_MONITORING_ACTIONS,
+    INPUT_MONITORING_HINTS,
+    PLACEMENT_LABELS,
+    PRIVACY_TEXT,
+    ROWS,
+)
 from cat_accessories import ACCESSORY_BY_ID, Accessory, normalize_accessory
 from wardrobe_view import WardrobeView
 from ui_surfaces import (
@@ -30,23 +39,6 @@ from ui_surfaces import (
     blend,
 )
 from window_chrome import ThemedTitleBar, NativeWindowChrome
-
-
-CAT_STYLE_LABELS = {
-    "Mix it up": "alternate",
-    "Mushroom": "gray",
-    "Donut": "ginger",
-    "Peanut": "charcoal",
-    "Leo": "brown-tabby",
-    "Maru": "white",
-    "Allie": "black-white",
-}
-PLACEMENT_LABELS = {
-    "Above · right": "above-right",
-    "Above · left": "above-left",
-    "Below · right": "below-right",
-    "Below · left": "below-left",
-}
 
 
 class Toggle(tk.Frame):
@@ -1769,17 +1761,14 @@ class SettingsWindow:
             self.input_monitoring_hint.pack_forget()
             self.input_monitoring_badge.pack(side="right")
             return
-        hint = (
-            "Switch on Cat Type in System Settings."
-            if request_attempted
-            else "Your cat needs this to notice your typing."
-        )
+        stage = "requested" if request_attempted else "start"
+        hint = INPUT_MONITORING_HINTS[stage]
         self.input_monitoring_status_text.set(hint)
         self.input_monitoring_hint.configure(text=hint)
         self.input_monitoring_hint.pack(anchor="w", fill="x", pady=(2, 0))
         self.input_monitoring_badge.pack_forget()
         self.input_monitoring_button.configure(
-            text="Show Setup Steps" if request_attempted else "Set Up…",
+            text=INPUT_MONITORING_ACTIONS[stage],
             state=(
                 "normal"
                 if self._on_request_input_monitoring is not None
@@ -2229,32 +2218,11 @@ class SettingsWindow:
     ) -> str:
         """The period's dates; ``short`` drops a year that is the current one."""
         today = today or datetime.now().astimezone().date()
-        month = "%b" if short and start.year == end.year == today.year else "%b %Y"
-        if start == end:
-            day_name = "Today" if end == today else end.strftime("%a")
-            return f"{day_name} · {end.day} {end.strftime(month)}"
-        if start.year == end.year and start.month == end.month:
-            return f"{start.day}–{end.day} {end.strftime(month)}"
-        if start.year == end.year:
-            return (
-                f"{start.day} {start.strftime('%b')}–"
-                f"{end.day} {end.strftime(month)}"
-            )
-        return (
-            f"{start.day} {start.strftime('%b %Y')}–"
-            f"{end.day} {end.strftime('%b %Y')}"
-        )
+        return metrics_chart.interval_label(start, end, today=today, short=short)
 
     @staticmethod
     def _metric_hour_label(day: date, hour: int) -> str:
-        def short_hour(value: int) -> str:
-            suffix = "am" if value < 12 else "pm"
-            return f"{value % 12 or 12}{suffix}"
-
-        return (
-            f"{day.strftime('%a')}, {day.day} {day.strftime('%b %Y')} · "
-            f"{short_hour(hour)}–{short_hour((hour + 1) % 24)}"
-        )
+        return metrics_chart.hour_label(day, hour)
 
     @staticmethod
     def _metric_label_indices(
@@ -2359,50 +2327,21 @@ class SettingsWindow:
         canvas.delete("all")
         now = datetime.now().astimezone()
         today = now.date()
-        days = self.metrics_range_days.get()
-        period_end = today + timedelta(days=self.metrics_period_offset * days)
-        if days == 1:
-            values = self.usage_metrics.hourly_series(period_end)
-            labels = [
-                {0: "12a", 6: "6a", 12: "12p", 18: "6p", 23: "11p"}.get(hour)
-                for hour in range(24)
-            ]
-            exact_labels = [
-                self._metric_hour_label(period_end, hour)
-                for hour in range(24)
-            ]
-            visible_count = now.hour + 1 if period_end == today else 24
-            interval_start = period_end
-            interval_end = period_end
-            empty_message = (
-                "No activity recorded today yet"
-                if period_end == today
-                else "No activity recorded on this day"
-            )
-        else:
-            series = self.usage_metrics.daily_series(days, ending_on=period_end)
-            values = [count for _day, count in series]
-            labels = [
-                (
-                    day.strftime("%a")
-                    if days == 7
-                    else day.strftime("%d %b")
-                    if index % 5 == 0 or index == days - 1
-                    else None
-                )
-                for index, (day, _count) in enumerate(series)
-            ]
-            exact_labels = [
-                f"{day.strftime('%a')}, {day.day} {day.strftime('%b %Y')}"
-                for day, _count in series
-            ]
-            visible_count = len(values)
-            interval_start = series[0][0]
-            interval_end = series[-1][0]
-            empty_message = "Start typing to see your daily rhythm"
-        self._metrics_interval_choices = tuple(
-            self._metric_interval_label(interval_start, interval_end, today=today, short=short)
-            for short in (False, True)
+        period = metrics_chart.chart_period(
+            self.usage_metrics,
+            self.metrics_range_days.get(),
+            self.metrics_period_offset,
+            now,
+        )
+        values = list(period.values)
+        labels = list(period.labels)
+        exact_labels = list(period.exact_labels)
+        visible_count = period.visible_count
+        interval_end = period.end
+        empty_message = period.empty_message
+        self._metrics_interval_choices = (
+            period.interval_label,
+            period.short_interval_label,
         )
         self.metrics_interval_text.set(self._metrics_interval_for_width())
         self._refresh_metrics_navigation()
@@ -2843,13 +2782,7 @@ class SettingsWindow:
     SELECT_MIN_WIDTH = 110
     SLIDER_WIDTH = 150
     SLIDER_MIN_WIDTH = 80
-    PRIVACY_TEXT = (
-        "Privacy: Cat Type observes key-press events and reads the "
-        "pointer position only to animate and position the cat and "
-        "count aggregate activity. It never stores key names, typed "
-        "text, app names, or window titles, and it never sends usage "
-        "data."
-    )
+    PRIVACY_TEXT = PRIVACY_TEXT
 
     def _ui_scale(self) -> float:
         """Tk's pixels-per-point relative to 96 DPI, never below 1."""
@@ -3044,36 +2977,32 @@ class SettingsWindow:
 
         companion = section("COMPANION")
         self.enabled_toggle = self._toggle_control(
-            self._row(companion, "Show my cat while I type",
-                      "Keep the companion visible as you work."), self.enabled)
+            self._row(companion, *ROWS["enabled"]), self.enabled)
         self.animations_toggle = self._toggle_control(
-            self._row(companion, "Animate my cat",
-                      "Blinks, stomps, and item effects like dragon fire."), self.animations)
+            self._row(companion, *ROWS["animations"]), self.animations)
         self.launch_at_startup_toggle = self._toggle_control(
-            self._row(companion, "Start Cat Type when I sign in",
-                      "Have the companion ready when your day starts."), self.launch_at_startup)
+            self._row(companion, *ROWS["launch_at_startup"]), self.launch_at_startup)
         if self._requires_input_monitoring:
             self._build_input_monitoring_row(companion)
 
         appearance = section("APPEARANCE")
         self.cat_style_menu = self._select_control(
-            self._row(appearance, "Cat style", "Choose the look that follows your outfit."),
+            self._row(appearance, *ROWS["cat_style"]),
             self.cat_style, tuple(CAT_STYLE_LABELS))
         self.placement_control = self._select_control(
-            self._row(appearance, "Favorite spot", "Where your typing companion settles in."),
+            self._row(appearance, *ROWS["placement"]),
             self.placement, tuple(PLACEMENT_LABELS))
         self.size_scale = self._slider(
-            self._row(appearance, "Cat size", "Set how large your cat looks."),
+            self._row(appearance, *ROWS["size_percent"]),
             self.size_percent, 60, 175, lambda value: f"{round(float(value))}%")
 
         timing = section("TIMING & SOUND")
         self.hold_scale = self._slider(
-            self._row(timing, "Hang around", "How long the cat stays after typing."),
+            self._row(timing, *ROWS["hold_seconds"]),
             self.hold_seconds, 0.5, 5.0, lambda value: f"{float(value):.1f}s")
         # One row for sound: volume beside the on/off switch, so the page
         # still fits 720×600 with the macOS Input Monitoring row.
-        sound_controls = self._row(timing, "Play cat sounds",
-                                   "Soft paw taps as you type, and the odd meow.")
+        sound_controls = self._row(timing, *ROWS["sounds"])
         self.sounds_toggle = self._toggle_control(sound_controls, self.sounds)
         self.sound_volume_scale = self._slider(
             sound_controls, self.sound_volume, 0, 100,
@@ -3091,14 +3020,14 @@ class SettingsWindow:
         # when this row closes the panel.
         copy.pack(side="left", fill="x", expand=True, padx=(padx, 0),
                   pady=(8, 8 - self.PANEL_BOTTOM_GAP))
-        self._row_label(copy, "Input Monitoring", self.PRIVACY_TEXT).pack(anchor="w")
+        self._row_label(copy, ROWS["input_monitoring"][0], self.PRIVACY_TEXT).pack(anchor="w")
         self.input_monitoring_hint = tk.Label(
             copy, text="", background=self.CARD, foreground=self.MUTED,
             font=self.fonts["small"], justify="left", anchor="w",
             borderwidth=0, padx=0, pady=0,
         )
         self.input_monitoring_button = RoundedAction(
-            controls, text="Set Up…", command=self._handle_input_monitoring_action,
+            controls, text=INPUT_MONITORING_ACTIONS["start"], command=self._handle_input_monitoring_action,
             style=self.primary_button_style,
         )
         self.input_monitoring_badge = RoundedBadge(
