@@ -54,12 +54,16 @@ final class CatTypeWindow: NSWindow {
 
 @MainActor
 final class WindowHost: NSObject, NSWindowDelegate {
-    static var kinds: [String: HostedWindowModel.Type] = ["probe": ProbeModel.self]
+    static var kinds: [String: HostedWindowModel.Type] = [
+        "probe": ProbeModel.self,
+        "guide": GuideModel.self,
+    ]
 
     let handle: Int64
     let window: CatTypeWindow
     let model: HostedWindowModel
     private let onClosed: (Int64) -> Void
+    private var hosting: NSView?
     private var closed = false
 
     init(handle: Int64, model: HostedWindowModel, onClosed: @escaping (Int64) -> Void) {
@@ -81,8 +85,9 @@ final class WindowHost: NSObject, NSWindowDelegate {
         window.tabbingMode = .disallowed
         let hosting = NSHostingView(rootView: model.makeView())
         window.contentView = hosting
+        self.hosting = hosting
         if let minSize = config.minSize { window.contentMinSize = minSize }
-        window.setContentSize(config.size)
+        window.setContentSize(contentSize(config))
         window.delegate = self
         window.center()
     }
@@ -94,7 +99,16 @@ final class WindowHost: NSObject, NSWindowDelegate {
 
     func apply(_ patch: JSONValue) {
         model.apply(patch)
-        window.title = model.config.title
+        let config = model.config
+        window.title = config.title
+        if !config.resizable { window.setContentSize(contentSize(config)) }
+    }
+
+    /// A height of 0 means "as tall as the content".
+    private func contentSize(_ config: WindowConfig) -> CGSize {
+        guard config.size.height == 0, let hosting else { return config.size }
+        hosting.layoutSubtreeIfNeeded()
+        return CGSize(width: config.size.width, height: hosting.fittingSize.height)
     }
 
     func close() {

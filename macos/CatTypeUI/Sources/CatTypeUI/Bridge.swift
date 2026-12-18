@@ -91,3 +91,24 @@ public func catui_show(_ handle: Int64, _ activate: Int32) {
 public func catui_close(_ handle: Int64) {
     MainActor.assumeIsolated { Bridge.shared.close(handle) }
 }
+
+/// Debug aid: draw a window's content to a PNG, in light or dark mode.
+/// Works off-screen, so previews need no screen recording permission.
+@_cdecl("catui_debug_snapshot")
+public func catui_debug_snapshot(_ handle: Int64, _ path: UnsafePointer<CChar>?, _ dark: Int32) -> Int32 {
+    guard let path else { return 0 }
+    let file = URL(fileURLWithPath: String(cString: path))
+    return MainActor.assumeIsolated {
+        // The frame view includes the title bar and the window's own background.
+        guard let host = Bridge.shared.hosts[handle],
+              let view = host.window.contentView?.superview ?? host.window.contentView else { return 0 }
+        host.window.appearance = NSAppearance(named: dark != 0 ? .darkAqua : .aqua)
+        view.layoutSubtreeIfNeeded()
+        view.display()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return 0 }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        guard let data = rep.representation(using: .png, properties: [:]) else { return 0 }
+        do { try data.write(to: file) } catch { return 0 }
+        return 1
+    }
+}

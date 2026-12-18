@@ -1,0 +1,77 @@
+"""Render the SwiftUI windows to PNG files for a visual check.
+
+Usage: python scripts/preview_macos_ui.py OUTPUT_DIR [guide|settings ...]
+Builds nothing: run scripts/build_macos_ui.py first.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import sys
+import tempfile
+import tkinter as tk
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import macos_ui_bridge  # noqa: E402
+from macos_ui_bridge import CrashMarker, load_bridge  # noqa: E402
+
+
+def scenes(bridge):
+    from macos_ui_windows import MacPermissionGuideWindow
+
+    def guide(granted: bool, opened: bool):
+        return MacPermissionGuideWindow(
+            bridge, granted=granted, opened=opened,
+            on_open_settings=lambda: None, on_help=lambda: None, on_close=lambda: None,
+        )
+
+    yield "guide-start", lambda: guide(False, False)
+    yield "guide-waiting", lambda: guide(False, True)
+    yield "guide-granted", lambda: guide(True, True)
+    extra = getattr(sys.modules.get("macos_ui_preview_scenes"), "scenes", None)
+    if extra is not None:
+        yield from extra(bridge)
+
+
+def main() -> None:
+    output = Path(sys.argv[1])
+    wanted = set(sys.argv[2:])
+    output.mkdir(parents=True, exist_ok=True)
+    root = tk.Tk()
+    root.withdraw()
+    marker = CrashMarker(Path(tempfile.mkdtemp()) / macos_ui_bridge.MARKER_NAME)
+    bridge = load_bridge(lambda callback: root.after(16, callback), environ={}, marker=marker)
+    if bridge is None:
+        raise SystemExit("SwiftUI library unavailable; see the log line above.")
+    snapshot = bridge._library.catui_debug_snapshot
+    snapshot.argtypes = [ctypes.c_int64, ctypes.c_char_p, ctypes.c_int32]
+    snapshot.restype = ctypes.c_int32
+    queue = [(name, make) for name, make in scenes(bridge) if not wanted or name.split("-")[0] in wanted]
+
+    def step() -> None:
+        if not queue:
+            bridge.shutdown()
+            root.after(100, root.quit)
+            return
+        name, make = queue.pop(0)
+        window = make()
+        handle = window._handle
+
+        def shoot() -> None:
+            for dark in (False, True):
+                path = output / f"{name}-{'dark' if dark else 'light'}.png"
+                ok = snapshot(handle, str(path).encode(), 1 if dark else 0)
+                print(("wrote " if ok else "FAILED ") + str(path))
+            window.close()
+            root.after(200, step)
+
+        root.after(700, shoot)
+
+    root.after(100, step)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

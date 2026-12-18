@@ -18,7 +18,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from tkinter import messagebox
-from typing import Callable, Literal, Protocol
+from typing import TYPE_CHECKING, Callable, Literal, Protocol
 from ctypes import wintypes
 
 from PIL import Image, ImageTk
@@ -79,6 +79,9 @@ from platform_updater import (
     WindowsShutdownSignal,
 )
 from settings_window import SettingsWindow
+
+if TYPE_CHECKING:
+    from macos_ui_bridge import Bridge
 from typing_sounds import TypingSounds, create_sound_player
 from usage_metrics import UsageMetrics, UsageStore, UsageTracker
 
@@ -2686,8 +2689,7 @@ class CatTypeApp:
         activation_policy = _macos_activation_policy_accessors_for_app()
         if activation_policy is not None:
             activation_policy[1](_NSAPPLICATION_ACTIVATION_POLICY_ACCESSORY)
-        self._permission_guide = PermissionGuideWindow(
-            self.root,
+        self._permission_guide = self._create_permission_guide(
             granted=not self._input_monitoring_missing(),
             opened=getattr(self, "_input_monitoring_requested", False),
             on_open_settings=self._start_input_monitoring_setup,
@@ -2695,6 +2697,25 @@ class CatTypeApp:
             on_close=self._permission_guide_closed,
             icon_path=str(APP_ICON) if APP_ICON.exists() else None,
         )
+
+    def _swiftui_bridge(self) -> "Bridge | None":
+        """The SwiftUI window library on macOS 14+, or None for Tk windows."""
+        if not IS_MACOS:
+            return None
+        from macos_ui_bridge import load_bridge
+
+        return load_bridge(lambda callback: self.root.after(16, callback))
+
+    def _create_permission_guide(self, **options: object) -> object:
+        bridge = self._swiftui_bridge()
+        if bridge is not None:
+            from macos_ui_windows import MacPermissionGuideWindow
+
+            try:
+                return MacPermissionGuideWindow(bridge, **options)
+            except RuntimeError as error:
+                print(f"Cat Type: using Tk windows: {error}", file=sys.stderr)
+        return PermissionGuideWindow(self.root, **options)
 
     def _permission_guide_closed(self) -> None:
         self._permission_guide = None
