@@ -22,6 +22,11 @@ concurrency:
 jobs:
   plan:
     runs-on: ubuntu-latest
+    permissions:
+      # semantic-release checks that it could push; prepare_release reads
+      # each commit's pull request for its release note.
+      contents: write
+      pull-requests: read
     outputs:
       version: ${{ steps.plan.outputs.version }}
       type: ${{ steps.plan.outputs.type }}
