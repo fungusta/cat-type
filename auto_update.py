@@ -9,7 +9,6 @@ import re
 import ssl
 import tempfile
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Literal
 from urllib.error import HTTPError, URLError
@@ -33,7 +32,6 @@ CHECKSUMS_NAME = "SHA256SUMS.txt"
 HTTP_TIMEOUT_SECONDS = 10
 MAX_METADATA_BYTES = 1024 * 1024
 MAX_PACKAGE_BYTES = 256 * 1024 * 1024
-CHECK_INTERVAL = timedelta(hours=24)
 _VERSION_PATTERN = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 _SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
 _CHECKSUM_LINE_PATTERN = re.compile(r"([0-9a-fA-F]{64})  ([^\r\n]+)")
@@ -76,7 +74,6 @@ class UpdateEvent:
 
     operation_id: int
     kind: Literal[
-        "not-due",
         "unavailable",
         "check-result",
         "error",
@@ -89,7 +86,6 @@ class UpdateEvent:
     update: AvailableUpdate | None = None
     received: int = 0
     total: int = 0
-    manual: bool = False
     prepared: object | None = None
 
 
@@ -107,11 +103,6 @@ class UpdateUiState:
     phase: UpdatePhase
     status: str
     version: str | None = None
-
-
-def _require_aware(moment: datetime) -> None:
-    if moment.tzinfo is None or moment.utcoffset() is None:
-        raise ValueError("update timestamps must include a timezone")
 
 
 def _parse_version(value: str, *, label: str) -> tuple[int, int, int]:
@@ -180,6 +171,12 @@ def _read_bounded(response: object, maximum: int, *, label: str) -> bytes:
 
 
 class UpdateStateStore:
+    """Remembers which version was being installed across the restart.
+
+    Files written by older versions also hold ``last_successful_check``;
+    it is ignored and dropped on the next write.
+    """
+
     def __init__(self, path: Path | None = None) -> None:
         self.path = path or default_settings_path().with_name("update-state.json")
 
@@ -190,49 +187,20 @@ class UpdateStateStore:
             return {}
         return payload if isinstance(payload, dict) else {}
 
-    def is_due(self, now: datetime) -> bool:
-        _require_aware(now)
-        try:
-            raw_timestamp = self._read_state()["last_successful_check"]
-            if not isinstance(raw_timestamp, str):
-                return True
-            checked_at = datetime.fromisoformat(raw_timestamp)
-            _require_aware(checked_at)
-        except (ValueError, TypeError, KeyError):
-            return True
-        elapsed = now.astimezone(timezone.utc) - checked_at.astimezone(timezone.utc)
-        return elapsed >= CHECK_INTERVAL
-
-    def record_success(self, now: datetime) -> None:
-        _require_aware(now)
-        payload = self._preserved_state("install_attempt")
-        payload["last_successful_check"] = now.astimezone(timezone.utc).isoformat()
-        self._write_state(payload)
-
     def record_install_attempt(self, version: str) -> None:
         """Remember the version being installed so the next launch can tell
         whether the install actually happened."""
         if not isinstance(version, str) or not version:
             raise ValueError("install attempt must be a nonempty version string")
-        payload = self._preserved_state("last_successful_check")
-        payload["install_attempt"] = version
-        self._write_state(payload)
+        self._write_state({"install_attempt": version})
 
     def take_install_attempt(self) -> str | None:
         """Return and forget the recorded install attempt, if any."""
         value = self._read_state().get("install_attempt")
         if not isinstance(value, str) or not value:
             return None
-        self._write_state(self._preserved_state("last_successful_check"))
+        self._write_state({})
         return value
-
-    def _preserved_state(self, *keys: str) -> dict[str, object]:
-        state = self._read_state()
-        return {
-            key: state[key]
-            for key in keys
-            if isinstance(state.get(key), str) and state[key]
-        }
 
     def _write_state(self, payload: dict[str, object]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
