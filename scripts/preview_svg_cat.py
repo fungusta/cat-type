@@ -55,7 +55,8 @@ def classify_tk_key(event: object) -> str:
         name=TK_KEY_ALIASES.get(keysym.lower(), keysym.lower()),
         _cat_type_keypad=keysym.startswith("KP_"),
     )
-    return classify_portable_key(key)
+    # Keys typed into the preview's own window carry no key position.
+    return classify_portable_key(key, read_character=True)
 
 
 def export_preview(export_dir: Path) -> None:

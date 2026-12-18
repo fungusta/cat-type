@@ -136,8 +136,6 @@ Rewards are saved locally in `achievements.json` beside `settings.json` and
 `usage.json`. They remain unlocked even if activity totals later decrease.
 The feature uses existing aggregate counts and does not collect typed text.
 
-Press **Ctrl+Alt+Q** at any time to quit.
-
 ## Automatic updates
 
 Packaged Windows, macOS, and Linux builds check the GitHub releases page

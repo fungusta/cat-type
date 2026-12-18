@@ -100,20 +100,13 @@ APP_ICON = APP_DIR / "assets" / icon_filename(sys.platform)
 FRAME_NAMES = ("idle", "tap-left", "tap-right", "excited")
 
 WM_KEYDOWN = 0x0100
-WM_KEYUP = 0x0101
 WM_SYSKEYDOWN = 0x0104
-WM_SYSKEYUP = 0x0105
 WM_QUIT = 0x0012
 WH_KEYBOARD_LL = 13
 HC_ACTION = 0
 
 VK_CONTROL = 0x11
-VK_LCONTROL = 0xA2
-VK_RCONTROL = 0xA3
 VK_MENU = 0x12
-VK_LMENU = 0xA4
-VK_RMENU = 0xA5
-VK_Q = 0x51
 LLKHF_EXTENDED = 0x01
 
 # Cat gestures, never key names: Enter stomps and Backspace erases, the way
@@ -177,6 +170,28 @@ MACOS_KEYPAD_VKS = frozenset(
         *range(0x52, 0x5A),
         0x5B,
         0x5C,
+    }
+)
+# macOS key positions (kVK_* codes), named here by their US-layout label.
+# They describe where a key sits, so the paw split never needs the character
+# the active layout would type.
+MACOS_LEFT_KEY_POSITIONS = frozenset(
+    {
+        0x32,  # ` (grave)
+        0x0A,  # ISO section, left of 1
+        0x12, 0x13, 0x14, 0x15, 0x17,  # 1 2 3 4 5
+        0x0C, 0x0D, 0x0E, 0x0F, 0x11,  # Q W E R T
+        0x00, 0x01, 0x02, 0x03, 0x05,  # A S D F G
+        0x06, 0x07, 0x08, 0x09, 0x0B,  # Z X C V B
+    }
+)
+MACOS_RIGHT_KEY_POSITIONS = frozenset(
+    {
+        0x16, 0x1A, 0x1C, 0x19, 0x1D, 0x1B, 0x18,  # 6 7 8 9 0 - =
+        0x10, 0x20, 0x22, 0x1F, 0x23, 0x21, 0x1E, 0x2A,  # Y U I O P [ ] \
+        0x04, 0x26, 0x28, 0x25, 0x29, 0x27,  # H J K L ; '
+        0x2D, 0x2E, 0x2B, 0x2F, 0x2C,  # N M , . /
+        0x5D, 0x5E,  # JIS yen and underscore
     }
 )
 LEFT_PORTABLE_KEYS = frozenset(
@@ -996,24 +1011,39 @@ def classify_windows_key(
     return "alternate"
 
 
-def classify_portable_key(key: object) -> PawAction:
+def classify_portable_key(
+    key: object, *, read_character: bool | None = None
+) -> PawAction:
+    """Pick a paw for a pynput-style key.
+
+    On macOS Cat Type goes by key position and never reads the character;
+    elsewhere it reads the character. Pass read_character=True only for keys
+    typed into Cat Type's own window, which carry no key position.
+    """
+    if read_character is None:
+        read_character = not IS_MACOS
     if getattr(key, "_cat_type_keypad", False):
         return "right"
-    if IS_MACOS and getattr(key, "vk", None) in MACOS_KEYPAD_VKS:
-        return "right"
-
-    char = getattr(key, "char", None)
-    if char == " ":
-        return "both"
-    if char in ("\r", "\n"):
-        return "stomp"
-    if char in ("\b", "\x7f"):
-        return "erase"
-    if isinstance(char, str):
-        if char.lower() in LEFT_PORTABLE_CHARACTERS:
-            return "left"
-        if char.lower() in RIGHT_PORTABLE_CHARACTERS:
+    if not read_character:
+        # Where the key sits, never what it types: the character is not read.
+        vk = getattr(key, "vk", None)
+        if vk in MACOS_KEYPAD_VKS or vk in MACOS_RIGHT_KEY_POSITIONS:
             return "right"
+        if vk in MACOS_LEFT_KEY_POSITIONS:
+            return "left"
+    else:
+        char = getattr(key, "char", None)
+        if char == " ":
+            return "both"
+        if char in ("\r", "\n"):
+            return "stomp"
+        if char in ("\b", "\x7f"):
+            return "erase"
+        if isinstance(char, str):
+            if char.lower() in LEFT_PORTABLE_CHARACTERS:
+                return "left"
+            if char.lower() in RIGHT_PORTABLE_CHARACTERS:
+                return "right"
 
     name = getattr(key, "name", None)
     if name == "space":
@@ -1116,8 +1146,6 @@ class KeyboardMonitor:
         self._hook = None
         self._callback = None
         self._listener = None
-        self._ctrl_down = False
-        self._alt_down = False
 
     def start(self) -> None:
         self._thread = threading.Thread(
@@ -1148,7 +1176,48 @@ class KeyboardMonitor:
         )
 
     @staticmethod
+    def _macos_listener_type(listener_type: type) -> type:
+        """A pynput listener that reports key positions, never characters.
+
+        pynput's own macOS listener asks the system what character each
+        keypress would type. This one skips that step: an ordinary key
+        arrives as its key position alone, and named keys (Space, Enter,
+        Shift and so on) as pynput's own Key values.
+        """
+        backend_module = sys.modules.get(listener_type.__module__)
+        special_keys = getattr(listener_type, "_SPECIAL_KEYS", None)
+        get_field = getattr(backend_module, "CGEventGetIntegerValueField", None)
+        keycode_field = getattr(backend_module, "kCGKeyboardEventKeycode", None)
+        get_type = getattr(backend_module, "CGEventGetType", None)
+        system_defined = getattr(backend_module, "NSSystemDefined", None)
+        key_code = getattr(backend_module, "KeyCode", None)
+        if (
+            listener_type.__module__ != "pynput.keyboard._darwin"
+            or not isinstance(special_keys, dict)
+            or not callable(get_field)
+            or keycode_field is None
+            or not callable(get_type)
+            or system_defined is None
+            or not callable(getattr(key_code, "from_vk", None))
+            or not callable(getattr(listener_type, "_event_to_key", None))
+        ):
+            return listener_type
+
+        class KeyPositionListener(listener_type):
+            def _event_to_key(self, event: object) -> object:
+                vk = get_field(event, keycode_field)
+                is_media = True if get_type(event) == system_defined else None
+                special = special_keys.get((vk, is_media))
+                if special is not None:
+                    return special
+                return key_code.from_vk(vk)
+
+        return KeyPositionListener
+
+    @staticmethod
     def _portable_listener_type(listener_type: type) -> type:
+        if IS_MACOS:
+            return KeyboardMonitor._macos_listener_type(listener_type)
         backend_module = sys.modules.get(listener_type.__module__)
         keypad_keys = getattr(backend_module, "KEYPAD_KEYS", None)
         if (
@@ -1208,28 +1277,14 @@ class KeyboardMonitor:
                 data = ctypes.cast(
                     data_ptr, ctypes.POINTER(KBDLLHOOKSTRUCT)
                 ).contents
-                vk = data.vkCode
-
                 if message in (WM_KEYDOWN, WM_SYSKEYDOWN):
-                    if vk in (VK_CONTROL, VK_LCONTROL, VK_RCONTROL):
-                        self._ctrl_down = True
-                    elif vk in (VK_MENU, VK_LMENU, VK_RMENU):
-                        self._alt_down = True
-                    if vk == VK_Q and self._ctrl_down and self._alt_down:
-                        self.event_queue.put(AppEvent("quit", time.monotonic()))
-                    else:
-                        self._emit_key(
-                            classify_windows_key(
-                                vk,
-                                data.scanCode,
-                                data.flags,
-                            )
+                    self._emit_key(
+                        classify_windows_key(
+                            data.vkCode,
+                            data.scanCode,
+                            data.flags,
                         )
-                elif message in (WM_KEYUP, WM_SYSKEYUP):
-                    if vk in (VK_CONTROL, VK_LCONTROL, VK_RCONTROL):
-                        self._ctrl_down = False
-                    elif vk in (VK_MENU, VK_LMENU, VK_RMENU):
-                        self._alt_down = False
+                    )
 
             return user32.CallNextHookEx(None, code, message, data_ptr)
 
@@ -1254,41 +1309,11 @@ class KeyboardMonitor:
         try:
             from pynput import keyboard
 
-            ctrl_keys = {keyboard.Key.ctrl, keyboard.Key.ctrl_l, keyboard.Key.ctrl_r}
-            alt_keys = {
-                keyboard.Key.alt,
-                keyboard.Key.alt_l,
-                keyboard.Key.alt_r,
-                keyboard.Key.alt_gr,
-            }
-
             def on_press(key: object, *_injected: object) -> None:
-                if key in ctrl_keys:
-                    self._ctrl_down = True
-                elif key in alt_keys:
-                    self._alt_down = True
-                char = getattr(key, "char", None)
-                if (
-                    char
-                    and char.lower() == "q"
-                    and self._ctrl_down
-                    and self._alt_down
-                ):
-                    self.event_queue.put(AppEvent("quit", time.monotonic()))
-                else:
-                    self._emit_key(classify_portable_key(key))
-
-            def on_release(key: object, *_injected: object) -> None:
-                if key in ctrl_keys:
-                    self._ctrl_down = False
-                elif key in alt_keys:
-                    self._alt_down = False
+                self._emit_key(classify_portable_key(key))
 
             listener_type = self._portable_listener_type(keyboard.Listener)
-            self._listener = listener_type(
-                on_press=on_press,
-                on_release=on_release,
-            )
+            self._listener = listener_type(on_press=on_press)
             self._listener.run()
         except Exception as exc:
             if os.environ.get("CAT_TYPE_DEBUG"):
