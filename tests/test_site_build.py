@@ -89,7 +89,8 @@ class SiteBuildTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         out = self.module().build_site(Path(directory.name) / "site", goatcounter_code="cat-type")
         pages = list(out.glob("*.html"))
-        self.assertEqual({page.name for page in pages}, {"index.html", "privacy.html", "help.html"})
+        self.assertEqual({page.name for page in pages},
+                         {"index.html", "privacy.html", "help.html", "releases.html"})
         for page in pages:
             self.assertIn('data-goatcounter="https://cat-type.goatcounter.com/count"',
                           page.read_text(encoding="utf-8"), page)
@@ -122,6 +123,102 @@ class SiteBuildTests(unittest.TestCase):
         out = self.build()
         self.assertEqual(len(list((out / "assets" / "cats").glob("*.svg"))), 6)
         self.assertFalse((out / "tests").exists())
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SAMPLE_LOG = [
+    {"version": "1.0.69", "date": "2026-12-28", "size": "patch", "summary": "Update checks work <b>again</b> & faster."},
+    {"version": "2.0.0", "date": "2027-01-05", "size": "major", "headline": "A whole new cat",
+     "summary": "Everything about the cat changed.", "points": ["One point.", "Two point."]},
+    {"version": "1.1.0", "date": "2027-01-02", "size": "minor", "headline": "Christmas outfits",
+     "points": ["A Santa hat."]},
+]
+
+
+class ReleaseLogPageTests(unittest.TestCase):
+    def module(self):
+        from scripts import build_site
+        return build_site
+
+    def build(self, log=SAMPLE_LOG):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        log_path = Path(directory.name) / "log.json"
+        log_path.write_text(json.dumps(log), encoding="utf-8")
+        out = self.module().build_site(Path(directory.name) / "site", goatcounter_code="", release_log=log_path)
+        return (out / "releases.html").read_text(encoding="utf-8")
+
+    def test_page_is_generated_in_the_site_style(self):
+        text = self.build()
+        self.assertNotIn(self.module().RELEASES_MARKER, text)
+        self.assertIn("<h1>Cat Type releases</h1>", text)
+        self.assertIn("What changed in each version.", text)
+        self.assertIn('href="styles.css"', text)
+        self.assertIn('class="site-footer"', text)
+        self.assertIn('href="https://github.com/fungusta/cat-type/releases"', text)
+        self.assertIn("Older releases are on GitHub", text)
+
+    def article(self, text, version):
+        for chunk in text.split("<article")[1:]:
+            if f'id="v{version}"' in chunk:
+                return chunk.split("</article>")[0]
+        self.fail(f"no article for {version}")
+
+    def test_each_size_renders_its_component(self):
+        text = self.build()
+        major = self.article(text, "2.0.0")
+        self.assertIn("release-major", major)
+        self.assertIn(">Major<", major)
+        self.assertIn("<h2>A whole new cat</h2>", major)
+        self.assertIn("Everything about the cat changed.", major)
+        self.assertEqual(major.count("<li>"), 2)
+        minor = self.article(text, "1.1.0")
+        self.assertIn("release-minor", minor)
+        self.assertIn(">Feature<", minor)
+        self.assertIn("<h2>Christmas outfits</h2>", minor)
+        self.assertIn("<li>A Santa hat.</li>", minor)
+        patch_row = self.article(text, "1.0.69")
+        self.assertIn("release-patch", patch_row)
+        self.assertNotIn("<h2>", patch_row)
+        self.assertIn('<time datetime="2026-12-28">28 Dec 2026</time>', patch_row)
+        self.assertIn('href="#v1.0.69"', patch_row)
+
+    def test_butter_is_only_for_the_major_tag(self):
+        text = self.build()
+        self.assertEqual(text.count("release-tag-major"), 1)
+
+    def test_text_is_html_escaped(self):
+        text = self.build()
+        self.assertIn("Update checks work &lt;b&gt;again&lt;/b&gt; &amp; faster.", text)
+        self.assertNotIn("<b>again</b>", text)
+
+    def test_entries_are_newest_first(self):
+        text = self.build()
+        self.assertLess(text.index('id="v2.0.0"'), text.index('id="v1.1.0"'))
+        self.assertLess(text.index('id="v1.1.0"'), text.index('id="v1.0.69"'))
+
+    def test_an_invalid_log_stops_the_build(self):
+        with self.assertRaises(ValueError):
+            self.build([{"version": "1.0.69", "date": "2026-12-28", "size": "patch", "summary": "x" * 101}])
+
+    def test_site_footers_link_the_release_log(self):
+        for page in ("index.html", "help.html"):
+            text = (ROOT / "site" / page).read_text(encoding="utf-8")
+            self.assertIn('<a class="quiet-link" href="releases.html">What\'s new</a>', text, page)
+
+    def test_the_real_release_log_is_valid(self):
+        from scripts.release_notes import entry_errors, version_key
+        log = json.loads((ROOT / "releases" / "log.json").read_text(encoding="utf-8"))
+        for entry in log:
+            self.assertEqual(entry_errors(entry), [], entry)
+        versions = [entry["version"] for entry in log]
+        self.assertEqual(versions, sorted(versions, key=version_key, reverse=True))
+        self.assertEqual(versions[0], "1.0.68")
+        self.assertEqual(versions[-1], "1.0.36")
+        sizes = {entry["version"]: entry["size"] for entry in log}
+        self.assertEqual(sizes["1.0.66"], "minor")
+        self.assertEqual(sizes["1.0.67"], "minor")
+        self.assertEqual(sizes["1.0.68"], "patch")
 
 
 if __name__ == "__main__":

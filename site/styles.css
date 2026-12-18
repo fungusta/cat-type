@@ -361,6 +361,47 @@ a:focus-visible, button:focus-visible {
 .doc-toc ol { margin: 0; }
 .doc-note { font-size: .9rem; color: var(--muted); }
 
+/* Release log: features get a card, majors a bigger one, fixes a single row. */
+.release-list { display: grid; gap: 14px; margin-top: 32px; }
+.release { scroll-margin-top: 16px; }
+.release-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: .9rem; font-weight: 700; }
+.release-version { color: var(--ink); text-decoration: none; }
+.release-version:hover { text-decoration: underline; }
+.release-tag {
+  margin-left: auto;
+  padding: 2px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--muted);
+  font-size: .8rem;
+  font-weight: 800;
+}
+.release-tag-major { border-color: var(--butter); background: var(--butter); color: var(--butter-ink); }
+.release-minor, .release-major {
+  padding: 18px 22px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  box-shadow: var(--shadow);
+}
+.release-major { padding: 26px 30px; border-radius: var(--radius); }
+.doc .release h2 { margin: 8px 0 6px; font-size: 1.2rem; }
+.doc .release-major h2 { font-size: 1.6rem; }
+.release-major .release-summary { margin-bottom: 10px; color: var(--ink); }
+.doc .release ul { margin: 0; }
+.doc .release li + li { margin-top: 4px; }
+.release-patch {
+  display: grid;
+  grid-template-columns: 11.5rem 1fr;
+  align-items: baseline;
+  gap: 16px;
+  padding: 6px 22px;
+}
+.doc .release-patch .release-summary { margin-top: 0; }
+.release-patch .release-meta { color: var(--muted); }
+.release-older { margin-top: 32px; }
+
 @media (max-width: 760px) {
   .hero, .band { grid-template-columns: 1fr; gap: 28px; }
   .hero { padding-block: 16px 48px; }
@@ -374,6 +415,8 @@ a:focus-visible, button:focus-visible {
   .chips { justify-content: center; }
   .tiles { grid-template-columns: 1fr; }
   .shelf { padding: 20px; }
+  .release-patch { grid-template-columns: 1fr; gap: 2px; }
+  .release-major { padding: 22px; }
 }
 
 @media (max-width: 420px) {
