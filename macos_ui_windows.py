@@ -11,12 +11,14 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable
 from dataclasses import asdict, fields
+from datetime import datetime
 
 from app_version import APP_VERSION, IS_BETA_BUILD
 from auto_update import UpdateUiState
 from cat_accessories import Accessory
 from cat_settings import AppSettings
 from macos_ui_bridge import BRIDGE_VERSION, Bridge
+from metrics_chart import chart_period, to_payload, totals
 from permission_guide import PRIMARY_LABELS, STATUS_COPY, STEPS, guide_stage, step_states
 from settings_copy import (
     CAT_STYLE_LABELS,
@@ -138,6 +140,7 @@ RELEASE_NOTES_LABEL = "Release Notes"
 ABOUT_SECTION_TITLE = "About & Updates"
 SETTINGS_TITLE = "Cat Type Settings"
 PAGES = ("Settings", "Metrics", "Wardrobe")
+METRIC_RANGES = (1, 7, 30)
 _SETTING_FIELDS = {field.name for field in fields(AppSettings)}
 
 
@@ -252,6 +255,7 @@ class MacSettingsWindow:
         newly_unlocked: tuple[Accessory, ...] = (),
         *,
         image_cache: object | None = None,
+        now: Callable[[], datetime] = lambda: datetime.now().astimezone(),
     ) -> None:
         self._bridge = bridge
         self._on_save = on_save
@@ -270,6 +274,9 @@ class MacSettingsWindow:
         self._requires_input_monitoring = requires_input_monitoring
         self._input_monitoring_granted = bool(input_monitoring_granted)
         self._input_monitoring_request_attempted = input_monitoring_request_attempted
+        self._now = now
+        self._metrics_range_days = 7
+        self._metrics_offset = 0
         self.page = "Settings"
         self._open = True
         self._handle = bridge.open("settings", self._payload(), self._handle_event)
@@ -301,7 +308,17 @@ class MacSettingsWindow:
         return {}
 
     def _metrics(self) -> dict:
-        return {}
+        now = self._now()
+        period = chart_period(
+            self.usage_metrics, self._metrics_range_days, self._metrics_offset, now
+        )
+        return {
+            "totals": totals(self.usage_metrics, now.date()),
+            "range_days": self._metrics_range_days,
+            "offset": self._metrics_offset,
+            "view": self.settings.metrics_view,
+            "chart": to_payload(period),
+        }
 
     def _wardrobe(self) -> dict:
         return {}
@@ -341,7 +358,13 @@ class MacSettingsWindow:
         pass
 
     def _handle_page_event(self, name: object, event: dict) -> None:
-        pass
+        if name == "metrics-period":
+            range_days, offset = event.get("range_days"), event.get("offset")
+            if type(range_days) is not int or range_days not in METRIC_RANGES or type(offset) is not int:
+                return
+            self._metrics_range_days = range_days
+            self._metrics_offset = min(0, offset)
+            self._send({"metrics": self._metrics()})
 
     def _save(self, values: object) -> None:
         settings = _settings_from_event(values)
@@ -358,7 +381,8 @@ class MacSettingsWindow:
         self._settings_saved(previous)
 
     def _settings_saved(self, previous: AppSettings) -> None:
-        pass
+        if self.settings.metrics_view != previous.metrics_view:
+            self._send({"metrics": self._metrics()})
 
     # Calls from the app ----------------------------------------------------
 

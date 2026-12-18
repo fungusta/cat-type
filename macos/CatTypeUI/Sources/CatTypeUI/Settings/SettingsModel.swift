@@ -57,7 +57,9 @@ final class SettingsModel: HostedWindowModel {
     var update = UpdateAction()
     var updateStatus = ""
     var stage: JSONValue = .object([:])
-    var metrics: JSONValue = .object([:])
+    var chart = MetricsChartData()
+    /// The highlighted chart point, from hovering or the arrow keys.
+    var chartSelection: Int?
     var wardrobe: JSONValue = .object([:])
 
     @ObservationIgnored let emit: EventSink
@@ -121,7 +123,10 @@ final class SettingsModel: HostedWindowModel {
             }
         }
         if let value = patch["stage"] { stage = value }
-        if let value = patch["metrics"] { metrics = value }
+        if let value = patch["metrics"] {
+            chart = MetricsChartData(value)
+            if let selected = chartSelection, selected >= chart.points.count { chartSelection = nil }
+        }
         if let value = patch["wardrobe"] { wardrobe = value }
     }
 

@@ -36,10 +36,25 @@ def scenes(bridge):
     from macos_ui_windows import MacSettingsWindow
     from usage_metrics import UsageMetrics
 
-    def settings(page: str = "Settings", **options):
+    from datetime import date, timedelta
+
+    today = date.today()
+    sample_daily = {
+        (today - timedelta(days=back)).isoformat(): count
+        for back, count in enumerate((420, 1830, 2410, 960, 0, 3120, 2250, 1400, 880, 1900))
+    }
+    sample_hourly = {
+        f"{today.isoformat()}T{hour:02d}": count
+        for hour, count in ((8, 60), (9, 180), (10, 90), (11, 40), (13, 50))
+    }
+    sample_metrics = UsageMetrics(
+        total_keystrokes=48210, daily=sample_daily, hourly=sample_hourly,
+    )
+
+    def settings(page: str = "Settings", settings: AppSettings | None = None, **options):
         window = MacSettingsWindow(
-            bridge, AppSettings(sounds=True), lambda _settings: None,
-            usage_metrics=UsageMetrics(total_keystrokes=1234),
+            bridge, settings or AppSettings(sounds=True), lambda _settings: None,
+            usage_metrics=sample_metrics,
             requires_input_monitoring=True, input_monitoring_granted=False,
             on_request_input_monitoring=lambda: None,
             on_check_for_updates=lambda: None, on_open_release_page=lambda: None,
@@ -57,6 +72,9 @@ def scenes(bridge):
     yield "settings-page", settings
     yield "settings-downloading", downloading
     yield "settings-metrics", lambda: settings("Metrics")
+    yield "settings-metrics-columns", lambda: settings(
+        "Metrics", AppSettings(metrics_view="columns")
+    )
     yield "settings-wardrobe", lambda: settings("Wardrobe")
 
 

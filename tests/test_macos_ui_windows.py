@@ -443,3 +443,88 @@ class SettingsFactoryTests(unittest.TestCase):
 
         tk_window.assert_called_once_with(app.root, AppSettings(), save, None, keystroke_count=3)
         self.assertIs(window, tk_window.return_value)
+
+
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+from metrics_chart import chart_period, to_payload, totals  # noqa: E402
+
+METRICS_NOW = datetime(2026, 12, 18, 9, 30, tzinfo=timezone(timedelta(hours=8)))
+
+
+def sample_metrics() -> UsageMetrics:
+    return UsageMetrics(
+        total_keystrokes=5000,
+        daily={"2026-12-18": 40, "2026-12-15": 300, "2026-11-20": 900},
+        hourly={"2026-12-18T08": 40},
+    )
+
+
+class MacSettingsMetricsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.bridge = FakeBridge()
+
+    def window(self, metrics: UsageMetrics) -> MacSettingsWindow:
+        return MacSettingsWindow(
+            self.bridge, AppSettings(), Mock(),
+            usage_metrics=metrics, now=lambda: METRICS_NOW,
+        )
+
+    def test_initial_metrics_payload(self) -> None:
+        metrics = sample_metrics()
+        self.window(metrics)
+
+        payload = self.bridge.opened[0][1]["metrics"]
+        self.assertEqual(payload["range_days"], 7)
+        self.assertEqual(payload["offset"], 0)
+        self.assertEqual(payload["view"], "line")
+        self.assertEqual(payload["totals"], totals(metrics, METRICS_NOW.date()))
+        self.assertEqual(payload["chart"], to_payload(chart_period(metrics, 7, 0, METRICS_NOW)))
+
+    def test_metrics_period_event_recomputes(self) -> None:
+        metrics = sample_metrics()
+        self.window(metrics)
+
+        self.bridge.deliver({"event": "metrics-period", "range_days": 30, "offset": -1})
+
+        _handle, patch_ = self.bridge.updates[-1]
+        self.assertEqual(patch_["metrics"]["range_days"], 30)
+        self.assertEqual(patch_["metrics"]["offset"], -1)
+        self.assertEqual(
+            patch_["metrics"]["chart"], to_payload(chart_period(metrics, 30, -1, METRICS_NOW))
+        )
+
+    def test_positive_offset_clamped_to_zero(self) -> None:
+        self.window(sample_metrics())
+
+        self.bridge.deliver({"event": "metrics-period", "range_days": 1, "offset": 3})
+
+        self.assertEqual(self.bridge.updates[-1][1]["metrics"]["offset"], 0)
+
+    def test_unknown_range_is_ignored(self) -> None:
+        self.window(sample_metrics())
+
+        self.bridge.deliver({"event": "metrics-period", "range_days": 5, "offset": 0})
+        self.bridge.deliver({"event": "metrics-period", "range_days": "7", "offset": None})
+        self.bridge.deliver({"event": "metrics-period", "range_days": True, "offset": 0})
+
+        self.assertEqual(self.bridge.updates, [])
+
+    def test_update_usage_metrics_sends_totals(self) -> None:
+        window = self.window(UsageMetrics(total_keystrokes=1))
+        newer = sample_metrics()
+
+        window.update_usage_metrics(newer)
+
+        _handle, patch_ = self.bridge.updates[-1]
+        self.assertEqual(patch_["metrics"]["totals"], totals(newer, METRICS_NOW.date()))
+        self.assertEqual(patch_["metrics"]["chart"], to_payload(chart_period(newer, 7, 0, METRICS_NOW)))
+
+    def test_view_follows_saved_metrics_view(self) -> None:
+        self.window(sample_metrics())
+        fields = asdict(AppSettings())
+        fields["metrics_view"] = "columns"
+
+        self.bridge.deliver({"event": "settings-changed", "settings": fields})
+
+        self.assertEqual(self.bridge.updates[-1][1]["metrics"]["view"], "columns")

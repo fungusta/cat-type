@@ -37,7 +37,7 @@ struct SettingsRootView: View {
     @ViewBuilder private var detail: some View {
         switch model.page {
         case "Metrics":
-            PagePlaceholder(symbol: "chart.xyaxis.line")
+            MetricsPage(model: model)
         case "Wardrobe":
             PagePlaceholder(symbol: "tshirt")
         default:
