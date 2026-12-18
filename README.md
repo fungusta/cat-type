@@ -228,6 +228,18 @@ python -m pip install -r requirements.txt
 python cat_type.py
 ```
 
+On macOS 14 and later, the Settings and setup windows are native SwiftUI. Build
+their library once (it needs Xcode or the Command Line Tools) before running
+from source; without it, Cat Type uses its Tk windows:
+
+```bash
+python scripts/build_macos_ui.py
+```
+
+Set `CAT_TYPE_TK_WINDOWS=1` to use the Tk windows anyway, and render the native
+windows to PNG files, in light and dark mode, with
+`python scripts/preview_macos_ui.py OUTPUT_DIR`.
+
 For diagnostics, run it in a visible terminal:
 
 ```powershell

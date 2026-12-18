@@ -49,6 +49,22 @@ if is_macos:
     )
     binaries.append((str(update_helper), "."))
 
+    # The native SwiftUI windows (macOS 14+) load this library at run time;
+    # without it Cat Type falls back to its Tk windows.
+    from scripts.build_macos_ui import build_macos_ui
+
+    swiftui_library = build_macos_ui(
+        project_root / "build" / "macos-ui" / "libCatTypeUI.dylib"
+    )
+    binaries.append((str(swiftui_library), "."))
+    hidden_imports += [
+        "macos_ui_bridge",
+        "macos_ui_windows",
+        "metrics_chart",
+        "settings_copy",
+        "ui_image_cache",
+    ]
+
 a = Analysis(
     ["cat_type.py"],
     pathex=[str(project_root)],

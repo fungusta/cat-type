@@ -61,6 +61,12 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install -r requirements-build.txt
 
+      - name: Test and build the macOS SwiftUI windows
+        if: runner.os == 'macOS'
+        run: |
+          swift test --package-path macos/CatTypeUI
+          python scripts/build_macos_ui.py
+
       - name: Run automated tests
         if: runner.os != 'Linux'
         run: python scripts/run_ci_tests.py

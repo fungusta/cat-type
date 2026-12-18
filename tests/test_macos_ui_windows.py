@@ -329,6 +329,36 @@ class MacSettingsWindowTests(unittest.TestCase):
             self.bridge.deliver({"event": "settings-changed", "settings": asdict(AppSettings())})
         self.assertTrue(stderr.write.called)
 
+    def test_failed_save_is_retried_once_on_close(self) -> None:
+        self.on_save.side_effect = [OSError("disk full"), None]
+        self.window()
+        fields = asdict(AppSettings())
+        fields["sounds"] = True
+        with patch("sys.stderr"):
+            self.bridge.deliver({"event": "settings-changed", "settings": fields})
+
+        self.bridge.deliver({"event": "closed"})
+
+        self.assertEqual(self.on_save.call_count, 2)
+        self.assertTrue(self.on_save.call_args.args[0].sounds)
+        self.on_close.assert_called_once_with()
+
+    def test_retry_on_close_never_raises(self) -> None:
+        self.on_save.side_effect = OSError("disk full")
+        self.window()
+        with patch("sys.stderr"):
+            self.bridge.deliver({"event": "settings-changed", "settings": asdict(AppSettings())})
+            self.bridge.deliver({"event": "closed"})
+
+        self.assertEqual(self.on_save.call_count, 2)
+        self.on_close.assert_called_once_with()
+
+    def test_no_retry_after_successful_save(self) -> None:
+        self.window()
+        self.bridge.deliver({"event": "settings-changed", "settings": asdict(AppSettings())})
+        self.bridge.deliver({"event": "closed"})
+        self.assertEqual(self.on_save.call_count, 1)
+
     def test_malformed_settings_event_is_ignored(self) -> None:
         self.window()
         with patch("sys.stderr"):

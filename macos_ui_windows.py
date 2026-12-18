@@ -289,6 +289,7 @@ class MacSettingsWindow:
         self._input_monitoring_granted = bool(input_monitoring_granted)
         self._input_monitoring_request_attempted = input_monitoring_request_attempted
         self._now = now
+        self._save_failed = False
         # Rendering art takes ~10-30 ms a picture, so all but the first cat
         # is drawn one picture per idle moment (``defer``); None runs it now.
         self._defer = defer
@@ -557,6 +558,9 @@ class MacSettingsWindow:
         name = event.get("event")
         if name == "closed":
             self._open = False
+            if self._save_failed:
+                # One last attempt, as the Tk window makes. Closing never fails.
+                self._try_save()
             if self._on_close is not None:
                 self._on_close()
             return
@@ -610,15 +614,21 @@ class MacSettingsWindow:
         changes the window didn't make itself."""
         previous = self.settings
         self.settings = settings
-        try:
-            self._on_save(settings)
-        except OSError as error:
-            # Saving is silent; a failure is only logged, and the next change
-            # tries again.
-            print(f"Cat Type: couldn't save settings: {error}", file=sys.stderr)
+        self._try_save()
         if echo:
             self._send({"settings": asdict(self.settings)})
         self._settings_saved(previous)
+
+    def _try_save(self) -> None:
+        try:
+            self._on_save(self.settings)
+        except OSError as error:
+            # Saving is silent; a failure is only logged, and the next change
+            # (or closing the window) tries again.
+            print(f"Cat Type: couldn't save settings: {error}", file=sys.stderr)
+            self._save_failed = True
+        else:
+            self._save_failed = False
 
     def _settings_saved(self, previous: AppSettings) -> None:
         if self.settings.metrics_view != previous.metrics_view:
