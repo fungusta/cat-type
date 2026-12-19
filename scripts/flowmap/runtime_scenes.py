@@ -1,5 +1,5 @@
 """Capture Cat Type's live Windows surfaces: the cat overlay, the tray menu,
-notifications and the "already running" message.
+and the "already running" message.
 
 Usage: .venv\\Scripts\\python.exe scripts\\flowmap\\runtime_scenes.py OUTPUT_DIR SANDBOX_DIR
 
@@ -192,28 +192,13 @@ def main() -> None:
     # 6. The tray's update item through each phase.
     then(800, set_update(UpdateUiState("checking", "Checking for updates…")))
     then(300, tray_menu("tray-menu-update-checking"))
-    then(1500, set_update(UpdateUiState("available", "Cat Type 1.2.0 is available.", "1.2.0")))
+    then(1500, set_update(UpdateUiState("available", "Cat Type 1.4.0 is available.", "1.4.0")))
     then(300, tray_menu("tray-menu-update-available"))
-    then(1500, set_update(UpdateUiState("downloading", "Downloading update… 42%", "1.2.0")))
+    then(1500, set_update(UpdateUiState("downloading", "Downloading update… 42%", "1.4.0")))
     then(300, tray_menu("tray-menu-update-downloading"))
-    then(1500, set_update(UpdateUiState("ready", "Cat Type 1.2.0 is ready. Restart to finish updating.", "1.2.0")))
+    then(1500, set_update(UpdateUiState("ready", "Cat Type 1.4.0 is ready. Restart to finish updating.", "1.4.0")))
     then(300, tray_menu("tray-menu-update-ready"))
     then(1500, set_update(UpdateUiState("idle", "Ready to check for updates.")))
-
-    # 7. Every update notification, spaced so they don't stack.
-    v = cat_type.APP_VERSION
-    for name, title, message in (
-        ("toast-up-to-date", "Cat Type is up to date", f"Cat Type {v} is the newest version."),
-        ("toast-update-available", "Cat Type update available",
-         "Cat Type 1.2.0 is available. Choose Update to Cat Type 1.2.0 in the menu to get it."),
-        ("toast-update-ready", "Cat Type update ready", "Cat Type 1.2.0 is ready — restart to update."),
-        ("toast-check-failed", "Couldn't check for updates",
-         "Couldn't reach the update server. Try again in a little while."),
-        ("toast-install-failed", "Cat Type couldn't update",
-         "Cat Type 1.2.0 couldn't be installed. Download it from the Cat Type releases page."),
-    ):
-        then(7000, notice(title, message))
-        then(2500, toast(name))
 
     # 8. A second launch while this one runs.
     def second_launch():

@@ -26,6 +26,7 @@ PAGES = {
     "p7": "6 · Metrics",
     "p8": "7 · Updates",
     "p9": "8 · Pause, quit & uninstall",
+    "p10": "9 · About & unlock codes",
 }
 
 elements: list[tuple[str, dict]] = []
@@ -221,7 +222,7 @@ header(p, "3 · Tray menu",
 ic = shot(p, "app-icon", 0, 60, 96, 96, "Tray icon", "Cat Type's cat-face tray icon.", cap_wrap=200)
 text(p, 0, 170, "Tooltip: \"Cat Type\", or \"Cat Type · New item\" when an unlock is waiting.", "small", wrap=200)
 mn = shot(p, "tray-menu-update-available", 340, 28, 380, 161, "Right-click: the menu",
-          "Tray menu: Settings…, Enabled ticked, Update to Cat Type 1.2.0, Quit Cat Type.")
+          "Tray menu: Settings…, Enabled ticked, Update to Cat Type 1.4.0, Quit Cat Type.")
 arrow(p, ic, mn, "right", "left", "right-click")
 st = page_link(p, 0, 380, "p5")
 arrow(p, ic, st, "bottom", "top", "double-click")
@@ -257,7 +258,7 @@ for i, target in enumerate(("p5", "p8", "p9")):
 # --------------------------------------------------------------- p5 settings
 p = "p5"
 header(p, "4 · Settings",
-       "One resizable window (720 × 600) with a toy rail of Settings, Metrics and Wardrobe beside the cat "
+       "One resizable window (720 × 600) with a toy rail of Settings, Metrics, Wardrobe and About under the cat "
        "stage, which shows your cat in its outfit. Changes save themselves; there is no Save button. The version "
        "and the update link live in the footer.")
 a = act(p, 0, 160, 240, 110, "Tray › Settings…, double-click the icon, or first launch")
@@ -281,6 +282,7 @@ block(p, 614, 490, 262, 150, "Close with ✕ or Esc. Opening Settings again brin
 text(p, 336, 690, "Other pages on the rail", "large")
 page_link(p, 336, 740, "p7")
 page_link(p, 616, 740, "p6")
+page_link(p, 336, 950, "p10")
 add(p, {
     "type": "table", "x": 1020, "y": 760,
     "cols": {"c1": {"at": 1, "w": 160}, "c2": {"at": 2, "w": 260}, "c3": {"at": 3, "w": 300}, "c4": {"at": 4, "w": 120}},
@@ -302,8 +304,8 @@ text(p, 1020, 1210, "*The installer ticks \"Start Cat Type when I sign in\" by d
 p = "p6"
 header(p, "5 · Unlock & dress up",
        "Typing earns accessories. When you pass an item's goal, a notification says so and the tray marks a new "
-       "item; opening Settings then jumps to the Wardrobe with each carousel on the new piece. Hover to try "
-       "things on, click to wear.")
+       "item; opening Settings then jumps to the Wardrobe, where each of the six carousels (Hats, Glasses, "
+       "Neckwear, Outfits, Back, Ears) turns to the new piece. Hover to try things on, click to wear.")
 a = act(p, 0, 120, 180, 80, "Keep typing")
 b = decide(p, 276, 80, 290, 160, "Passed an item's goal? (e.g. 250 keystrokes)")
 arrow(p, a, b, "right", "left")
@@ -322,7 +324,7 @@ arrow(p, e, f, "right", "left", "hover")
 g = shot(p, "wardrobe-default", 1901, 360, S, SH, "Click to wear (Butter fill and ✓); click again to take off",
          "Wardrobe with worn items highlighted and ticked.", cap_wrap=360)
 arrow(p, f, g, "bottom", "top", "click")
-shot(p, "wardrobe-locked-closeup", 2341, -60, 333, 215, "Locked tile: padlock, and the goal with your progress",
+shot(p, "wardrobe-locked-closeup", 2341, -60, 333, 210, "Locked tile: padlock, and the goal with your progress",
      "Tooltip on the locked Crown tile: 100,000 keystrokes · 48,210 / 100,000.", cap_wrap=333)
 block(p, 2341, 200, 333, 130, "**Mix it up** (pill on the cat stage): a random unlocked item for every slot, saved.",
       align="left")
@@ -330,9 +332,12 @@ section(p, -24, 500, 1800, 420, "Other paths")
 block(p, 0, 540, 300, 130, "Settings already open? The tiles update live, with the yellow dot.", align="left")
 block(p, 324, 540, 300, 130, "Unlocks found at start-up from earlier typing are silent: no notification, no "
       "\"New item\".", align="left")
-block(p, 648, 540, 300, 130, "Secret rewards stay hidden until earned; locked tiles never hint at them.",
+block(p, 648, 540, 300, 130, "Secret rewards and gifts stay hidden until earned; locked tiles never hint at them.",
       align="left")
 block(p, 0, 700, 300, 150, "Nothing is worn automatically: you choose when to put a new item on.", align="left")
+block(p, 324, 700, 300, 150, "Got an unlock code? Redeeming it on the About page adds a gift the same way, "
+      "with the yellow dot.", align="left")
+page_link(p, 648, 700, "p10")
 shot(p, "wardrobe-first-run", 1012, 560, S, SH, "A brand-new player: everything still locked",
      "Wardrobe for a new user with every tile locked.", cap_wrap=360)
 shot(p, "wardrobe-new-unlock", 1396, 560, S, SH, "Settings already open when an item arrives",
@@ -376,28 +381,28 @@ arrow(p, a1, c1, "right", "left")
 arrow(p, a2, t1, "right", "left")
 dd = decide(p, 994, -35, 250, 150, "Newer version?")
 arrow(p, c1, dd, "right", "left")
-c3 = shot(p, "update-available-footer", 1388, 20, FW, FH, "Update available", "Footer: Update to 1.2.0 · v1.1.1 · Open release page.")
-img(p, "tray-menu-update-available", 1388, 110, 253, 107, "Tray menu: Update to Cat Type 1.2.0.")
+c3 = shot(p, "update-available-footer", 1388, 20, FW, FH, "Update available", "Footer: Update to 1.4.0 · v1.3.1 · Open release page.")
+img(p, "tray-menu-update-available", 1388, 110, 253, 107, "Tray menu: Update to Cat Type 1.4.0.")
 notif(p, 1388, 250, FW, 120, "Cat Type update available",
-      "Cat Type 1.2.0 is available. Choose Update to Cat Type 1.2.0 in the menu to get it.", "tray check only")
+      "Cat Type 1.4.0 is available. Choose Update to Cat Type 1.4.0 in the menu to get it.", "tray check only")
 arrow(p, dd, c3, "right", "left", "Yes")
 c4 = shot(p, "update-downloading-footer", 1988, 20, FW, FH, "Downloading", "Footer: Downloading update… 42%.")
 img(p, "tray-menu-update-downloading", 1988, 110, 240, 107, "Tray menu: Downloading Update, greyed out.")
 text(p, 1988, 250, "Then \"Verifying…\" and \"Preparing…\": the download is checked against its checksum. "
      "Cat Type stays usable throughout.", "small", wrap=FW)
-arrow(p, c3, c4, "right", "left", "Update to 1.2.0")
+arrow(p, c3, c4, "right", "left", "Update to 1.4.0")
 c5 = shot(p, "update-ready-footer", 2588, 20, FW, FH, "Ready to restart", "Footer: Restart to update.")
 img(p, "tray-menu-update-ready", 2588, 110, 209, 107, "Tray menu: Restart to Update.")
-notif(p, 2588, 250, FW, 110, "Cat Type update ready", "Cat Type 1.2.0 is ready — restart to update.")
+notif(p, 2588, 250, FW, 110, "Cat Type update ready", "Cat Type 1.4.0 is ready — restart to update.")
 arrow(p, c4, c5, "right", "left")
 c6 = block(p, 3188, -20, 300, 130, "Cat Type quits, the installer runs silently and the new version reopens.")
 arrow(p, c5, c6, "right", "left", "Restart")
 u = shot(p, "update-uptodate-footer", 891, 460, FW, FH, "No: says so for 5 s, then back to Check for updates",
          "Footer: Cat Type is up to date.", cap_wrap=FW)
 arrow(p, dd, u, "bottom", "top", "No")
-notif(p, 891, 530, FW, 110, "Cat Type is up to date", "Cat Type 1.1.1 is the newest version.", "tray check only")
+notif(p, 891, 530, FW, 110, "Cat Type is up to date", "Cat Type 1.3.1 is the newest version.", "tray check only")
 shot(p, "update-available", 1388, 460, S, SH, "Where the footer sits in Settings",
-     "Settings window with Update to 1.2.0 in the footer.")
+     "Settings window with Update to 1.4.0 in the footer.")
 section(p, -24, 820, 1960, 330, "When something goes wrong")
 fl = shot(p, "update-failed-footer", 0, 900, FW, FH, "A check or download fails", "Footer: Update failed: the download was interrupted.")
 arrow(p, t1, fl, "bottom", "top", "error")
@@ -407,7 +412,7 @@ block(p, 500, 870, 420, 120, "A failed download shows \"Update failed. Try again
 block(p, 944, 870, 470, 140, "Update didn't install: on the next launch the footer says so, with Open release "
       "page.", align="left")
 notif(p, 1438, 870, 470, 140, "Cat Type couldn't update",
-      "Cat Type 1.2.0 couldn't be installed. Download it from the Cat Type releases page.")
+      "Cat Type 1.4.0 couldn't be installed. Download it from the Cat Type releases page.")
 block(p, 500, 1010, 420, 110, "Quitting before Restart discards the download; the next check offers it again.",
       align="left")
 
@@ -441,11 +446,52 @@ arrow(p, un, ub, "right", "left")
 note(p, 924, 920, 360, 140, "reinstalling brings the cat back exactly as it was, but nothing offers a way to "
      "clear that progress.")
 
+# ----------------------------------------------------------------- p10 about
+p = "p10"
+header(p, "9 · About & unlock codes",
+       "The fourth page on the Settings rail. Four link rows open pages of the Cat Type website in the browser, and "
+       "a box takes unlock codes: words that add gifts to the Wardrobe. Capitals, spaces and dashes don't matter, "
+       "and Enter works like Redeem. The sample word and the Striped tee below stand in for a real code and gift, "
+       "which this board never shows.", wrap=1700)
+a = act(p, 0, 170, 220, 90, "Settings › About on the rail")
+m = shot(p, "about-main", 316, 0, HS, HSH, "About: link rows, then the unlock code box",
+         "About page: Website, Help, Privacy and What's new rows, then Got a code? with a text box and Redeem.")
+arrow(p, a, m, "right", "left")
+block(p, 316, 490, 540, 120, "**Website, Help, Privacy, What's new**: each row opens that page in the browser. "
+      "Settings stays open behind it.", align="left")
+c = shot(p, "about-typed", 1000, 75, S, SH, "Type a code", "The code box holding SAMPLE CODE.")
+arrow(p, m, c, "right", "left", "types")
+dd = decide(p, 1456, 145, 250, 160, "What does the code give?")
+arrow(p, c, dd, "right", "left", "Redeem or Enter")
+u = shot(p, "about-unlocked", 1850, 75, S, SH, "New items: it names them and clears the box",
+         "About page saying: Unlocked: Striped tee. It's waiting in the Wardrobe.", cap_wrap=360)
+arrow(p, dd, u, "right", "left", "new items")
+w = shot(p, "wardrobe-redeemed", 2306, 75, S, SH, "Wardrobe: unlocked at once, with the yellow dot",
+         "Wardrobe with the Striped tee unlocked in Outfits and marked with a yellow dot.", cap_wrap=360)
+arrow(p, u, w, "right", "left", "Wardrobe")
+text(p, 1850, 400, "Wording: \"Unlocked: Striped tee. It's waiting in the Wardrobe.\" Up to four items are named; "
+     "with more it says how many.", "small", wrap=816)
+other = section(p, 976, 520, 4 * 416 + 24, 520, "Other answers (the typed text stays, except after an unlock)")
+answers = (
+    ("about-many", "More than four items: \"Unlocked 6 items.\"",
+     "About page saying: Unlocked 6 items. They're waiting in the Wardrobe."),
+    ("about-wrong", "Not a code: \"That code didn't work. Check the spelling and try again.\"",
+     "About page with a misspelt code still in the box and: That code didn't work."),
+    ("about-owned", "Used before: \"You already have everything from this code.\"",
+     "About page saying: You already have everything from this code."),
+    ("about-empty", "Nothing typed: \"Type a code first.\"", "About page with an empty box saying: Type a code first."),
+)
+for i, (key, cap, alt) in enumerate(answers):
+    shot(p, key, 1000 + i * 416, 640, S, SH, cap, alt, cap_wrap=380)
+arrow(p, dd, other, "bottom", "top")
+note(p, 0, 700, 856, 110, "nothing in the Wardrobe hints that codes exist, because gifts stay hidden until "
+     "redeemed. The About page is the only place that mentions them.")
+
 # --------------------------------------------------------------- p1 overview
 p = "p1"
 text(p, 0, -330, "Cat Type — Windows user flows", "title")
 text(p, 0, -254,
-     "Every way a person moves through Cat Type 1.1.1 on Windows, in eight flows with "
+     "Every way a person moves through Cat Type 1.3.1 on Windows, in nine flows with "
      f"{len({d['src'] for _, d in elements if d['type'] == 'image'})} screenshots of the real app. Start with the journey: install, type, earn and dress up, check your stats, update, and pause or "
      "leave. The tray menu and the Settings window are the two hubs that every flow passes through. Each card "
      "opens its page.", "body", wrap=1500)
@@ -459,6 +505,7 @@ blurbs = {
     "p9": "Turn the cat off, quit, sign-in start, uninstall",
     "p4": "Double-click for Settings; the menu reflects state",
     "p5": "Every control, its options and defaults",
+    "p10": "Website links, and unlock codes for gifts",
 }
 text(p, 0, -60, "The journey", "large")
 prev = None
@@ -470,23 +517,22 @@ for i, pid in enumerate(journey):
         arrow(p, prev, card, "right", "left")
     prev = card
 text(p, 0, 330, "The hubs, reached from every flow", "large")
-for i, pid in enumerate(("p4", "p5")):
+for i, pid in enumerate(("p4", "p5", "p10")):
     x = i * 336
     page_link(p, x, 390, pid)
     text(p, x, 586, blurbs[pid], "small", wrap=240)
-text(p, 760, 330, "Key", "large")
-act(p, 760, 390, 220, 64, "Something you do")
-decide(p, 1000, 376, 200, 92, "A decision")
-block(p, 760, 480, 220, 70, "A step with no screenshot")
-notif(p, 1000, 480, 260, 90, "Title", "Exact text from the code")
-note(p, 760, 580, 500, 70, "worth a look")
-text(p, 1290, 400, "Screens are real captures of Cat Type 1.1.1. Notifications are written out as their exact "
+text(p, 1100, 330, "Key", "large")
+act(p, 1100, 390, 220, 64, "Something you do")
+decide(p, 1340, 376, 200, 92, "A decision")
+block(p, 1100, 480, 220, 70, "A step with no screenshot")
+notif(p, 1340, 480, 260, 90, "Title", "Exact text from the code")
+note(p, 1100, 580, 500, 70, "worth a look")
+text(p, 1630, 400, "Screens are real captures of Cat Type 1.3.1. Notifications are written out as their exact "
      "text, because a screen capture can't isolate them.", "small", wrap=380)
 section(p, -24, 760, 2000, 250, "Observations from mapping (all on the flow pages)")
 obs = (
     "Settings dropdowns use a plain Windows menu, unlike the toybox styling around them (4 · Settings).",
     "The installer shows Inno Setup's generic box picture, not Cat Type art (1 · Install).",
-    "Windows has no Help or About entry: the version shows only in the Settings footer.",
     "A paused cat looks the same in the tray, so it's easy to forget it's off (8 · Pause).",
     "Uninstall keeps settings, stats and unlocks, with no way to clear them (8 · Uninstall).",
     "The portable exe updates by installing into the Programs folder, not in place (from the code; not "
@@ -494,11 +540,13 @@ obs = (
 )
 for i, t in enumerate(obs):
     block(p, i * 330, 790, 310, 190, t, "pink", "rounded", align="left")
+text(p, 0, 1170, "Changed since the first version of this board (1.1.1): the About page and unlock codes "
+     "(9 · About), and an Outfits row in the Wardrobe.", "small", wrap=1500)
 text(p, 0, 1060, "Not on Windows, left for the Apple board: the Input Monitoring setup guide, the Secure Keyboard "
      "Entry notice and its tray item, and the picture of your cat in unlock notifications.", "small", wrap=1500)
-text(p, 0, 1110, "How this was made: Cat Type 1.1.1 (origin/main 873c9af) run from source on Windows 11 with a "
-     "sandbox profile and sample stats; screens captured by scripts in scripts/flowmap/ of the flow-map "
-     "worktree, so the board can be refreshed after UI changes.", "small", wrap=1500)
+text(p, 0, 1110, "How this was made: Cat Type 1.3.1 (main at ee9b479) run from source on Windows 11 with a "
+     "sandbox profile and sample stats; screens captured by the scripts in scripts/flowmap/, so the board "
+     "can be refreshed after UI changes.", "small", wrap=1500)
 
 # ------------------------------------------------------------------ batches
 ops = [{"op": "set", "path": "board/pages", "data": {"pages": {

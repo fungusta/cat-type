@@ -27,6 +27,7 @@ from capture import (  # noqa: E402
 make_dpi_aware()
 
 from auto_update import UpdateUiState  # noqa: E402
+from achievements import Redemption  # noqa: E402
 from cat_accessories import ACCESSORY_BY_ID  # noqa: E402
 from cat_settings import AppSettings  # noqa: E402
 from settings_window import SettingsWindow  # noqa: E402
@@ -49,7 +50,13 @@ SAMPLE_METRICS = UsageMetrics(
         for hour, count in ((8, 60), (9, 180), (10, 290), (11, 140), (13, 150), (14, 420), (15, 610), (16, 290))
     },
 )
-UNLOCKED = {"ribbon-clip", "round-glasses", "bell-collar", "bow-tie", "beanie", "party-hat", "angel-wings", "sunglasses"}
+UNLOCKED = {"raincoat", "ribbon-clip", "round-glasses", "bell-collar", "bow-tie", "beanie", "party-hat", "angel-wings", "sunglasses"}
+# The About scenes never use a real unlock code or show a gift: a stub decides
+# what the typed sample word does, and the item it "unlocks" is an ordinary
+# typing reward standing in for a gift.
+SAMPLE_CODE = "SAMPLE CODE"
+STAND_IN = ACCESSORY_BY_ID["striped-tee"]
+MANY = tuple(ACCESSORY_BY_ID[i] for i in ("striped-tee", "headphones", "crown", "chef-hat", "wizard-hat", "tuxedo"))
 DRESSED = AppSettings(cat_style="ginger", hat="beanie", glasses="round-glasses", neck="bell-collar")
 
 
@@ -120,9 +127,9 @@ def scenes(root: tk.Tk):
     yield "update-idle", update(UpdateUiState("idle", "Ready to check for updates.")), None, "window"
     yield "update-checking", update(UpdateUiState("checking", "Checking for updates…")), None, "window"
     yield "update-uptodate", update(UpdateUiState("idle", "Cat Type is up to date.")), None, "window"
-    yield "update-available", update(UpdateUiState("available", "Cat Type 1.2.0 is available.", "1.2.0")), None, "window"
-    yield "update-downloading", update(UpdateUiState("downloading", "Downloading update… 42%", "1.2.0")), None, "window"
-    yield "update-ready", update(UpdateUiState("ready", "Cat Type 1.2.0 is ready — restart to update.", "1.2.0")), None, "window"
+    yield "update-available", update(UpdateUiState("available", "Cat Type 1.4.0 is available.", "1.4.0")), None, "window"
+    yield "update-downloading", update(UpdateUiState("downloading", "Downloading update… 42%", "1.4.0")), None, "window"
+    yield "update-ready", update(UpdateUiState("ready", "Cat Type 1.4.0 is ready — restart to update.", "1.4.0")), None, "window"
     yield "update-failed", update(UpdateUiState("idle", "Update failed: the download was interrupted.")), None, "window"
 
     # Metrics page
@@ -141,6 +148,43 @@ def scenes(root: tk.Tk):
         "Wardrobe", DRESSED, newly_unlocked=(ACCESSORY_BY_ID["party-hat"],),
     ), None, "window"
     yield "wardrobe-first-run", first_run("Wardrobe"), None, "window"
+
+    # About page: links and unlock codes
+    def about(result=None, typed="", redeem=False, page=None):
+        def make():
+            holder = {}
+
+            def redeem_code(_code):
+                outcome = result or Redemption("unknown")
+                if outcome.status == "unlocked":
+                    win = holder["win"]
+                    win.update_unlocks(win.unlocked_accessories | {i.id for i in outcome.items}, outcome.items)
+                return outcome
+
+            holder["win"] = window("About", DRESSED, on_redeem_code=redeem_code)
+            return holder["win"]
+
+        def prepare(win):
+            win.code_text.set(typed)
+            if redeem:
+                win._redeem_code()
+            if page:
+                win.show_page(page)
+        return make, prepare
+
+    for name, args in (
+        ("about-main", {}),
+        ("about-typed", {"typed": SAMPLE_CODE}),
+        ("about-unlocked", {"typed": SAMPLE_CODE, "redeem": True, "result": Redemption("unlocked", (STAND_IN,))}),
+        ("about-many", {"typed": SAMPLE_CODE, "redeem": True, "result": Redemption("unlocked", MANY)}),
+        ("about-wrong", {"typed": "SAMPEL CODE", "redeem": True, "result": Redemption("unknown")}),
+        ("about-owned", {"typed": SAMPLE_CODE, "redeem": True, "result": Redemption("owned")}),
+        ("about-empty", {"typed": "", "redeem": True, "result": Redemption("empty")}),
+        ("wardrobe-redeemed", {"typed": SAMPLE_CODE, "redeem": True, "result": Redemption("unlocked", (STAND_IN,)),
+                               "page": "Wardrobe"}),
+    ):
+        make, prepare = about(**args)
+        yield name, make, prepare, "window"
 
     # First launch
     yield "first-settings", first_run("Settings"), None, "window"
@@ -285,7 +329,7 @@ def main() -> None:
 
     root.after(100, step)
     # Hard stop so a stuck scene can never hang the run.
-    root.after(240_000, root.quit)
+    root.after(480_000, root.quit)
     root.mainloop()
 
 
