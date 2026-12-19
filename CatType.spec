@@ -139,7 +139,7 @@ if is_macos:
         name="Cat Type.app",
         icon=str(icon_path),
         bundle_identifier="com.fungusta.cat-type",
-        version="1.1.1",
+        version="1.2.0",
         info_plist={
             "LSUIElement": True,
             "NSHighResolutionCapable": True,

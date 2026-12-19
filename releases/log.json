@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.2.0",
+    "date": "2026-12-19",
+    "size": "minor",
+    "headline": "New outfits, back items and an About page",
+    "points": [
+      "Capes are gone; balloons, a rainbow and a paper parasol take their place.",
+      "Suits and the tuxedo now sit in a new Outfits section, with five new outfits to earn.",
+      "The new About page has helpful links and a place to enter unlock codes."
+    ]
+  },
+  {
     "version": "1.1.1",
     "date": "2026-12-18",
     "size": "patch",
