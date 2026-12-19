@@ -108,15 +108,16 @@ def _add_accessory(root: ET.Element, source: Path, accessory_id: str, slot: str)
             part.set("clip-path", f"url(#{clip_id})")
     if slot == "back":
         root.insert(0, layer)
-    elif slot == "neck":
-        # The cats share a body/head/paw structure; neckwear must sit behind
-        # the animated paws without being hidden by the continuous body.
+    elif slot in ("body", "neck"):
+        # The cats share a body/head/paw structure; outfits and neckwear must
+        # sit behind the animated paws without being hidden by the continuous
+        # body. Outfits go in first, so neckwear lands on top of them.
         for parent in root.iter():
             for index, child in enumerate(parent):
                 if child.get("id") == "paw-left":
                     parent.insert(index, layer)
                     return
-        raise ValueError("Cat artwork has no paw layer for neckwear")
+        raise ValueError(f"Cat artwork has no paw layer for {slot} accessories")
     else:
         root.append(layer)
     if front_layer is not None:
@@ -194,6 +195,7 @@ def posed_svg(
     hat: object = "none",
     glasses: object = "none",
     neck: object = "none",
+    body: object = "none",
     back: object = "none",
     ears: object = "none",
     state: FrameState | None = None,
@@ -206,6 +208,7 @@ def posed_svg(
     hat_id = _accessory_id(hat, "hat")
     glasses_id = _accessory_id(glasses, "glasses")
     neck_id = _accessory_id(neck, "neck")
+    body_id = _accessory_id(body, "body")
     back_id = _accessory_id(back, "back")
     ears_id = _accessory_id(ears, "ears")
     root = ET.fromstring(source.read_text(encoding="utf-8"))
@@ -231,6 +234,7 @@ def posed_svg(
                 "stroke-width": "2.2", "stroke-linecap": "round", "stroke-linejoin": "round",
             })
     _add_accessory(root, source, back_id, "back")
+    _add_accessory(root, source, body_id, "body")
     _add_accessory(root, source, neck_id, "neck")
     _add_accessory(root, source, glasses_id, "glasses")
     _add_accessory(root, source, hat_id, "hat")
@@ -295,6 +299,7 @@ def vector_png(
     hat: object = "none",
     glasses: object = "none",
     neck: object = "none",
+    body: object = "none",
     back: object = "none",
     ears: object = "none",
     margin: bool = False,
@@ -310,8 +315,8 @@ def vector_png(
         raise ValueError("Cat render size must be positive")
     if scale < 1 or size % scale:
         raise ValueError("Cat render size must be a whole multiple of the scale")
-    outfit = tuple(_accessory_id(value, slot) for slot, value in
-                   zip(ACCESSORY_SLOTS, (hat, glasses, neck, back, ears)))
+    worn = {"hat": hat, "glasses": glasses, "neck": neck, "body": body, "back": back, "ears": ears}
+    outfit = tuple(_accessory_id(worn[slot], slot) for slot in ACCESSORY_SLOTS)
     if state is not None and state.still:
         if state.pose != name:
             raise ValueError(f"Frame state pose {state.pose!r} does not match {name!r}")
@@ -365,6 +370,7 @@ def load_frame(
     hat: object = "none",
     glasses: object = "none",
     neck: object = "none",
+    body: object = "none",
     back: object = "none",
     ears: object = "none",
     margin: bool = False,
@@ -374,8 +380,8 @@ def load_frame(
     source = frame_source_path(assets_root, variant, name)
     with Image.open(
         BytesIO(vector_png(source, name, size, hat=hat, glasses=glasses,
-                           neck=neck, back=back, ears=ears, margin=margin,
-                           state=state))
+                           neck=neck, body=body, back=back, ears=ears,
+                           margin=margin, state=state))
     ) as image:
         frame = image.convert("RGBA")
     if color_key_safe:
@@ -389,9 +395,38 @@ _ITEM_OVERSAMPLE = 4
 _ITEM_PADDING = 4
 
 
+# An outfit alone is a wide band (it is cut to each cat's body when worn),
+# so its tile shows it cut to a little shirt instead, with an ink edge.
+GARMENT_SHAPE = (
+    "M36 79 L46 79 Q60 86 74 79 L84 79 L104 88 L98 101 L88 98 "
+    "L88 119 L32 119 L32 98 L22 101 L16 88 Z"
+)
+
+
+def _garment_thumbnail(root: ET.Element) -> None:
+    """Cut an outfit's shapes to ``GARMENT_SHAPE`` and outline it."""
+    clip_id = "garment-thumbnail-clip"
+    garment = ET.Element(f"{SVG}g", {"clip-path": f"url(#{clip_id})"})
+    for child in list(root):
+        if child.tag.rsplit("}", 1)[-1] not in {"title", "desc", "defs"}:
+            root.remove(child)
+            garment.append(child)
+    definitions = ET.SubElement(root, f"{SVG}defs")
+    clip = ET.SubElement(definitions, f"{SVG}clipPath", {"id": clip_id})
+    ET.SubElement(clip, f"{SVG}path", {"d": GARMENT_SHAPE})
+    root.append(garment)
+    ET.SubElement(root, f"{SVG}path", {
+        "d": GARMENT_SHAPE, "fill": "none", "stroke": "#1f2433",
+        "stroke-width": "2.2", "stroke-linejoin": "round",
+    })
+
+
 @lru_cache(maxsize=128)
 def _cached_item_png(source: Path, size: int) -> bytes:
     root = ET.fromstring(source.read_text(encoding="utf-8"))
+    item = ACCESSORY_BY_ID.get(source.stem)
+    if item is not None and item.slot == "body":
+        _garment_thumbnail(root)
     span = BASE_SIZE + 2 * _ITEM_MARGIN
     root.set("viewBox", f"{-_ITEM_MARGIN} {-_ITEM_MARGIN} {span} {span}")
     pixels = size * _ITEM_OVERSAMPLE * span // BASE_SIZE

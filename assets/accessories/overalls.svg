@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+  <title>Overalls</title>
+  <desc>Editable denim overalls with a front bib pocket, shoulder straps and gold buttons over a red shirt, fitted to the cat's chest behind the typing paws.</desc>
+  <g id="overalls" stroke="#1f2a44" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <g id="overalls-denim" data-clip-to-body="true">
+      <path fill="#e0625a" d="M2 78 C24 81 42 81 60 81 C78 81 96 81 118 78 L118 119 L2 119 Z"/>
+      <path fill="none" stroke="#b9413b" stroke-width="1.6" d="M2 79.5 C24 82.5 42 82.5 60 82.5 C78 82.5 96 82.5 118 79.5"/>
+      <path fill="#5b86c4" d="M0 104 L120 104 L120 120 L0 120 Z"/>
+      <path fill="#5b86c4" d="M40 87 L80 87 L82 104 L38 104 Z"/>
+      <path fill="#5b86c4" d="M20 80 L30 81 L44 90 L40 93 Z M100 80 L90 81 L76 90 L80 93 Z"/>
+      <path fill="#4a74b0" d="M50 91 L70 91 L69 100 Q60 103 51 100 Z"/>
+      <path fill="none" stroke="#f2c55c" stroke-width="1.2" stroke-dasharray="2 2" d="M42 89 L78 89 M52.5 93 L67.5 93"/>
+    </g>
+    <circle cx="43" cy="90.5" r="2.4" fill="#f2c55c" stroke-width="1.4"/>
+    <circle cx="77" cy="90.5" r="2.4" fill="#f2c55c" stroke-width="1.4"/>
+  </g>
+</svg>

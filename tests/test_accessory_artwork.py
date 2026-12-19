@@ -42,28 +42,46 @@ class AccessoryArtworkTests(unittest.TestCase):
                                         reaches[side] |= difference > 20
                                 self.assertEqual(reaches, [True, True], 'wrap stops short of the body edges')
 
-    def test_capes_follow_the_crop_line_and_show_a_front_neck_fastening(self):
-        for cape in ('adventure-cape', 'royal-cape'):
-            with self.subTest(cape=cape):
-                with art.load_frame(ASSETS, 'white', 'idle', 120) as plain, art.load_frame(
-                    ASSETS, 'white', 'idle', 120, back=cape
-                ) as dressed:
-                    # A short cape must not create a second lower silhouette
-                    # beneath the cat's existing cropped body.
-                    plain_alpha = plain.getchannel('A').crop((0, 104, 120, 120)).point(
-                        lambda alpha: 255 if alpha > 0 else 0
-                    )
-                    cape_alpha = dressed.getchannel('A').crop((0, 104, 120, 120)).point(
-                        lambda alpha: 255 if alpha >= 128 else 0
-                    )
-                    self.assertIsNone(ImageChops.subtract(cape_alpha, plain_alpha).getbbox())
+    def test_outfits_follow_the_crop_line_and_cover_the_chest(self):
+        outfits = [item.id for item in ACCESSORIES if item.slot == 'body']
+        self.assertIn('suit-and-tie', outfits)
+        self.assertIn('tuxedo', outfits)
+        for outfit in outfits:
+            for variant in CAT_VARIANTS:
+                with self.subTest(outfit=outfit, variant=variant):
+                    with art.load_frame(ASSETS, variant, 'idle', 120) as plain, art.load_frame(
+                        ASSETS, variant, 'idle', 120, body=outfit
+                    ) as dressed:
+                        # An outfit is cut to the body: it never widens the
+                        # silhouette or adds a lower one beneath the crop.
+                        plain_alpha = plain.getchannel('A').point(lambda alpha: 255 if alpha > 0 else 0)
+                        dressed_alpha = dressed.getchannel('A').point(lambda alpha: 255 if alpha >= 128 else 0)
+                        self.assertIsNone(ImageChops.subtract(dressed_alpha, plain_alpha).getbbox())
+                        # It shows on the chest between the paws, below the mouth.
+                        self.assertNotEqual(
+                            plain.crop((40, 84, 80, 100)).tobytes(),
+                            dressed.crop((40, 84, 80, 100)).tobytes(),
+                        )
+                        self.assertEqual(
+                            plain.crop((36, 50, 84, 76)).tobytes(),
+                            dressed.crop((36, 50, 84, 76)).tobytes(),
+                        )
 
-                    # The fastening is foreground neckwear, so it remains
-                    # visible over the body while staying below the mouth.
-                    self.assertNotEqual(
-                        plain.crop((36, 76, 84, 96)).tobytes(),
-                        dressed.crop((36, 76, 84, 96)).tobytes(),
-                    )
+    def test_neckwear_is_drawn_over_an_outfit(self):
+        with art.load_frame(ASSETS, 'white', 'idle', 120, body='striped-tee') as tee, art.load_frame(
+            ASSETS, 'white', 'idle', 120, body='striped-tee', neck='bow-tie'
+        ) as both, art.load_frame(ASSETS, 'white', 'idle', 120, neck='bow-tie') as tie:
+            box = (58, 85, 62, 89)  # the bow tie's knot
+            self.assertNotEqual(both.crop(box).tobytes(), tee.crop(box).tobytes())
+            self.assertEqual(both.crop(box).tobytes(), tie.crop(box).tobytes())
+
+    def test_rainbow_clouds_rest_in_front_of_the_shoulders(self):
+        with art.load_frame(ASSETS, 'charcoal', 'idle', 120) as plain, art.load_frame(
+            ASSETS, 'charcoal', 'idle', 120, back='rainbow'
+        ) as dressed:
+            # Inside the charcoal body, so only a front layer can change it.
+            self.assertNotEqual(plain.crop((10, 56, 20, 64)).tobytes(),
+                                dressed.crop((10, 56, 20, 64)).tobytes())
 
     def test_collar_wraps_to_each_body_edge_without_widening_the_silhouette(self):
         for variant in CAT_VARIANTS:

@@ -68,7 +68,7 @@ test("build writes a complete project for each cut", async (t) => {
     "index.html", "advert.css", "js/advert.js", "js/gsap.min.js",
     "fonts/nunito-latin-700-normal.woff2", "fonts/nunito-latin-800-normal.woff2",
     "assets/cats/gray.svg", "assets/cats/ginger.svg", "assets/cats/black-white.svg",
-    ...["wizard-hat", "sunglasses", "red-bandana", "crown", "royal-cape", "party-hat", "dragon-wings", "beanie", "bow-tie"]
+    ...["wizard-hat", "sunglasses", "red-bandana", "crown", "rainbow", "party-hat", "dragon-wings", "beanie", "bow-tie"]
       .map((id) => `assets/accessories/${id}.svg`),
   ]) assert.ok(existsSync(join(outDir, file)), `${cut}: ${file}`);
   const soundtrack = parseWav(await readFile(join(outDir, "sfx/soundtrack.wav")), "soundtrack");

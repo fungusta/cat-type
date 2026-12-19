@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+  <title>Paper parasol</title>
+  <desc>Editable coral paper parasol with cream ribs and a wooden handle, resting on the cat's left shoulder and opened above its head.</desc>
+  <g id="paper-parasol" stroke="#4a2a2a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <g data-motion-frames=";rotate(-4 44 62);rotate(4 44 62)">
+      <g transform="translate(44 62) rotate(-12)">
+        <path fill="none" stroke="#4a2a2a" stroke-width="4.4" d="M0 0 L0 -54"/>
+        <path fill="none" stroke="#c99560" stroke-width="2.4" d="M0 0 L0 -54"/>
+        <path fill="#f2836f" d="M-26 -36 Q-22 -51 0 -54 Q22 -51 26 -36 Q22.75 -39.5 19.5 -36 Q16.25 -39.5 13 -36 Q9.75 -39.5 6.5 -36 Q3.25 -39.5 0 -36 Q-3.25 -39.5 -6.5 -36 Q-9.75 -39.5 -13 -36 Q-16.25 -39.5 -19.5 -36 Q-22.75 -39.5 -26 -36 Z"/>
+        <path fill="#f7a693" stroke="none" d="M-19.5 -36.5 Q-14 -48 0 -53 Q-8 -46 -6.5 -36.5 Q-9.75 -39.5 -13 -36.5 Q-16.25 -39.5 -19.5 -36.5 Z M6.5 -36.5 Q8 -46 0 -53 Q14 -48 19.5 -36.5 Q16.25 -39.5 13 -36.5 Q9.75 -39.5 6.5 -36.5 Z"/>
+        <path fill="none" stroke="#fff2e0" stroke-width="1.2" d="M0 -53 L-19.5 -37.5 M0 -53 L-6.5 -37.5 M0 -53 L6.5 -37.5 M0 -53 L19.5 -37.5"/>
+        <path fill="#c99560" stroke-width="1.6" d="M-1.6 -57 L1.6 -57 L1.2 -54 L-1.2 -54 Z"/>
+      </g>
+    </g>
+  </g>
+</svg>

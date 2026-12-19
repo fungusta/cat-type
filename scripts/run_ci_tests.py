@@ -31,6 +31,7 @@ TEST_MODULES = (
     "tests.test_accessory_artwork",
     "tests.test_wardrobe",
     "tests.test_wardrobe_integration",
+    "tests.test_unlock_codes",
     "tests.test_macos_notifications",
     "tests.test_permission_guide",
     "tests.test_macos_secure_input",

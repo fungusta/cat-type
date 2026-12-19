@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+  <title>Striped tee</title>
+  <desc>Editable cream tee with navy stripes and a navy crew neck, fitted to the cat's chest behind the typing paws.</desc>
+  <g id="striped-tee" stroke="#1f2a44" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <g id="striped-tee-shirt" data-clip-to-body="true">
+      <path fill="#fbf4e6" d="M2 78 C24 81 42 81 60 81 C78 81 96 81 118 78 L118 119 L2 119 Z"/>
+      <path fill="none" stroke="#3f5ea8" stroke-width="3.6" stroke-linecap="butt" d="M0 89 L120 89 M0 97 L120 97 M0 105 L120 105 M0 113 L120 113"/>
+      <path fill="none" stroke="#3f5ea8" stroke-width="3.4" d="M2 79.5 C24 82.5 42 82.5 60 82.5 C78 82.5 96 82.5 118 79.5"/>
+    </g>
+  </g>
+</svg>

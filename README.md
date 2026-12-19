@@ -90,24 +90,31 @@ you choose when to equip them. Existing typing history counts toward every rewar
 | Ribbon clip | A Little Flair | 250 total keystrokes |
 | Round glasses | First Steps | 1,000 total keystrokes |
 | Bell collar | Bells and Whiskers | 2,500 total keystrokes |
+| Striped tee | Earned Your Stripes | 4,000 total keystrokes |
 | Bow tie | Helping Paw | 5,000 total keystrokes |
 | Beanie | Getting Comfortable | 10,000 total keystrokes |
 | Leaf sprout | Growing Together | 15,000 total keystrokes |
 | Star glasses | Star Typist | 25,000 total keystrokes |
 | Party hat | Cause for Celebration | 50,000 total keystrokes |
+| Raincoat | Come Rain or Shine | 60,000 total keystrokes |
 | Travel satchel | Packed for Adventure | 75,000 total keystrokes |
 | Crown | Keyboard Royalty | 100,000 total keystrokes |
 | Pixel glasses | Pixel Purrfect | 150,000 total keystrokes |
+| Suit and tie | Business Casual | 200,000 total keystrokes |
 | Wizard hat | Spellbound | 250,000 total keystrokes |
+| Balloon bunch | Super Typist | 350,000 total keystrokes |
 | Dragon wings | Here Be Dragons | 500,000 total keystrokes |
+| Tuxedo | Black Tie Affair | 750,000 total keystrokes |
 | Golden wings | Million Meows | 1,000,000 total keystrokes |
-| Royal cape | Legendary Companion | 2,000,000 total keystrokes |
+| Rainbow | Legendary Companion | 2,000,000 total keystrokes |
 | Daisy clip | Budding Friendship | Type on 3 different days |
 | Sunglasses | Regular Companion | Type on 7 different days; they need not be consecutive |
+| Cozy sweater | Sweater Weather | Type on 10 different days |
 | Aviator goggles | Taking Flight | Type on 14 different days |
 | Red bandana | Daily Purr | Type on 30 different days |
+| Overalls | Hard at Work | Type on 50 different days |
 | Sailor hat | Steady Sailing | Type on 60 different days |
-| Adventure cape | Faithful Feline | Type on 100 different days |
+| Paper parasol | Faithful Feline | Type on 100 different days |
 | Laurel wreath | A Year of Purrs | Type on 365 different days |
 
 Christmas rewards count the different days you type in December, in any year,
@@ -117,6 +124,7 @@ so progress carries over from one holiday season to the next.
 | --- | --- | --- |
 | Santa hat | Ho Ho Ho | Type on any day in December |
 | Holly sprig | Deck the Halls | Type on 3 different days in December |
+| Holiday sweater | Jolly Jumper | Type on 5 different days in December |
 | Candy cane scarf | Candy Cane Lane | Type on 7 different days in December |
 | Reindeer antlers | Twelve Days of Typing | Type on 12 different days in December |
 | Gift sack | Special Delivery | Type on 20 different days in December |
@@ -131,6 +139,11 @@ an equippable item, and discoveries appear in both tabs immediately.
 Designated beta builds grant **Beta Buddy** and an exclusive purple bandana with
 a gold β emblem. This unlock stays with you when you upgrade to a stable build.
 This stable release preserves earned Beta Buddy rewards without granting new ones.
+
+Some items are gifts: only an unlock code earns them. Enter a code on the
+**About** page; it is matched ignoring case, spaces and dashes, and its items
+appear in **Wardrobe** at once. Codes are kept only as hashes in
+`unlock_codes.py`, which explains how to add one.
 
 Rewards are saved locally in `achievements.json` beside `settings.json` and
 `usage.json`. They remain unlocked even if activity totals later decrease.

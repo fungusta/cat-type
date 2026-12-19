@@ -34,7 +34,7 @@ from cat_artwork import (
     overlay_geometry,
     vector_png,
 )
-from achievements import AchievementStore, AchievementTracker
+from achievements import AchievementStore, AchievementTracker, Redemption
 from cat_accessories import ACCESSORY_BY_ID, ACCESSORY_SLOTS, Accessory
 from app_version import APP_VERSION, IS_BETA_BUILD
 
@@ -839,12 +839,14 @@ class _MacOSNativeOverlaySurface:
         self.hat = "none"
         self.glasses = "none"
         self.neck = "none"
+        self.body = "none"
         self.back = "none"
         self.ears = "none"
 
     def set_outfit(self, hat: str, glasses: str, *, neck: str = "none",
-                   back: str = "none", ears: str = "none") -> None:
-        outfit = (hat, glasses, neck, back, ears)
+                   body: str = "none", back: str = "none", ears: str = "none") -> None:
+        worn = {"hat": hat, "glasses": glasses, "neck": neck, "body": body, "back": back, "ears": ears}
+        outfit = tuple(worn[slot] for slot in ACCESSORY_SLOTS)
         if outfit != tuple(getattr(self, slot) for slot in ACCESSORY_SLOTS):
             for slot, value in zip(ACCESSORY_SLOTS, outfit):
                 setattr(self, slot, value)
@@ -3524,6 +3526,7 @@ class CatTypeApp:
                 else set()
             ),
             newly_unlocked=pending,
+            on_redeem_code=self.redeem_unlock_code,
             on_check_for_updates=self.primary_update_action,
             on_open_release_page=lambda: webbrowser.open(
                 _UnavailableUpdateInstaller.RELEASES_URL
@@ -3552,6 +3555,17 @@ class CatTypeApp:
             self._settings_window.show_page("Wardrobe")
         getattr(self, "_unseen_achievements", set()).clear()
         self._update_tray_monitoring_status()
+
+    def redeem_unlock_code(self, code: str) -> Redemption:
+        """Unlock a code's gifts and show them in the open Wardrobe."""
+        tracker = getattr(self, "achievement_tracker", None)
+        if tracker is None:
+            return Redemption("unknown")
+        result = tracker.redeem(code)
+        window = self._settings_window
+        if result.status == "unlocked" and window is not None and window.exists():
+            window.update_unlocks(tracker.unlocked, result.items)
+        return result
 
     def _return_to_macos_background_policy(self) -> None:
         guide = getattr(self, "_permission_guide", None)

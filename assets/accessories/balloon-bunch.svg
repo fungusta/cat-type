@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+  <title>Balloon bunch</title>
+  <desc>Editable bunch of three balloons in coral, butter yellow and sky blue, tied behind the cat's left shoulder and floating up beside its head.</desc>
+  <g id="balloon-bunch" stroke="#3b2d33" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <g data-motion-frames=";rotate(-5 22 64);rotate(-2.5 22 64);rotate(5 22 64);rotate(2.5 22 64)">
+      <path fill="none" stroke="#6b6070" stroke-width="1" d="M22 64 Q17 52 13 44 M22 64 Q28 40 34 21 M22 64 Q14 45 17 26"/>
+      <ellipse cx="13" cy="36" rx="6.5" ry="8" fill="#7cc2e8"/>
+      <path fill="#7cc2e8" stroke-width="1.2" d="M11.6 43.8 L14.4 43.8 L13 46 Z"/>
+      <ellipse cx="17" cy="17.5" rx="7.6" ry="9.2" fill="#f47c6c"/>
+      <path fill="#f47c6c" stroke-width="1.2" d="M15.4 26.5 L18.6 26.5 L17 28.8 Z"/>
+      <ellipse cx="34" cy="13" rx="6.6" ry="8" fill="#f6d55e"/>
+      <path fill="#f6d55e" stroke-width="1.2" d="M32.6 20.8 L35.4 20.8 L34 23 Z"/>
+      <path fill="none" stroke="#fffaf0" stroke-width="1.6" d="M12.7 12.8 Q13.6 10.3 16 9.6 M9.8 32 Q10.3 30 11.8 29.4 M30.8 8.6 Q31.6 6.6 33.6 6"/>
+    </g>
+  </g>
+</svg>

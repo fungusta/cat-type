@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
 
-from cat_accessories import ACCESSORY_SLOTS, normalize_accessory
+from cat_accessories import ACCESSORY_BY_ID, ACCESSORY_SLOTS, FORMER_SLOTS, normalize_accessory
 
 
 APP_NAME = "Cat Type"
@@ -41,6 +41,7 @@ class AppSettings:
     hat: str = "none"
     glasses: str = "none"
     neck: str = "none"
+    body: str = "none"
     back: str = "none"
     ears: str = "none"
 
@@ -81,8 +82,23 @@ class AppSettings:
             animations=bool(self.animations),
             sounds=bool(self.sounds),
             sound_volume=min(100, max(0, int(self.sound_volume))),
-            **{slot: normalize_accessory(value, slot) for slot, value in self.outfit().items()},
+            **_moved_items(self.outfit()),
         )
+
+
+def _moved_items(outfit: dict[str, object]) -> dict[str, str]:
+    """Each slot's item, keeping one saved under a slot it has since left.
+
+    The suit and tuxedo were once neckwear and are now outfits; someone
+    wearing one keeps wearing it, unless the new slot is already taken.
+    Anything else in the wrong slot is dropped.
+    """
+    normalized = {slot: normalize_accessory(value, slot) for slot, value in outfit.items()}
+    for item_id, former in FORMER_SLOTS.items():
+        slot = ACCESSORY_BY_ID[item_id].slot
+        if outfit.get(former) == item_id and normalized.get(slot) == "none":
+            normalized[slot] = item_id
+    return normalized
 
 
 def default_settings_path() -> Path:

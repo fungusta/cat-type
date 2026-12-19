@@ -34,6 +34,12 @@ map directly onto every cat master.
   y=74 and leave the mouth readable.
 - Hats sit between or across the ears, above the face.
 - Ear accessories sit along the outer right ear, clear of central hats.
+- Outfits (the `body` slot) are clothing over the chest: tees, sweaters,
+  suits. Fill from the neckline down, `M2 78 C24 81 42 81 60 81 C78 81 96 81
+  118 78 L118 119 L2 119 Z`, inside a group marked `data-clip-to-body="true"`,
+  and keep any unclipped detail above y=102, the base of every cat. They sit
+  behind the paws and under neckwear. Their wardrobe tile cuts them to a
+  little shirt (`GARMENT_SHAPE` in `cat_artwork.py`).
 - Neckwear stays below y=78 in the center, under the mouth. Wrapping bands can
   rise at the outer sides to follow the neck. The renderer inserts neckwear
   behind the animated paws, so their movement remains intact.
@@ -43,10 +49,12 @@ map directly onto every cat master.
 - Back accessories render behind the whole cat. Give them visible details
   outside the body silhouette, with transparent margins at every canvas edge.
   A back accessory section marked `data-render-layer="front"` is moved in front
-  of the body and behind the animated paws, which is useful for shoulder
-  fastenings or clasps. Combine it with `data-clip-to-body="true"` when its
-  edges should follow each cat's outline. The adventure and royal capes use
-  both layers.
+  of the body and behind the animated paws, which is useful for things that
+  rest on the shoulders. Combine it with `data-clip-to-body="true"` when its
+  edges should follow each cat's outline. The rainbow's clouds use the front
+  layer. Most of a back item hides behind the head, so put what should show in
+  the open space above the head and beside the shoulders, and keep it at least
+  5 units inside every canvas edge through its motion frames and squash.
 
 Allow room for outlines and antialiasing at 60%, 100%, and 175% size. Keep the
 face region `(36, 50)` to `(84, 76)` untouched by hats, ears, neckwear, and backs.

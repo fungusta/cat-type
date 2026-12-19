@@ -155,10 +155,11 @@ class WardrobeTests(unittest.TestCase):
 
     def test_section_headings_name_each_slot(self):
         self.assertEqual(WardrobeView.SECTION_TITLES, {
-            "hat": "HATS", "glasses": "GLASSES", "neck": "NECKWEAR", "back": "BACK", "ears": "EARS"})
+            "hat": "HATS", "glasses": "GLASSES", "neck": "NECKWEAR", "body": "OUTFITS",
+            "back": "BACK", "ears": "EARS"})
         view = self._view(unlocked=set())
         headings = [label.cget('text').replace('\u200a', '') for label in view.section_headings.values()]
-        self.assertEqual(headings, ["HATS", "GLASSES", "NECKWEAR", "BACK", "EARS"])
+        self.assertEqual(headings, ["HATS", "GLASSES", "NECKWEAR", "OUTFITS", "BACK", "EARS"])
 
     def test_paging_shows_the_next_five_and_dims_arrows_at_the_ends(self):
         view = self._view(unlocked=set())
@@ -241,17 +242,17 @@ class WardrobeTests(unittest.TestCase):
         self.assertEqual(spy.call_args.args[2], AccessoryTile.THUMBNAIL)
 
     def test_revealing_or_hiding_secrets_keeps_the_page_in_range(self):
-        secrets = {'moon-pendant', 'cozy-scarf', 'beta-bandana', 'sunrise-scarf'}
+        secrets = {'sunflower-clip', 'shooting-star-clip'}
         view = self._view(unlocked=secrets)
-        carousel = view.carousels["neck"]
-        self.assertEqual(carousel.page_count, 3)
+        carousel = view.carousels["ears"]
+        self.assertEqual(carousel.page_count, 2)
         carousel.next_page()
-        carousel.next_page()
-        self.assertEqual(carousel.visible_ids(), ('beta-bandana', 'sunrise-scarf'))
+        self.assertEqual(carousel.visible_ids(), ('sunflower-clip', 'shooting-star-clip'))
         view.update_unlocks(set())
-        self.assertEqual((carousel.page, carousel.page_count), (1, 2))
-        self.assertEqual(carousel.indicator.get(), "2 / 2")
-        self.assertEqual(carousel.visible_ids(), ('flower-lei', 'red-bandana', 'candy-cane-scarf'))
+        self.assertEqual((carousel.page, carousel.page_count), (0, 1))
+        self.assertEqual(carousel.indicator.get(), "1 / 1")
+        self.assertEqual(carousel.visible_ids(),
+                         ('ribbon-clip', 'headphones', 'leaf-sprout', 'daisy-clip', 'holly-sprig'))
 
     def test_a_new_item_past_page_one_is_paged_into_view(self):
         view = self._view(unlocked=set())
@@ -291,12 +292,12 @@ class WardrobeTests(unittest.TestCase):
 
     def test_page_count_grows_when_a_secret_is_revealed(self):
         view = self._view(unlocked=set())
-        neck = view.carousels['neck']
-        self.assertEqual(neck.page_count, 2)
-        view.update_unlocks({'moon-pendant', 'cozy-scarf', 'beta-bandana', 'sunrise-scarf'})
-        self.assertEqual(neck.page_count, 3)
-        self.assertEqual(neck.indicator.get(), '1 / 3')
-        self.assertEqual(str(neck.next_button.cget('state')), 'normal')
+        ears = view.carousels['ears']
+        self.assertEqual(ears.page_count, 1)
+        view.update_unlocks({'sunflower-clip', 'shooting-star-clip'})
+        self.assertEqual(ears.page_count, 2)
+        self.assertEqual(ears.indicator.get(), '1 / 2')
+        self.assertEqual(str(ears.next_button.cget('state')), 'normal')
 
     def test_focus_item_pages_its_carousel_to_the_item(self):
         window = self.window()
@@ -569,7 +570,8 @@ class WardrobeTests(unittest.TestCase):
         window.window.update()
         self.assertEqual(ImageTk.getimage(window._preview_frames['white']['idle']).tobytes(), plain)
         self.assertEqual(self.saved[-1].outfit(), {'hat': 'crown', 'glasses': 'round-glasses',
-                                               'neck': 'beta-bandana', 'back': 'angel-wings', 'ears': 'sunflower-clip'})
+                                               'neck': 'beta-bandana', 'body': 'none',
+                                               'back': 'angel-wings', 'ears': 'sunflower-clip'})
 
     def test_taking_off_one_item_keeps_other_slots_when_closed(self):
         window = self.window({'beta-bandana', 'angel-wings', 'sunflower-clip'},

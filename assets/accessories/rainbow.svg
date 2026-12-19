@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+  <title>Rainbow</title>
+  <desc>Editable six-band rainbow arching behind the cat's head, with a small cloud resting on each shoulder in front of the body.</desc>
+  <g id="rainbow" stroke="#3b3340" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path fill="none" stroke="#3b3340" stroke-width="31" stroke-linecap="butt" d="M19.5 60 A40.5 40.5 0 0 1 100.5 60"/>
+    <path fill="none" stroke-width="5" stroke-linecap="butt" stroke="#ef6f6c" d="M7 60 A53 53 0 0 1 113 60"/>
+    <path fill="none" stroke-width="5" stroke-linecap="butt" stroke="#f5a25d" d="M12 60 A48 48 0 0 1 108 60"/>
+    <path fill="none" stroke-width="5" stroke-linecap="butt" stroke="#f6d55e" d="M17 60 A43 43 0 0 1 103 60"/>
+    <path fill="none" stroke-width="5" stroke-linecap="butt" stroke="#83c98a" d="M22 60 A38 38 0 0 1 98 60"/>
+    <path fill="none" stroke-width="5" stroke-linecap="butt" stroke="#7cc2e8" d="M27 60 A33 33 0 0 1 93 60"/>
+    <path fill="none" stroke-width="5" stroke-linecap="butt" stroke="#a98ee0" d="M32 60 A28 28 0 0 1 88 60"/>
+    <g id="rainbow-clouds" data-render-layer="front">
+      <path fill="#fffaf3" transform="translate(16 60)" d="M-10 4 Q-11 -2 -6 -3 Q-4 -8 1 -6 Q5 -9 8 -4 Q12 -3 11 2 Q11 6 7 6 L-6 6 Q-10 6 -10 4 Z"/>
+      <path fill="#fffaf3" transform="translate(104 60) scale(-1 1)" d="M-10 4 Q-11 -2 -6 -3 Q-4 -8 1 -6 Q5 -9 8 -4 Q12 -3 11 2 Q11 6 7 6 L-6 6 Q-10 6 -10 4 Z"/>
+    </g>
+  </g>
+</svg>

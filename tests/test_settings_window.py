@@ -13,6 +13,8 @@ from tkinter import font as tkfont
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
+from settings_copy import ABOUT_LINKS
+
 from app_version import APP_VERSION, IS_BETA_BUILD
 from auto_update import UpdateUiState
 from cat_accessories import ACCESSORY_BY_ID
@@ -577,12 +579,46 @@ class CompactShellTests(unittest.TestCase):
         self.assertEqual((SettingsWindow.PREFERRED_WIDTH, SettingsWindow.PREFERRED_HEIGHT), (720, 600))
         self.assertEqual((SettingsWindow.MIN_WIDTH, SettingsWindow.MIN_HEIGHT), (640, 480))
 
-    def test_nav_has_three_pages(self):
+    def test_nav_has_four_pages(self):
         view = self._view(Mock())
-        self.assertEqual(SettingsWindow.PAGE_LABELS, ("Settings", "Metrics", "Wardrobe"))
-        self.assertEqual(tuple(view.page_buttons), ("Settings", "Metrics", "Wardrobe"))
+        self.assertEqual(SettingsWindow.PAGE_LABELS, ("Settings", "Metrics", "Wardrobe", "About"))
+        self.assertEqual(tuple(view.page_buttons), ("Settings", "Metrics", "Wardrobe", "About"))
         self.assertFalse(hasattr(view, "achievements"))
         self.assertFalse(hasattr(view, "update_achievements"))
+
+    def test_about_page_tells_what_cat_type_is_and_links_out(self):
+        view = self._view(Mock())
+        view.show_page("About")
+        settle_settings_window(view)
+        self.assertTrue(view.about_page.winfo_ismapped())
+        self.assertEqual(list(view.about_links), [label for label, _url in ABOUT_LINKS])
+        # Without a way to redeem codes, the code box is left out.
+        self.assertFalse(hasattr(view, "code_entry"))
+        with patch("settings_window.webbrowser.open") as open_url:
+            view.about_links["Help"].invoke()
+        open_url.assert_called_once_with(dict(ABOUT_LINKS)["Help"])
+
+    def test_about_page_redeems_a_code_and_says_what_it_did(self):
+        from achievements import Redemption
+        from cat_accessories import ACCESSORY_BY_ID
+
+        redeem = Mock(return_value=Redemption("unknown"))
+        view = self._view(Mock(), on_redeem_code=redeem)
+        view.show_page("About")
+        settle_settings_window(view)
+        self.assertTrue(view.code_entry.winfo_ismapped())
+        view.code_text.set("typo")
+        view.redeem_button.invoke()
+        redeem.assert_called_once_with("typo")
+        self.assertIn("didn't work", view.code_feedback.get())
+        self.assertEqual(view.code_text.get(), "typo")
+        redeem.return_value = Redemption("unlocked", (ACCESSORY_BY_ID["monocle"],))
+        view.code_entry.focus_force()
+        view.window.update()
+        view.code_entry.event_generate("<Return>")
+        view.window.update()
+        self.assertEqual(view.code_feedback.get(), "Unlocked: Monocle. It's waiting in the Wardrobe.")
+        self.assertEqual(view.code_text.get(), "")
 
     def test_rail_stage_is_short_and_wide(self):
         view = self._view(Mock())
@@ -1882,6 +1918,7 @@ class SettingsWindowTkLayoutTests(unittest.TestCase):
             "Settings",
             "Metrics",
             "Wardrobe",
+            "About",
             "Cat style",
             "Cat size",
             "\u200a".join("COMPANION"),

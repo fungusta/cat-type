@@ -31,6 +31,14 @@ from macos_ui_bridge import BRIDGE_VERSION, Bridge
 from metrics_chart import chart_period, to_payload, totals
 from permission_guide import PRIMARY_LABELS, STATUS_COPY, STEPS, guide_stage, step_states
 from settings_copy import (
+    ABOUT_HEADING,
+    ABOUT_LINKS,
+    ABOUT_SECTION,
+    ABOUT_TEXT,
+    CODE_ACTION,
+    CODE_PLACEHOLDER,
+    CODE_PROMPT,
+    CODE_SECTION,
     CAT_STYLE_LABELS,
     INPUT_MONITORING_ACTIONS,
     INPUT_MONITORING_HINTS,
@@ -38,6 +46,7 @@ from settings_copy import (
     PRIVACY_TEXT,
     ROWS,
     SECTIONS,
+    code_message,
 )
 from ui_image_cache import STAGE_POSES, STAGE_SEQUENCE
 from usage_metrics import UsageMetrics
@@ -151,7 +160,7 @@ UPDATE_LABELS = {
 RELEASE_NOTES_LABEL = "Open release page"
 ABOUT_SECTION_TITLE = "About & Updates"
 SETTINGS_TITLE = "Cat Type Settings"
-PAGES = ("Settings", "Metrics", "Wardrobe")
+PAGES = ("Settings", "Metrics", "Wardrobe", "About")
 METRIC_RANGES = (1, 7, 30)
 _SETTING_FIELDS = {field.name for field in fields(AppSettings)}
 
@@ -177,6 +186,22 @@ def update_action(state: UpdateUiState | None, status: str) -> dict:
     return action(UPDATE_LABELS["idle"], "link")
 
 
+def about_payload(*, codes_enabled: bool) -> dict:
+    """The About page: a few words, its links, and the unlock-code box."""
+    return {
+        "section": ABOUT_SECTION,
+        "heading": ABOUT_HEADING,
+        "version": f"Version {APP_VERSION}" + (" \u00b7 Beta" if IS_BETA_BUILD else ""),
+        "text": ABOUT_TEXT,
+        "links": [{"label": label, "url": url} for label, url in ABOUT_LINKS],
+        "code_section": CODE_SECTION,
+        "code_prompt": CODE_PROMPT,
+        "code_placeholder": CODE_PLACEHOLDER,
+        "code_action": CODE_ACTION,
+        "codes_enabled": codes_enabled,
+    }
+
+
 def input_monitoring_payload(
     *, granted: bool, request_attempted: bool, can_request: bool
 ) -> dict:
@@ -199,6 +224,7 @@ def settings_payload(
     stage: dict,
     metrics: dict,
     wardrobe: dict,
+    codes_enabled: bool = False,
 ) -> dict:
     return {
         "version": BRIDGE_VERSION,
@@ -231,6 +257,7 @@ def settings_payload(
         "stage": stage,
         "metrics": metrics,
         "wardrobe": wardrobe,
+        "about_page": about_payload(codes_enabled=codes_enabled),
     }
 
 
@@ -246,7 +273,7 @@ def _settings_from_event(values: object) -> AppSettings | None:
 
 
 class MacSettingsWindow:
-    """The Settings window (Settings, Metrics, Wardrobe) as a SwiftUI window.
+    """The Settings window (Settings, Metrics, Wardrobe, About) as a SwiftUI window.
 
     Takes the same arguments and calls as ``settings_window.SettingsWindow``,
     with the SwiftUI bridge in place of the Tk parent.
@@ -271,6 +298,7 @@ class MacSettingsWindow:
         on_request_input_monitoring: Callable[[], object] | None = None,
         unlocked_accessories: set[str] | None = None,
         newly_unlocked: tuple[Accessory, ...] = (),
+        on_redeem_code: Callable[[str], object] | None = None,
         *,
         image_cache: object | None = None,
         now: Callable[[], datetime] = lambda: datetime.now().astimezone(),
@@ -284,6 +312,8 @@ class MacSettingsWindow:
         self._on_open_release_page = on_open_release_page
         self._on_close = on_close
         self._on_request_input_monitoring = on_request_input_monitoring
+        # Takes a typed code and returns an ``achievements.Redemption``.
+        self._on_redeem_code = on_redeem_code
         self._image_cache = image_cache
         self.settings = settings.normalized()
         self.usage_metrics = usage_metrics or UsageMetrics(total_keystrokes=keystroke_count)
@@ -330,6 +360,7 @@ class MacSettingsWindow:
             stage=self._stage(),
             metrics=self._metrics(),
             wardrobe=self._wardrobe(),
+            codes_enabled=self._on_redeem_code is not None,
         )
 
     def _input_monitoring(self) -> dict | None:
@@ -606,6 +637,8 @@ class MacSettingsWindow:
                 self.unlocked_accessories, self.settings.outfit(), choice=self._choice
             )
             self._commit(replace(self.settings, **mixed).normalized(), echo=True)
+        elif name == "redeem-code":
+            self._redeem_code(event.get("code"))
         elif name == "metrics-period":
             range_days, offset = event.get("range_days"), event.get("offset")
             if type(range_days) is not int or range_days not in METRIC_RANGES or type(offset) is not int:
@@ -613,6 +646,15 @@ class MacSettingsWindow:
             self._metrics_range_days = range_days
             self._metrics_offset = min(0, offset)
             self._send({"metrics": self._metrics()})
+
+    def _redeem_code(self, code: object) -> None:
+        if self._on_redeem_code is None or not isinstance(code, str):
+            return
+        # The app passes any new items back through update_unlocks.
+        result = self._on_redeem_code(code)
+        status = getattr(result, "status", "unknown")
+        names = tuple(item.name for item in getattr(result, "items", ()))
+        self._send({"code_result": {"status": status, "message": code_message(status, names)}})
 
     def _save(self, values: object) -> None:
         settings = _settings_from_event(values)
