@@ -3681,6 +3681,11 @@ class CatTypeApp:
         self.apply_settings(updated)
 
 
+def already_running_message() -> str:
+    place = "menu bar" if IS_MACOS else "system tray"
+    return f"Cat Type is already running. Use its cat icon in the {place} to open Settings or quit."
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Show a tiny animated cat beside the mouse pointer as you type."
@@ -3713,10 +3718,7 @@ def main() -> None:
         run_preview()
         return
     if not acquire_single_instance():
-        message = (
-            "Cat Type is already running. Use its cat icon in the system tray "
-            "to open Settings or quit."
-        )
+        message = already_running_message()
         if IS_WINDOWS:
             assert user32 is not None
             user32.MessageBoxW(None, message, "Cat Type", 0x00000040)

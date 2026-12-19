@@ -1117,6 +1117,18 @@ class CatTypeTickRenderingTests(unittest.TestCase):
         app._hide.assert_called_once_with(reset_anchor=True)
 
 
+class AlreadyRunningMessageTests(unittest.TestCase):
+    def test_points_to_the_menu_bar_on_macos(self):
+        with patch("cat_type.IS_MACOS", True):
+            message = cat_type.already_running_message()
+        self.assertIn("in the menu bar", message)
+        self.assertNotIn("system tray", message)
+
+    def test_points_to_the_system_tray_elsewhere(self):
+        with patch("cat_type.IS_MACOS", False):
+            self.assertIn("in the system tray", cat_type.already_running_message())
+
+
 class PointerLocatorTests(unittest.TestCase):
     def test_every_platform_anchors_at_the_live_pointer(self) -> None:
         platforms = (

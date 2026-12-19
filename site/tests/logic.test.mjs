@@ -77,7 +77,7 @@ test("test_download_targets", () => {
   const mac = downloadFor("mac");
   assert.equal(mac.label, "Download for Mac");
   assert.equal(mac.href, `${RELEASE_BASE}Cat-Type-macOS-arm64.dmg`);
-  assert.equal(mac.note, "On first launch, choose Enable Input Monitoring so your cat can hear you type.");
+  assert.equal(mac.note, "On first launch, choose Open System Settings and switch on Cat Type so your cat can hear you type.");
   assert.equal(mac.icon, "apple");
   assert.deepEqual(mac.secondary, { label: "Intel Mac?", href: `${RELEASE_BASE}Cat-Type-macOS-x64.dmg` });
 
