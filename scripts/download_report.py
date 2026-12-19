@@ -153,7 +153,19 @@ def website_from(hits: dict, refs: dict) -> Website:
     return Website(pages, events, referrers[:5])
 
 
-def _get_json(url: str, token: str) -> dict:
+def _get_json(url: str, token: str, pause: float = 1.0) -> dict:
+    # GoatCounter answers 404 to the first call made 24 hours or more after the
+    # key was last used, then works again: arp242/goatcounter issue 948.
+    try:
+        return _get_json_once(url, token)
+    except GoatCounterError as error:
+        if error.status != 404:
+            raise
+    time.sleep(pause)
+    return _get_json_once(url, token)
+
+
+def _get_json_once(url: str, token: str) -> dict:
     request = urllib.request.Request(url, headers={
         "Authorization": f"Bearer {token}", "Content-Type": "application/json",
         "User-Agent": "cat-type-download-report"})
@@ -167,11 +179,13 @@ def _get_json(url: str, token: str) -> dict:
             detail = ""
         endpoint = urllib.parse.urlsplit(url).path.removeprefix("/api/v0")
         raise GoatCounterError(f"GoatCounter returned HTTP {error.code} for {endpoint}"
-                               + (f": {detail}" if detail else "")) from error
+                               + (f": {detail}" if detail else ""), error.code) from error
 
 
 class GoatCounterError(Exception):
-    pass
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 def _hour(moment: datetime, extra: timedelta = timedelta()) -> str:

@@ -1,7 +1,11 @@
 """Check what GoatCounter's API returns for the daily report's queries.
 
-The daily report sometimes gets HTTP 404 "not found" from ``/stats/hits`` and
-otherwise shows no visitors. This sends the same requests the report sends,
+GoatCounter answers HTTP 404 "not found" to the first call made 24 hours or
+more after a key was last used, then works again (arp242/goatcounter issue
+948). The daily report retries for that reason; here it can show up as a
+failure of the first request, ``/me``. Run the check again to rule it out.
+
+This sends the same requests the report sends,
 plus a few simpler ones that narrow down the cause, and prints the status and
 a short summary of each response:
 

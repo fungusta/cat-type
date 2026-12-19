@@ -40,5 +40,7 @@ To preview locally without emailing or saving: `python -m scripts.download_repor
 
 `scripts/goatcounter_check.py` sends the report's GoatCounter requests, plus simpler ones, and prints each status with GoatCounter's error or a summary of the counts. It checks whether the token is valid, whether it can see the site, whether the site has recorded any visits, and whether the report's hour-based queries behave differently from plain dates. It never prints the token.
 
+GoatCounter has a [known bug](https://github.com/arp242/goatcounter/issues/948): the first call made 24 hours or more after a key was last used gets HTTP 404 "not found", and the next one works. The report retries once after a 404. In the check, it can make the first request (`/me`) fail; run the check again. A 403 for `/sites` only means the key lacks the "read sites" permission, which the report doesn't need.
+
 - On GitHub: run the **GoatCounter check** workflow from the Actions tab. It uses the same `GOATCOUNTER_CODE` and `GOATCOUNTER_TOKEN`. The repository is public, so its log, with paths and counts, is too.
 - Locally: `python -m scripts.goatcounter_check` asks for the API key, or reads `GOATCOUNTER_TOKEN`.
