@@ -10,11 +10,9 @@ final class AboutModelTests: XCTestCase {
             self?.events.append($0)
         }
         model.apply(.object(["about_page": .object([
-            "section": .string("ABOUT"),
-            "heading": .string("Cat Type"),
-            "version": .string("Version 1.2.0"),
-            "text": .string("A small cat."),
-            "links": .array([.object(["label": .string("Help"), "url": .string("https://example.com/help")])]),
+            "section": .string("LINKS"),
+            "links": .array([.object(["label": .string("Help"), "url": .string("https://example.com/help"),
+                                      "icon": .string("help")])]),
             "code_section": .string("UNLOCK CODES"),
             "code_prompt": .string("Got a code?"),
             "code_placeholder": .string("Enter a code"),
@@ -26,9 +24,9 @@ final class AboutModelTests: XCTestCase {
 
     func testDecodesTheAboutPage() throws {
         let about = try model().about
-        XCTAssertEqual(about.heading, "Cat Type")
-        XCTAssertEqual(about.version, "Version 1.2.0")
-        XCTAssertEqual(about.links, [AboutData.Link(label: "Help", url: "https://example.com/help")])
+        XCTAssertEqual(about.section, "LINKS")
+        XCTAssertEqual(about.links, [AboutData.Link(label: "Help", url: "https://example.com/help", icon: "help")])
+        XCTAssertEqual(about.links.first?.symbol, "questionmark.circle")
         XCTAssertEqual(about.codeAction, "Redeem")
         XCTAssertTrue(about.codesEnabled)
     }

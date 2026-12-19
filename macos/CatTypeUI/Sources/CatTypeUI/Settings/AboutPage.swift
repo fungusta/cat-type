@@ -7,12 +7,20 @@ struct AboutData: Equatable {
         var id: String { label }
         let label: String
         let url: String
+        var icon = ""
+
+        var symbol: String {
+            switch icon {
+            case "website": "globe"
+            case "help": "questionmark.circle"
+            case "privacy": "lock"
+            case "news": "sparkles"
+            default: "link"
+            }
+        }
     }
 
     var section = ""
-    var heading = ""
-    var version = ""
-    var text = ""
     var links: [Link] = []
     var codeSection = ""
     var codePrompt = ""
@@ -25,12 +33,9 @@ struct AboutData: Equatable {
 
     init(_ value: JSONValue) {
         section = value["section"]?.stringValue ?? ""
-        heading = value["heading"]?.stringValue ?? ""
-        version = value["version"]?.stringValue ?? ""
-        text = value["text"]?.stringValue ?? ""
         links = (value["links"]?.arrayValue ?? []).compactMap { link in
             guard let label = link["label"]?.stringValue, let url = link["url"]?.stringValue else { return nil }
-            return Link(label: label, url: url)
+            return Link(label: label, url: url, icon: link["icon"]?.stringValue ?? "")
         }
         codeSection = value["code_section"]?.stringValue ?? ""
         codePrompt = value["code_prompt"]?.stringValue ?? ""
@@ -40,7 +45,7 @@ struct AboutData: Equatable {
     }
 }
 
-/// A few words about Cat Type, its links, and a box for unlock codes.
+/// Links that open in the browser, and a box for unlock codes.
 struct AboutPage: View {
     @Bindable var model: SettingsModel
     @FocusState private var codeFocused: Bool
@@ -51,34 +56,13 @@ struct AboutPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 CardSection(about.section) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 12) {
-                            Image(nsImage: NSApp.applicationIconImage ?? NSImage())
-                                .resizable()
-                                .frame(width: 44, height: 44)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(about.heading)
-                                    .font(.system(size: 17, weight: .bold))
-                                Text(about.version)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(Theme.muted)
-                            }
-                        }
-                        Text(about.text)
-                            .font(.system(size: 13))
-                            .fixedSize(horizontal: false, vertical: true)
-                        HStack(spacing: 14) {
-                            ForEach(about.links) { link in
-                                Button(link.label) { open(link.url) }
-                                    .buttonStyle(FooterLinkStyle(color: Theme.ink))
-                                    .font(.system(size: 12))
-                                    .help(link.url)
-                            }
+                    VStack(spacing: 0) {
+                        ForEach(Array(about.links.enumerated()), id: \.element.id) { index, link in
+                            if index > 0 { RowDivider() }
+                            LinkRow(link: link) { open(link.url) }
                         }
                     }
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .card()
                 }
                 if about.codesEnabled {
@@ -130,5 +114,38 @@ struct AboutPage: View {
     private func open(_ address: String) {
         guard let url = URL(string: address) else { return }
         NSWorkspace.shared.open(url)
+    }
+}
+
+/// A full-width row that opens a web page: icon, label, and an arrow out.
+private struct LinkRow: View {
+    let link: AboutData.Link
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: link.symbol)
+                    .font(.system(size: 14, weight: .medium))
+                    .frame(width: 20)
+                Text(link.label).font(.system(size: 14))
+                Spacer(minLength: 12)
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(hovering ? Theme.ink : Theme.faint)
+            }
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .background(hovering ? Theme.butterWash : .clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(link.url)
+        .accessibilityLabel(link.label)
+        .accessibilityAddTraits(.isLink)
+        .accessibilityRemoveTraits(.isButton)
     }
 }

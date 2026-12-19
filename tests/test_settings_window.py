@@ -586,17 +586,30 @@ class CompactShellTests(unittest.TestCase):
         self.assertFalse(hasattr(view, "achievements"))
         self.assertFalse(hasattr(view, "update_achievements"))
 
-    def test_about_page_tells_what_cat_type_is_and_links_out(self):
+    def test_about_page_lists_links_that_open_in_the_browser(self):
         view = self._view(Mock())
         view.show_page("About")
         settle_settings_window(view)
         self.assertTrue(view.about_page.winfo_ismapped())
-        self.assertEqual(list(view.about_links), [label for label, _url in ABOUT_LINKS])
+        self.assertEqual(list(view.about_links), [label for label, _url, _icon in ABOUT_LINKS])
         # Without a way to redeem codes, the code box is left out.
         self.assertFalse(hasattr(view, "code_entry"))
         with patch("settings_window.webbrowser.open") as open_url:
-            view.about_links["Help"].invoke()
-        open_url.assert_called_once_with(dict(ABOUT_LINKS)["Help"])
+            urls = {label: url for label, url, _icon in ABOUT_LINKS}
+            row = view.about_links["Help"]
+            row.focus_force()
+            view.window.update()
+            row.event_generate("<Return>")
+            open_url.assert_called_once_with(urls["Help"])
+            # The whole row is the target, its words included.
+            row = view.about_links["Privacy"]
+            row._parts[1].event_generate("<ButtonRelease-1>", x=2, y=2)
+            open_url.assert_called_with(urls["Privacy"])
+            # Letting go outside the row cancels the click.
+            row.event_generate("<ButtonRelease-1>", x=5, y=row.winfo_height() + 60)
+            self.assertEqual(open_url.call_count, 2)
+        for row in view.about_links.values():
+            self.assertEqual(row.winfo_width(), row.master.winfo_width())
 
     def test_about_page_redeems_a_code_and_says_what_it_did(self):
         from achievements import Redemption

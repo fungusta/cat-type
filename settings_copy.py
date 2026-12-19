@@ -61,19 +61,15 @@ PRIVACY_TEXT = (
     "data."
 )
 
-# The About page: a few words about Cat Type, its links, and unlock codes.
-ABOUT_SECTION = "ABOUT"
-ABOUT_HEADING = "Cat Type"
-ABOUT_TEXT = (
-    "A small cat that keeps you company while you type. It notices that "
-    "you're typing, never what you type, and wanders off when you stop."
-)
-# (label, URL) for the About page's links, in order.
+# The About page: links that open in the browser, and unlock codes.
+ABOUT_SECTION = "LINKS"
+# (label, URL, icon) for the About page's links, in order. The icon names a
+# ``link_icon_image`` in the Tk window and an SF Symbol in the Mac one.
 ABOUT_LINKS = (
-    ("Website", SITE_URL),
-    ("Help", HELP_URL),
-    ("Privacy", PRIVACY_URL),
-    ("What's new", RELEASE_NOTES_URL),
+    ("Website", SITE_URL, "website"),
+    ("Help", HELP_URL, "help"),
+    ("Privacy", PRIVACY_URL, "privacy"),
+    ("What's new", RELEASE_NOTES_URL, "news"),
 )
 CODE_SECTION = "UNLOCK CODES"
 CODE_PROMPT = "Got a code? Enter it to unlock a gift for the wardrobe."

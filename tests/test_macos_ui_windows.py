@@ -218,7 +218,6 @@ from cat_settings import AppSettings  # noqa: E402
 from macos_ui_windows import MacSettingsWindow, settings_payload, update_action  # noqa: E402
 from settings_copy import ROWS, SECTIONS  # noqa: E402
 from usage_metrics import UsageMetrics  # noqa: E402
-from app_version import APP_VERSION  # noqa: E402
 
 
 class UpdateActionTests(unittest.TestCase):
@@ -458,13 +457,14 @@ class MacAboutPageTests(unittest.TestCase):
     def window(self, **options) -> MacSettingsWindow:
         return MacSettingsWindow(self.bridge, AppSettings(), Mock(), **options)
 
-    def test_about_is_a_page_with_its_words_and_links(self) -> None:
+    def test_about_is_a_page_of_links(self) -> None:
         self.window(on_redeem_code=Mock())
         payload = self.bridge.opened[0][1]
         self.assertEqual(payload["pages"], ["Settings", "Metrics", "Wardrobe", "About"])
         about = payload["about_page"]
-        self.assertEqual(about["heading"], "Cat Type")
-        self.assertIn(APP_VERSION, about["version"])
+        # The title bar and footer already give the name and version.
+        self.assertTrue({"heading", "version", "text"}.isdisjoint(about))
+        self.assertEqual([link["icon"] for link in about["links"]], ["website", "help", "privacy", "news"])
         self.assertTrue(all(link["url"].startswith("https://") for link in about["links"]))
         self.assertTrue(about["codes_enabled"])
 

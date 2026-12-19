@@ -31,10 +31,8 @@ from macos_ui_bridge import BRIDGE_VERSION, Bridge
 from metrics_chart import chart_period, to_payload, totals
 from permission_guide import PRIMARY_LABELS, STATUS_COPY, STEPS, guide_stage, step_states
 from settings_copy import (
-    ABOUT_HEADING,
     ABOUT_LINKS,
     ABOUT_SECTION,
-    ABOUT_TEXT,
     CODE_ACTION,
     CODE_PLACEHOLDER,
     CODE_PROMPT,
@@ -187,13 +185,10 @@ def update_action(state: UpdateUiState | None, status: str) -> dict:
 
 
 def about_payload(*, codes_enabled: bool) -> dict:
-    """The About page: a few words, its links, and the unlock-code box."""
+    """The About page: its links and the unlock-code box."""
     return {
         "section": ABOUT_SECTION,
-        "heading": ABOUT_HEADING,
-        "version": f"Version {APP_VERSION}" + (" \u00b7 Beta" if IS_BETA_BUILD else ""),
-        "text": ABOUT_TEXT,
-        "links": [{"label": label, "url": url} for label, url in ABOUT_LINKS],
+        "links": [{"label": label, "url": url, "icon": icon} for label, url, icon in ABOUT_LINKS],
         "code_section": CODE_SECTION,
         "code_prompt": CODE_PROMPT,
         "code_placeholder": CODE_PLACEHOLDER,
