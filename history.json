@@ -526,5 +526,16 @@
    "Cat-Type-Linux-arm64.tar.gz": 79,
    "SHA256SUMS.txt": 141
   }
+ },
+ {
+  "at": "2026-12-19T14:00:12+08:00",
+  "totals": {
+   "Cat-Type-Windows-x64.exe": 178,
+   "Cat-Type-macOS-arm64.dmg": 115,
+   "Cat-Type-macOS-x64.dmg": 86,
+   "Cat-Type-Linux-x64.tar.gz": 150,
+   "Cat-Type-Linux-arm64.tar.gz": 85,
+   "SHA256SUMS.txt": 158
+  }
  }
 ]
