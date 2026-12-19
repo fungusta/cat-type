@@ -3,6 +3,31 @@
 Product words, the website's intent and the settings design language live in
 [`CONTEXT.md`](CONTEXT.md). Use its terms in code, copy and release notes.
 
+## User flow diagrams
+
+Whenever a change alters a user flow, update the flow diagram in the same
+change. A flow changes when a screen, menu item, button, notification or
+message is added, removed, reworded or moved, or when a step leads somewhere
+new, error paths included. Restyling alone counts only if the pictures no
+longer look like the app.
+
+| Platform | Diagram on claude.ai | Source |
+|---|---|---|
+| Mac and website | "Cat Type user flows" | `docs/user-flows/`: steps and arrows in `flows.js`, pictures in `shots/` |
+| Windows | "Cat Type — Windows user flows" | `scripts/flowmap/`: layout in `build_board.py`, pictures from the `*_scenes.py` scripts |
+
+1. Update every platform the change touches: steps, arrows, captions, click
+   rings and the version shown.
+2. Retake the affected pictures from the running code with sample data, never
+   a real profile. `scripts/preview_macos_ui.py` renders the Mac windows; the
+   Windows scripts need a Windows PC.
+3. Look at the changed flow on the board, then update the claude.ai copy.
+   Update the existing diagram; don't make a new one.
+4. If part of it can't be done here, such as Windows pictures on a Mac, say
+   which flows are out of date in the pull request and to the user.
+
+Never show secret rewards, gifts or real unlock codes in a diagram.
+
 ## Commits and releases
 
 Every push to `main` that contains a releasable commit ships a release on its
