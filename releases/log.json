@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.3.0",
+    "date": "2026-12-19",
+    "size": "minor",
+    "headline": "Unlock codes can open more of the wardrobe",
+    "points": [
+      "A single code can now unlock many items at once.",
+      "The About page tells you how many new items are waiting in the Wardrobe."
+    ]
+  },
+  {
     "version": "1.2.0",
     "date": "2026-12-19",
     "size": "minor",
