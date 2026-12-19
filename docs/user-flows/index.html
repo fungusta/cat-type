@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cat Type user flows</title>
+<meta name="claude:search" content="A Figma-style board of every user flow in the Cat Type Mac app. Twelve flows run left to right as real screenshots joined by arrows, with the clicked control ringed, branches below and review notes pinned beside them. Pan, zoom, jump to a flow from the list, or click a screen to enlarge it. Also known as a wireflow, screen flow or user journey map.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ece5dc,#211f1d);--dot:light-dark(#d5cabd,#36322e);--lane:light-dark(#fff9f3,#2c2b29);--card:light-dark(#fff,#363431);--line:light-dark(#e2d9d0,#4a4743);--ink:light-dark(#302a33,#ece6de);--muted:light-dark(#575059,#b3aaa2);--butter:#f2d66b;--on:#302a33;--bad:light-dark(#b3402f,#f08a78);--note:light-dark(#fbd9c4,#5a3f31)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Nunito,"Avenir Next","Segoe UI",system-ui,sans-serif;display:grid;grid-template-columns:280px minmax(0,1fr);overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px;box-shadow:0 0 0 5px var(--butter)}
+aside{background:var(--lane);border-right:1px solid var(--line);overflow-y:auto;padding:20px 12px}
+h1{font-size:24px;line-height:1.1;margin:0 8px 6px;letter-spacing:-.01em}
+aside p{margin:0 8px 14px;color:var(--muted);font-size:14px}
+aside h2{font-size:14px;margin:12px 8px 2px;color:var(--muted)}
+aside button{display:block;width:100%;min-height:34px;padding:6px 10px;border:0;border-radius:10px;background:none;text-align:left;font-size:15px;font-weight:600;line-height:1.25}
+aside button:hover{background:light-dark(#fff1b8,#403a2c)}
+aside button[aria-current=true]{background:var(--butter);color:var(--on)}
+dl{margin:8px;font-size:14px;display:grid;grid-template-columns:34px minmax(0,1fr);gap:8px 10px;align-items:center}dd{margin:0}
+dt{height:18px}.k1{border:3px solid var(--butter);border-radius:6px;outline:1px solid var(--ink)}.k2{background:var(--card);border:1.5px dashed var(--muted);border-radius:5px}.k3{background:var(--note);border-radius:3px}.k4{height:0;border-top:3px dashed var(--bad)}
+main{position:relative;overflow:hidden;touch-action:none;cursor:grab;background-image:radial-gradient(var(--dot) 1.3px,transparent 1.4px);background-size:24px 24px}
+main.drag{cursor:grabbing}
+#world{position:absolute;left:0;top:0;transform-origin:0 0}
+#world>svg{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
+.lane{position:absolute;background:var(--lane);border:1px solid var(--line);border-radius:28px}
+.lh{position:absolute;width:1100px}.lh h3{margin:0;font-size:clamp(44px,calc(14px/var(--z,1)),120px);white-space:nowrap;line-height:1.1;letter-spacing:-.02em}.lh p{margin:8px 0 0;font-size:22px;color:var(--muted)}
+.far{cursor:pointer}.far .lh p,.far .lbl{visibility:hidden}.far .shot{cursor:pointer}
+.n{position:absolute}
+.cap{font-size:19px;font-weight:700;line-height:1.25;margin:0 0 4px}.sub{font-size:16px;color:var(--muted);line-height:1.35;margin:10px 0 0}
+.shot{display:block;position:relative;width:100%;padding:0;border:0;background:none;border-radius:12px;cursor:zoom-in}
+.shot.win{overflow:hidden;box-shadow:0 10px 30px rgba(48,30,10,.16),0 0 0 1px var(--line)}
+.shot i{display:block;width:100%;background-repeat:no-repeat}
+.hot{position:absolute;outline:4px solid var(--butter);outline-offset:1px;box-shadow:0 0 0 6.5px #302a33;border-radius:5px;pointer-events:none}
+.box{border-radius:16px;padding:18px 20px;background:var(--card);border:1.5px dashed var(--muted)}
+.box .cap{margin:0}.box .sub{margin-top:6px}
+.pill{border-radius:99px;padding:16px 22px;text-align:center;font-weight:700;font-size:19px;line-height:1.25;background:var(--ink);color:var(--lane)}
+.pill.end{background:var(--butter);color:var(--on)}.pill.stop{background:var(--card);color:var(--ink);border:2px solid var(--bad)}
+.dec{display:grid;place-items:center;text-align:center;font-weight:700;font-size:18px;line-height:1.2}
+.dec:before{content:"";position:absolute;inset:0;background:var(--card);border:2px solid var(--ink);clip-path:none;transform:rotate(45deg) scale(.707);border-radius:14px}
+.dec span{position:relative;width:62%}
+.ban{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;border-radius:20px;padding:16px 18px;background:var(--card);border:1.5px dashed var(--muted);font-size:16px;line-height:1.35}
+.ban b{display:block;font-size:17px}.ban img{width:62px}
+.doc{position:relative;height:250px;border-radius:14px;background:#fff;color:#302a33;box-shadow:0 0 0 1px var(--line);overflow:hidden;padding:24px;font-size:18px}
+.doc u{display:block;height:9px;border-radius:5px;background:#e8e1da;margin:0 0 13px;text-decoration:none}
+.doc img{position:absolute;right:30px;bottom:20px;width:138px}
+.doc svg{position:absolute;right:176px;bottom:14px}
+.note{background:var(--note);border-radius:4px;padding:18px;font-size:17px;line-height:1.35;box-shadow:0 6px 14px rgba(48,30,10,.14)}
+.note b{display:block;margin-bottom:4px}
+.lbl{position:absolute;transform:translate(-50%,-50%);font-size:15px;font-weight:700;line-height:1.2;background:var(--lane);padding:3px 7px;border-radius:7px;text-align:center;width:max-content;max-width:132px}.lbl.bad{color:var(--bad)}
+#bar{position:absolute;right:16px;bottom:16px;display:flex;gap:4px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px;box-shadow:0 6px 18px rgba(48,30,10,.16);cursor:default}
+#bar button{min-width:44px;height:44px;border:0;border-radius:10px;background:none;font-weight:700;padding:0 10px}#bar button:hover{background:light-dark(#fff1b8,#403a2c)}
+#pct{min-width:62px}
+#pick{display:none}
+dialog{border:0;padding:0;background:none;max-width:96vw;max-height:94vh;color:var(--ink)}dialog::backdrop{background:rgba(30,24,20,.72)}
+dialog figure{margin:0;background:var(--lane);border-radius:18px;padding:16px;display:grid;gap:12px}
+dialog img{display:block;max-width:min(1200px,90vw);max-height:74vh;margin:auto}
+dialog div{display:flex;justify-content:space-between;gap:16px;align-items:start}dialog p{margin:0;max-width:70ch}dialog button{min-height:44px;padding:0 18px;border-radius:12px;border:1px solid var(--line);background:var(--butter);color:var(--on);font-weight:700}
+@media(max-width:860px){body{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}aside{display:none}#pick{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:10px 16px;background:var(--lane);border-bottom:1px solid var(--line)}#pick h1{margin:0;font-size:20px}#pick select{height:44px;font:inherit;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 10px}}
+</style></head><body>
+<aside aria-label="Flows"><h1>Cat Type user flows</h1><p>Every flow in the Mac app, version 1.3.1. Drag to move, pinch or use Ctrl and scroll to zoom, click a flow or a screen to enlarge it.</p><nav id="nav"></nav>
+<h2>How to read it</h2><dl><dt class="k1"></dt><dd>The control a person clicks</dd><dt class="k2"></dt><dd>Drawn from the app's wording, not a screenshot</dd><dt class="k4"></dt><dd>Something goes wrong or is skipped</dd><dt class="k3"></dt><dd>Worth a look</dd></dl>
+<p style="margin-top:14px">Counts, the update to 1.4.0 and the unlock code are sample data.</p></aside>
+<div id="pick"><h1>Cat Type user flows</h1><select id="sel" aria-label="Jump to a flow"></select></div>
+<main id="view" tabindex="0" aria-label="Flow board. Arrow keys move, plus and minus zoom."><div id="world"></div>
+<div id="bar"><button id="out" aria-label="Zoom out">−</button><button id="pct" aria-label="Zoom to 100%">100%</button><button id="in" aria-label="Zoom in">+</button><button id="all">Fit all</button></div></main>
+<dialog id="big"><figure><img id="bi" alt=""><div><p id="bp"></p><button id="bx">Close</button></div></figure></dialog>
+<script src="flows.js"></script>
+<script src="board.js"></script>
+</body></html>
