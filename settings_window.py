@@ -20,10 +20,8 @@ from cat_settings import CAT_VARIANTS, AppSettings
 from usage_metrics import UsageMetrics
 import metrics_chart
 from settings_copy import (
-    ABOUT_HEADING,
     ABOUT_LINKS,
     ABOUT_SECTION,
-    ABOUT_TEXT,
     CODE_ACTION,
     CODE_PROMPT,
     CODE_SECTION,
@@ -39,6 +37,7 @@ from cat_accessories import ACCESSORY_BY_ID, Accessory, normalize_accessory
 from wardrobe_view import WardrobeView
 from ui_surfaces import (
     BUTTON_CURSOR,
+    BUTTON_HOVER,
     MOTION_NORMAL_MS,
     RoundedPanel,
     RoundedChoice,
@@ -46,6 +45,7 @@ from ui_surfaces import (
     RoundedBadge,
     Tween,
     blend,
+    link_icon_image,
 )
 from window_chrome import ThemedTitleBar, NativeWindowChrome
 
@@ -354,6 +354,74 @@ def work_area_at(widget: tk.Misc, x: int, y: int) -> tuple[int, int, int, int]:
     except Exception:
         left, top = widget.winfo_vrootx(), widget.winfo_vrooty()
         return left, top, left + widget.winfo_vrootwidth(), top + widget.winfo_vrootheight()
+
+
+class LinkRow(tk.Frame):
+    """A full-width row that opens a web page: icon, label, and an arrow out."""
+
+    ICON = 17
+    ARROW = 11
+
+    def __init__(
+        self, parent: tk.Misc, *, text: str, icon: str, command: Callable[[], object],
+        palette: dict[str, str], focus: str, font: tkfont.Font, height: int, padx: int,
+        scale: Callable[[int], int], gaps: tuple[int, int] = (0, 0),
+    ) -> None:
+        self._rest = str(parent.cget("background"))
+        super().__init__(
+            parent, background=self._rest, height=height, cursor=BUTTON_CURSOR, takefocus=True,
+            highlightthickness=2, highlightbackground=self._rest, highlightcolor=focus,
+        )
+        self.pack_propagate(False)
+        self.text = text
+        self._command = command
+        self._images = [
+            ImageTk.PhotoImage(link_icon_image(kind, scale(size), color), master=self)
+            for kind, size, color in (
+                (icon, self.ICON, palette["ink"]), ("external", self.ARROW, palette["muted"]))
+        ]
+        plain = dict(background=self._rest, borderwidth=0, padx=0, pady=0, cursor=BUTTON_CURSOR)
+        # The panel's own inner gap above a first row or below a last one is
+        # balanced here, so the words sit in the middle of what people see.
+        pady = (gaps[1], gaps[0])
+        padx = max(0, padx - 2)
+        self._parts = (
+            tk.Label(self, image=self._images[0], **plain),
+            tk.Label(self, text=text, font=font, foreground=palette["ink"], **plain),
+            tk.Label(self, image=self._images[1], **plain),
+        )
+        self._parts[0].pack(side="left", padx=(padx, 0), pady=pady)
+        self._parts[1].pack(side="left", padx=(scale(11), 0), pady=pady)
+        self._parts[2].pack(side="right", padx=(0, padx), pady=pady)
+        for widget in (self, *self._parts):
+            widget.bind("<ButtonRelease-1>", self._released, add="+")
+        self.bind("<Enter>", lambda _event: self._paint(BUTTON_HOVER), add="+")
+        self.bind("<Leave>", self._left, add="+")
+        for key in ("<Return>", "<KP_Enter>", "<space>"):
+            self.bind(key, self._pressed_key, add="+")
+
+    def invoke(self) -> None:
+        self._command()
+
+    def _released(self, event: tk.Event[tk.Misc]) -> None:
+        # Letting go outside the row cancels the click.
+        x, y = event.x_root - self.winfo_rootx(), event.y_root - self.winfo_rooty()
+        if 0 <= x < self.winfo_width() and 0 <= y < self.winfo_height():
+            self.invoke()
+
+    def _pressed_key(self, _event: tk.Event[tk.Misc]) -> str:
+        self.invoke()
+        return "break"
+
+    def _left(self, event: tk.Event[tk.Misc]) -> None:
+        # Moving onto the icon or words is still inside the row.
+        if str(event.detail) != "NotifyInferior":
+            self._paint(self._rest)
+
+    def _paint(self, color: str) -> None:
+        self.configure(background=color, highlightbackground=color)
+        for part in self._parts:
+            part.configure(background=color)
 
 
 class InfoTip(tk.Label):
@@ -1442,43 +1510,32 @@ class SettingsWindow:
         return self.wardrobe
 
     def _create_about_page(self) -> tk.Misc:
-        """A few words about Cat Type, its links, and a box for unlock codes."""
+        """Links that open in the browser, and a box for unlock codes."""
         self.about_page = page = tk.Frame(self.page_host, background=self.BACKGROUND)
         padx = self._scaled(self.ROW_PADX) - self.PANEL_SIDE_GAP
-        about = tk.Frame(self._section(page, ABOUT_SECTION), background=self.CARD)
-        about.pack(fill="x", padx=padx, pady=(8, 10))
-        tk.Label(
-            about, text=ABOUT_HEADING, font=self.fonts["section"], background=self.CARD,
-            foreground=self.INK, anchor="w", borderwidth=0, padx=0, pady=0,
-        ).pack(fill="x")
-        tk.Label(
-            about, text=f"Version {APP_VERSION}" + (" \u00b7 Beta" if IS_BETA_BUILD else ""),
-            font=self.fonts["small"], background=self.CARD, foreground=self.MUTED,
-            anchor="w", borderwidth=0, padx=0, pady=0,
-        ).pack(fill="x", pady=(2, 0))
-        wrapped = [tk.Label(
-            about, text=ABOUT_TEXT, font=self.fonts["body"], background=self.CARD,
-            foreground=self.INK, anchor="w", justify="left", borderwidth=0, padx=0, pady=0,
-        )]
-        wrapped[0].pack(fill="x", pady=(8, 0))
-        links = tk.Frame(about, background=self.CARD)
-        links.pack(fill="x", pady=(8, 0))
-        self.about_links: dict[str, RoundedAction] = {}
-        for label, url in ABOUT_LINKS:
-            link = self.about_links[label] = RoundedAction(
-                links, text=label, command=lambda url=url: webbrowser.open(url),
-                link=True, link_color=self.ACCENT_DARK, font=self.fonts["small"],
-                cursor=BUTTON_CURSOR, takefocus=True,
+        links = self._section(page, ABOUT_SECTION)
+        self.about_links: dict[str, LinkRow] = {}
+        for index, (label, url, icon) in enumerate(ABOUT_LINKS):
+            if index:
+                self._divider(links).pack(fill="x")
+            gaps = (self.PANEL_TOP_GAP if index == 0 else 0,
+                    self.PANEL_BOTTOM_GAP if index == len(ABOUT_LINKS) - 1 else 0)
+            row = self.about_links[label] = LinkRow(
+                links, text=label, icon=icon, command=lambda url=url: webbrowser.open(url),
+                palette=self._reward_palette(), focus=self.FOCUS, font=self.fonts["body"],
+                height=max(self._scaled(self.ROW_HEIGHT),
+                           self.fonts["body"].metrics("linespace") + 16) - sum(gaps),
+                padx=padx, scale=self._scaled, gaps=gaps,
             )
-            link.pack(side="left", padx=(0, 8))
+            row.pack(fill="x")
         if self._on_redeem_code is not None:
             codes = tk.Frame(self._section(page, CODE_SECTION), background=self.CARD)
             codes.pack(fill="x", padx=padx, pady=(8, 10))
-            wrapped.append(tk.Label(
+            wrapped = [tk.Label(
                 codes, text=CODE_PROMPT, font=self.fonts["body"], background=self.CARD,
                 foreground=self.INK, anchor="w", justify="left", borderwidth=0, padx=0, pady=0,
-            ))
-            wrapped[-1].pack(fill="x")
+            )]
+            wrapped[0].pack(fill="x")
             row = tk.Frame(codes, background=self.CARD)
             row.pack(fill="x", pady=(8, 0))
             self.code_text = tk.StringVar(master=self.window, value="")
@@ -1505,11 +1562,11 @@ class SettingsWindow:
             ))
             wrapped[-1].pack(fill="x", pady=(6, 0))
 
-        def rewrap(event: tk.Event[tk.Misc]) -> None:
-            for label in wrapped:
-                label.configure(wraplength=max(120, event.width))
+            def rewrap(event: tk.Event[tk.Misc]) -> None:
+                for label in wrapped:
+                    label.configure(wraplength=max(120, event.width))
 
-        about.bind("<Configure>", rewrap, add="+")
+            codes.bind("<Configure>", rewrap, add="+")
         return page
 
     def _redeem_code_from_key(self, _event: tk.Event[tk.Misc]) -> str:

@@ -188,6 +188,14 @@ class RewardMarkTests(unittest.TestCase):
             self.assertEqual(image.size, (20, 20))
             self.assertEqual(image.getpixel((0, 19))[3], 0)
 
+    def test_link_icons_are_distinct_and_transparent(self):
+        icons = [ui_surfaces.link_icon_image(kind, 18)
+                 for kind in ("website", "help", "privacy", "news", "external")]
+        self.assertEqual(len({image.tobytes() for image in icons}), len(icons))
+        for image in icons:
+            self.assertEqual(image.size, (18, 18))
+            self.assertEqual(image.getpixel((0, 17))[3], 0)
+
     def test_icon_choice_keeps_its_plain_label_and_variable(self):
         root = tk.Tk()
         self.addCleanup(root.destroy)

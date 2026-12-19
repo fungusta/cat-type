@@ -37,7 +37,7 @@
 - **settings surface depth** — soft shelf: shelves use a hairline warm border and a faint diffuse shadow rather than heavy outlines; the scrollbar is a slim neutral thumb so Butter Sun stays reserved for active states.
 - **settings spacing** — roomy playroom: generous spacing that lets each settings group feel like a distinct object while keeping the page calm to scan.
 - **settings navigation** — toy rail: a stable vertical rail keeps Settings, Metrics, Wardrobe and About visible while the selected page owns the content area. There is no Achievements page; achievements still unlock wardrobe items.
-- **About page** — a short description of Cat Type with its version, links to the website, help, privacy and release notes, and the **unlock code** box.
+- **About page** — a card of link rows (website, help, privacy and what's new), each opening in the browser, and the **unlock code** box. It doesn't repeat the app's name or version: the title bar and footer already show them.
 - **unlock code** — a word typed on the About page that unlocks one or more wardrobe items at once, often **gifts**. Matching ignores case, spaces and dashes. Only hashes of codes live in the source; never write a real code in the repository.
 - **gift** — a wardrobe item only an unlock code earns. Like secret rewards, gifts stay out of sight until redeemed and are never starter items.
 - **cat stage** — the short, wide peach card at the top of the toy rail that shows the current cat and outfit. The rail stays pinned while pages scroll so the cat is always in view. On the Wardrobe page a small **Mix it up** pill sits on the stage.

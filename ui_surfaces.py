@@ -380,6 +380,53 @@ def nav_icon_image(kind: str, size: int, color: str = BUTTON_INK) -> Image.Image
     return _cached_mark(("nav", kind, size, color), draw)
 
 
+def link_icon_image(kind: str, size: int, color: str = BUTTON_INK) -> Image.Image:
+    """A small line icon for a link row, on a transparent background."""
+    size = max(8, int(size))
+
+    def draw() -> Image.Image:
+        side = size * _SUPERSAMPLE
+        image = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+        pen = ImageDraw.Draw(image)
+        stroke = max(_SUPERSAMPLE, round(side * .08))
+
+        def box(left: float, top: float, right: float, bottom: float) -> tuple[float, ...]:
+            return side * left, side * top, side * right, side * bottom
+
+        def line(*points: float) -> None:
+            pen.line([(points[i] * side, points[i + 1] * side) for i in range(0, len(points), 2)],
+                     fill=color, width=stroke, joint="curve")
+
+        if kind == "website":  # globe
+            pen.ellipse(box(.08, .08, .92, .92), outline=color, width=stroke)
+            pen.ellipse(box(.31, .08, .69, .92), outline=color, width=stroke)
+            line(.1, .5, .9, .5)
+        elif kind == "help":  # "?" in a circle
+            pen.ellipse(box(.08, .08, .92, .92), outline=color, width=stroke)
+            pen.arc(box(.36, .25, .64, .53), 180, 90, fill=color, width=stroke)
+            line(.5, .49, .5, .6)
+            pen.ellipse(box(.445, .68, .555, .79), fill=color)
+        elif kind == "privacy":  # padlock
+            pen.arc(box(.3, .08, .7, .56), 180, 360, fill=color, width=stroke)
+            line(.34, .32, .34, .46)
+            line(.66, .32, .66, .46)
+            pen.rounded_rectangle(box(.18, .44, .82, .92), radius=side * .1, outline=color, width=stroke)
+        elif kind == "news":  # two sparkles
+            for x, y, reach in ((.42, .56, .36), (.8, .2, .16)):
+                waist = reach * .26
+                pen.polygon([(side * (x + dx), side * (y + dy)) for dx, dy in (
+                    (0, -reach), (waist, -waist), (reach, 0), (waist, waist),
+                    (0, reach), (-waist, waist), (-reach, 0), (-waist, -waist))], fill=color)
+        elif kind == "external":  # arrow leaving to the top right
+            line(.24, .76, .76, .24)
+            line(.36, .24, .76, .24, .76, .64)
+        else:
+            raise ValueError(f"no link icon named {kind!r}")
+        return image.resize((size, size), Image.Resampling.LANCZOS)
+
+    return _cached_mark(("link", kind, size, color), draw)
+
+
 class RoundedChoice(tk.Radiobutton):
     """Native radio behavior with a softly rounded visual face.
 
