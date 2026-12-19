@@ -73,17 +73,17 @@ Close the settings window whenever you're done:
 - View all-time activity and navigate through current or previous 1-day, 7-day,
   or 30-day trends as an exact line or columns; Cat Type remembers the selected
   chart view.
-- Open **Wardrobe** to combine hats, glasses, neckwear, back accessories, and ear
-  accessories. Equip one item per category. One outfit applies
-  to every cat, including **Mix it up**. Select **None** to remove an item.
-  Outfit changes are applied and saved automatically.
+- Open **Wardrobe** to combine hats, glasses, neckwear, outfits, back accessories,
+  and ear accessories. Wear one item per category. The same look applies
+  to every cat, including **Mix it up**. Click the item being worn to take it
+  off. Changes are applied and saved automatically.
 
 ## Accessory achievements
 
-Type while Cat Type is enabled to earn permanent accessories. Open **Achievements**
-to see reward requirements and progress. Each item in **Wardrobe** links to its
-achievement. New rewards unlock automatically;
-you choose when to equip them. Existing typing history counts toward every reward.
+Type while Cat Type is enabled to earn permanent accessories. In **Wardrobe**,
+point at a locked item to see what unlocks it and how close it is. New rewards
+unlock automatically; you choose when to wear them. Existing typing history
+counts toward every reward.
 
 | Accessory | Achievement | Requirement |
 | --- | --- | --- |
@@ -134,7 +134,7 @@ required. Progress spans your entire saved activity history.
 
 Some achievements are secret. Their names, requirements, items, and contribution
 to the displayed total appear only after you earn them. Every achievement unlocks
-an equippable item, and discoveries appear in both tabs immediately.
+an item to wear, and discoveries appear in **Wardrobe** immediately.
 
 Designated beta builds grant **Beta Buddy** and an exclusive purple bandana with
 a gold β emblem. This unlock stays with you when you upgrade to a stable build.
