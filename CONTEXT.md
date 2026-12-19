@@ -38,7 +38,7 @@
 - **settings spacing** — roomy playroom: generous spacing that lets each settings group feel like a distinct object while keeping the page calm to scan.
 - **settings navigation** — toy rail: a stable vertical rail keeps Settings, Metrics, Wardrobe and About visible while the selected page owns the content area. There is no Achievements page; achievements still unlock wardrobe items.
 - **About page** — a short description of Cat Type with its version, links to the website, help, privacy and release notes, and the **unlock code** box.
-- **unlock code** — a word typed on the About page that unlocks one or more **gift** items at once. Matching ignores case, spaces and dashes. Only hashes of codes live in the source; never write a real code in the repository.
+- **unlock code** — a word typed on the About page that unlocks one or more wardrobe items at once, often **gifts**. Matching ignores case, spaces and dashes. Only hashes of codes live in the source; never write a real code in the repository.
 - **gift** — a wardrobe item only an unlock code earns. Like secret rewards, gifts stay out of sight until redeemed and are never starter items.
 - **cat stage** — the short, wide peach card at the top of the toy rail that shows the current cat and outfit. The rail stays pinned while pages scroll so the cat is always in view. On the Wardrobe page a small **Mix it up** pill sits on the stage.
 - **wardrobe slot** — each slot holds one kind of thing: Hats on the head, Glasses over the eyes, Neckwear around the neck (collars, scarves, ties, pendants), Outfits over the chest (tees, sweaters, suits), Back behind the cat (wings, bags, balloons), and Ears clipped to the ear. A worn outfit and neckwear layer, neckwear on top.

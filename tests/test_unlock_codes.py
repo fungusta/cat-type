@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TEST_CODES = {
     unlock_codes.code_hash("MEWMEW"): ("flower-crown",),
     unlock_codes.code_hash("TWOFOLD"): ("monocle", "paw-print-tee"),
+    unlock_codes.code_hash("WHOLELOT"): unlock_codes.EVERY_ITEM,
 }
 
 
@@ -42,7 +43,8 @@ class UnlockCodeTests(unittest.TestCase):
 
     def test_every_code_gives_hidden_code_only_items_and_every_such_item_has_a_code(self):
         given = {item_id for code_hash, items in unlock_codes.CODES.items()
-                 if code_hash not in TEST_CODES for item_id in items}
+                 if code_hash not in TEST_CODES and items != unlock_codes.EVERY_ITEM
+                 for item_id in items}
         code_items = {item.id for item in ACCESSORIES if item.metric == "code"}
         self.assertEqual(given, code_items)
         for item_id in code_items:
@@ -79,6 +81,23 @@ class UnlockCodeTests(unittest.TestCase):
         tracker.unlocked.add("monocle")
         self.assertEqual(tracker.redeem("twofold"),
                          Redemption("unlocked", (ACCESSORY_BY_ID["paw-print-tee"],)))
+
+    def test_a_code_can_unlock_the_whole_wardrobe(self):
+        self.assertEqual(sum(items == unlock_codes.EVERY_ITEM for code_hash, items
+                             in unlock_codes.CODES.items() if code_hash not in TEST_CODES), 1)
+        tracker = self.tracker()
+        tracker.unlocked.add("crown")
+        result = tracker.redeem("whole lot")
+        self.assertEqual(result.status, "unlocked")
+        self.assertNotIn(ACCESSORY_BY_ID["crown"], result.items)
+        everything = {item.id for item in ACCESSORIES}
+        self.assertEqual(tracker.unlocked, everything)
+        self.assertEqual(self.tracker().unlocked, everything)
+        self.assertEqual(tracker.redeem("WHOLELOT").status, "owned")
+
+    def test_messages_count_items_when_there_are_too_many_to_name(self):
+        self.assertEqual(code_message("unlocked", ("Hat",) * 54),
+                         "Unlocked 54 items. They're waiting in the Wardrobe.")
 
     def test_messages_name_what_was_unlocked(self):
         self.assertEqual(code_message("unlocked", ("Monocle",)),

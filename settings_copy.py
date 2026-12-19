@@ -85,9 +85,14 @@ CODE_MESSAGES = {
     "empty": "Type a code first.",
 }
 
+# A code that unlocks more items than this says how many, not which.
+MAX_LISTED_ITEMS = 4
+
 
 def code_message(status: str, names: tuple[str, ...] = ()) -> str:
     """What the About page says after a code is entered."""
+    if status == "unlocked" and len(names) > MAX_LISTED_ITEMS:
+        return f"Unlocked {len(names)} items. They're waiting in the Wardrobe."
     if status == "unlocked" and names:
         listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
         return f"Unlocked: {listed}. It's waiting in the Wardrobe." if len(names) == 1 else (
