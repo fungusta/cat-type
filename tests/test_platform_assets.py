@@ -1,5 +1,6 @@
 import importlib
 import importlib.util
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -101,9 +102,10 @@ class PlatformBackendTests(unittest.TestCase):
 class PackagingContractTests(unittest.TestCase):
     def test_macos_build_is_a_developer_id_signed_direct_download(self) -> None:
         spec_source = (PROJECT_ROOT / "CatType.spec").read_text(encoding="utf-8")
-        script = (
-            PROJECT_ROOT / "scripts" / "build_macos_direct.sh"
-        ).read_text(encoding="utf-8")
+        script = "".join(
+            (PROJECT_ROOT / "scripts" / name).read_text(encoding="utf-8")
+            for name in ("build_macos_direct.sh", "sign_macos_direct.sh")
+        )
 
         self.assertNotIn("is_app_store", spec_source)
         self.assertNotIn("app-sandbox", spec_source)
@@ -128,7 +130,7 @@ class PackagingContractTests(unittest.TestCase):
         # Without the library every Mac silently gets the Tk windows, so the
         # release build checks it is in the signed bundle.
         script = (
-            PROJECT_ROOT / "scripts" / "build_macos_direct.sh"
+            PROJECT_ROOT / "scripts" / "sign_macos_direct.sh"
         ).read_text(encoding="utf-8")
 
         self.assertIn('swiftui_library="$app_path/Contents/Frameworks/libCatTypeUI.dylib"', script)
@@ -201,7 +203,7 @@ class PackagingContractTests(unittest.TestCase):
             self.assertIn("macos-15", source)
         self.assertIn("Cat-Type-macOS-x64.dmg", release)
         self.assertIn("Cat-Type-macOS-arm64.dmg", release)
-        self.assertIn("build_macos_direct.sh", release)
+        self.assertIn("sign_macos_direct.sh", release)
         self.assertIn("pattern: Cat-Type-*", release)
         self.assertNotIn("mac-app-store", release.lower())
         self.assertNotIn("altool --upload-app", release)
@@ -226,17 +228,77 @@ class PackagingContractTests(unittest.TestCase):
 
         self.assertIn("macos-direct-credentials.sh install", release)
         self.assertIn("macos-direct-credentials.sh cleanup", release)
-        self.assertIn("build_macos_direct.sh", release)
+        self.assertIn("sign_macos_direct.sh", release)
         self.assertIn("xcrun notarytool submit", release)
         self.assertIn("xcrun stapler staple", release)
         self.assertIn("spctl --assess", release)
         self.assertNotIn("altool --upload-app", release)
         self.assertNotIn("ASC_APP_ID", release)
         self.assertIn("CAT_TYPE_BUILD_NUMBER", release)
-        self.assertIn("CAT_TYPE_PYTHON: python", release)
         self.assertIn("Developer ID Application", credential_script)
         self.assertNotIn("provisionprofile", credential_script)
         self.assertIn("security delete-keychain", credential_script)
+
+    @staticmethod
+    def release_jobs() -> dict[str, str]:
+        release = (
+            PROJECT_ROOT / ".github" / "workflows" / "release.yml"
+        ).read_text(encoding="utf-8")
+        parts = re.split(r"^  ([a-z-]+):\n", release.split("\njobs:\n", 1)[1], flags=re.M)
+        return dict(zip(parts[1::2], parts[2::2]))
+
+    def test_release_keys_stay_away_from_outside_packages(self) -> None:
+        jobs = self.release_jobs()
+        self.assertEqual(
+            set(jobs), {"plan", "build", "sign-macos", "publish", "site"}
+        )
+        for name, job in jobs.items():
+            with self.subTest(job=name):
+                self.assertEqual("secrets." in job, name == "sign-macos")
+        signing = jobs["sign-macos"]
+        self.assertLess(
+            signing.index("macos-direct-credentials.sh cleanup"),
+            signing.index("pip install"),
+        )
+        self.assertLess(
+            signing.index("actions/upload-artifact"), signing.index("pip install")
+        )
+
+    def test_release_build_cannot_write_to_the_repository(self) -> None:
+        release = (
+            PROJECT_ROOT / ".github" / "workflows" / "release.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("\npermissions:\n  contents: read\n", release)
+        jobs = self.release_jobs()
+        for name in ("build", "sign-macos"):
+            with self.subTest(job=name):
+                self.assertNotIn("contents: write", jobs[name])
+                self.assertIn("persist-credentials: false", jobs[name])
+
+    def test_workflows_use_exact_actions_and_packages(self) -> None:
+        for workflow in (PROJECT_ROOT / ".github" / "workflows").glob("*.yml"):
+            source = workflow.read_text(encoding="utf-8")
+            with self.subTest(workflow=workflow.name):
+                for action in re.findall(r"uses: (\S+)", source):
+                    if not action.startswith("./"):
+                        self.assertRegex(action, r"@[0-9a-f]{40}$")
+                for command in re.findall(r"pip install.*", source):
+                    self.assertEqual(
+                        command, "pip install --require-hashes -r requirements-lock.txt"
+                    )
+
+    def test_lock_file_matches_the_requirements(self) -> None:
+        # After changing a requirements file, run the command at the top of
+        # requirements-lock.txt.
+        def pins(name: str) -> set[str]:
+            text = (PROJECT_ROOT / name).read_text(encoding="utf-8")
+            return {pin.lower() for pin in re.findall(r"^([\w.-]+==[\w.]+)", text, re.M)}
+
+        locked = pins("requirements-lock.txt")
+        for name in ("requirements.txt", "requirements-build.txt"):
+            with self.subTest(file=name):
+                self.assertTrue(pins(name))
+                self.assertLessEqual(pins(name), locked)
 
 
 if __name__ == "__main__":

@@ -319,6 +319,10 @@ python -m PyInstaller --noconfirm --clean CatType.spec
 
 The Linux output is `dist/Cat Type`.
 
+GitHub builds install from `requirements-lock.txt`, which fixes every package
+and its fingerprint. After changing `requirements.txt` or
+`requirements-build.txt`, run the `uv` command at the top of that file.
+
 ## Releases
 
 Releases are automatic. Every push to `main` that contains a releasable
