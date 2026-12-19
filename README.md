@@ -140,10 +140,10 @@ Designated beta builds grant **Beta Buddy** and an exclusive purple bandana with
 a gold β emblem. This unlock stays with you when you upgrade to a stable build.
 This stable release preserves earned Beta Buddy rewards without granting new ones.
 
-Some items are gifts: only an unlock code earns them. Enter a code on the
-**About** page; it is matched ignoring case, spaces and dashes, and its items
-appear in **Wardrobe** at once. Codes are kept only as hashes in
-`unlock_codes.py`, which explains how to add one.
+Some items are gifts: only an unlock code earns them. A code can unlock any
+items, not just gifts. Enter it on the **About** page; it is matched ignoring
+case, spaces and dashes, and its items appear in **Wardrobe** at once. Codes
+are kept only as hashes in `unlock_codes.py`, which explains how to add one.
 
 Rewards are saved locally in `achievements.json` beside `settings.json` and
 `usage.json`. They remain unlocked even if activity totals later decrease.
