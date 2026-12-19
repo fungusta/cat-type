@@ -80,10 +80,10 @@ class AccessoryTile(tk.Canvas):
     frame of labels; the whole wardrobe builds fast.
     """
 
-    THUMBNAIL = 32
+    THUMBNAIL = 30
     PAD_TOP = 4
     NAME_GAP = 2
-    PAD_BOTTOM = 5
+    PAD_BOTTOM = 4
     MARK = 14
     TIP_DELAY_MS = 400
     TIP_WRAP = 260
@@ -480,7 +480,7 @@ class WardrobeView(tk.Frame):
         """An uppercase heading with its page indicator, over a carousel panel."""
         palette, fonts = self.palette, self.fonts
         header = tk.Frame(self, background=palette["background"])
-        header.pack(fill="x", padx=4, pady=(2 if not self.carousels else 4, 2))
+        header.pack(fill="x", padx=4, pady=(2 if not self.carousels else 3, 1))
         panel = RoundedPanel(
             self, background=palette["background"], fill=palette["card"],
             border=palette["border"], radius=12, insets=ItemCarousel.PANEL_INSETS,
