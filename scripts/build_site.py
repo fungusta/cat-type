@@ -28,6 +28,10 @@ EQUIPPED_ID = "beanie"
 PRETEND_WEEK = (1180, 1620, 940, 1850, 1410, 2060, 1440)
 ANALYTICS_MARKER = "<!-- analytics -->"
 RELEASES_MARKER = "<!-- releases -->"
+# A fixed version and fingerprint, published at goatcounter.com/help/countjs-versions.
+# Browsers refuse the file if it ever changes, so a hacked copy can't touch the download links.
+COUNT_JS = "https://gc.zgo.at/count.v5.js"
+COUNT_JS_INTEGRITY = "sha384-atnOLvQb9t+jTSipvd75X2yginT4PjVbqDdlJAmxMm+wYElFmeR6EmLP5bYeoRVQ"
 RELEASE_TAGS = {"major": "Major", "minor": "Feature"}
 
 
@@ -38,7 +42,7 @@ def analytics_tag(code: str) -> str:
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,49}", code):
         raise ValueError(f"Invalid GoatCounter site code: {code!r}")
     return (f'<script data-goatcounter="https://{code}.goatcounter.com/count" '
-            'async src="https://gc.zgo.at/count.js"></script>')
+            f'async src="{COUNT_JS}" integrity="{COUNT_JS_INTEGRITY}" crossorigin="anonymous"></script>')
 
 
 def starter_items() -> tuple[Accessory, ...]:

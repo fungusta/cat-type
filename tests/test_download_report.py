@@ -2,6 +2,7 @@ import io
 import json
 import tempfile
 import unittest
+import urllib.error
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -168,6 +169,35 @@ class WebsiteTests(unittest.TestCase):
         self.assertIn("start=2026-11-04T01%3A00%3A00Z", calls[0][0])
         self.assertIn("end=2026-11-05T02%3A00%3A00Z", calls[0][0])
         self.assertEqual({token for _, token in calls}, {"tok"})
+
+    def get_json(self, *statuses):
+        """Call _get_json against a server that answers with these statuses in turn."""
+        answers = list(statuses)
+
+        def urlopen(request, timeout):
+            status = answers.pop(0)
+            if status == 200:
+                return io.BytesIO(b'{"hits": []}')
+            raise urllib.error.HTTPError(request.full_url, status, "", {}, io.BytesIO(b'{"error": "not found"}'))
+
+        with patch.object(dr.urllib.request, "urlopen", urlopen):
+            try:
+                return dr._get_json("https://x.goatcounter.com/api/v0/stats/hits", "tok", pause=0), answers
+            except dr.GoatCounterError as error:
+                return error, answers
+
+    def test_retries_the_404_goatcounter_gives_a_key_unused_for_a_day(self):
+        self.assertEqual(self.get_json(404, 200), ({"hits": []}, []))
+
+    def test_reports_a_404_that_does_not_go_away(self):
+        error, left = self.get_json(404, 404, 200)
+        self.assertEqual(str(error), "GoatCounter returned HTTP 404 for /stats/hits: not found")
+        self.assertEqual(left, [200])
+
+    def test_does_not_retry_a_rejected_key(self):
+        error, left = self.get_json(401, 200)
+        self.assertEqual(error.status, 401)
+        self.assertEqual(left, [200])
 
     def test_email_shows_the_website_section(self):
         history = [snapshot(NOW - timedelta(days=1), windows=10, sums=4), snapshot(NOW, windows=16, sums=6)]

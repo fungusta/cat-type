@@ -96,6 +96,14 @@ class SiteBuildTests(unittest.TestCase):
             self.assertIn('data-goatcounter="https://cat-type.goatcounter.com/count"',
                           page.read_text(encoding="utf-8"), page)
 
+    def test_goatcounter_script_is_locked_to_one_exact_file(self):
+        # Without the fingerprint, whoever controls the script's host could
+        # change the page's download links.
+        tag = self.module().analytics_tag("cat-type")
+        self.assertRegex(tag, r'src="https://gc\.zgo\.at/count\.v\d+\.js"')
+        self.assertRegex(tag, r'integrity="sha384-[A-Za-z0-9+/]{64}"')
+        self.assertIn('crossorigin="anonymous"', tag)
+
     def test_rejects_a_goatcounter_code_that_could_break_the_page(self):
         with self.assertRaises(ValueError):
             self.module().analytics_tag('x"><script>')

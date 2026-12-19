@@ -41,7 +41,8 @@ CAT_TYPE_BUILD_NUMBER=1 ./scripts/build_macos_direct.sh
 `.venv/bin/python`. The output is `dist/Cat-Type-macOS-arm64.dmg` on Apple
 Silicon or `dist/Cat-Type-macOS-x64.dmg` on Intel.
 
-The script requires a Developer ID identity, applies the hardened runtime,
+The script builds the app, then runs `scripts/sign_macos_direct.sh`, which
+signs it and packages the DMG. It requires a Developer ID identity, applies the hardened runtime,
 verifies the app and disk image signatures, and verifies the disk image. A
 local DMG still needs notarization before public distribution.
 
@@ -120,6 +121,12 @@ Configure these repository secrets:
 - `ASC_KEY_ID`
 - `ASC_ISSUER_ID`
 - `ASC_PRIVATE_KEY_B64`
+
+The `build` job runs the tests and outside packages, so it gets no secrets and
+can't write to the repository. It hands the unsigned app to `sign-macos`, the
+only job with the Apple keys, which installs no Python packages until the keys
+are removed. Packages come from `requirements-lock.txt`, which fixes every
+version and its fingerprint, and actions are pinned to exact commits.
 
 The certificate secret is a base64-encoded PKCS#12 containing the Developer ID
 Application certificate and private key. `scripts/macos-direct-credentials.sh`

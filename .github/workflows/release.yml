@@ -11,8 +11,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Read only by default: just the jobs that push or publish can write.
 permissions:
-  contents: write
+  contents: read
 
 # Queue pushes rather than cancel a release half-way.
 concurrency:
@@ -31,23 +32,23 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       type: ${{ steps.plan.outputs.type }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: npm
 
       - name: Install release tooling
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Work out the next version
         id: plan
         run: node scripts/plan_release.mjs
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: steps.plan.outputs.version != ''
         with:
           python-version: "3.12"
@@ -63,7 +64,7 @@ jobs:
           python -m scripts.prepare_release "$RELEASE_VERSION" "$RELEASE_TYPE" --since "$LAST_TAG"
           python scripts/check_release_version.py "v$RELEASE_VERSION"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.plan.outputs.version != ''
         with:
           name: release-files
@@ -75,6 +76,8 @@ jobs:
             releases/log.json
           if-no-files-found: error
 
+  # Runs outside packages, so it gets no signing keys and can't write to the
+  # repository. The macOS apps it builds are signed by the next job.
   build:
     needs: plan
     if: needs.plan.outputs.version != ''
@@ -88,13 +91,13 @@ jobs:
             executable: dist/Cat Type.exe
             package_arch: x64
           - runner: macos-15-intel
-            asset: Cat-Type-macOS-x64.dmg
-            source: dist/Cat-Type-macOS-x64.dmg
+            asset: unsigned-macos-x64
+            source: dist/unsigned-macos-x64.tar
             executable: dist/Cat Type.app/Contents/MacOS/Cat Type
             package_arch: x64
           - runner: macos-15
-            asset: Cat-Type-macOS-arm64.dmg
-            source: dist/Cat-Type-macOS-arm64.dmg
+            asset: unsigned-macos-arm64
+            source: dist/unsigned-macos-arm64.tar
             executable: dist/Cat Type.app/Contents/MacOS/Cat Type
             package_arch: arm64
           - runner: ubuntu-22.04
@@ -110,20 +113,22 @@ jobs:
 
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Apply the planned version files
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-files
           path: .
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           cache: pip
+          cache-dependency-path: requirements-lock.txt
 
       - name: Check release version
         shell: bash
@@ -138,18 +143,7 @@ jobs:
           sudo apt-get install --yes python3-tk libayatana-appindicator3-1 xauth xvfb
 
       - name: Install dependencies
-        run: |
-          python -m pip install -r requirements.txt
-          python -m pip install -r requirements-build.txt
-
-      - name: Install Developer ID signing credentials
-        if: runner.os == 'macOS'
-        shell: bash
-        env:
-          EXPECTED_APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-          APPLE_DEVELOPER_ID_CERT_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERT_BASE64 }}
-          APPLE_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
-        run: ./scripts/macos-direct-credentials.sh install
+        run: python -m pip install --require-hashes -r requirements-lock.txt
 
       - name: Test and build the macOS SwiftUI windows
         if: runner.os == 'macOS'
@@ -166,95 +160,14 @@ jobs:
         run: xvfb-run --auto-servernum python scripts/run_ci_tests.py
 
       - name: Build application
-        if: runner.os != 'macOS'
+        env:
+          CAT_TYPE_BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
         run: |
           python scripts/build_icon.py
           python -m PyInstaller --noconfirm --clean CatType.spec
 
-      - name: Install macOS disk image tooling
-        if: runner.os == 'macOS'
-        run: brew install create-dmg
-
-      - name: Build signed macOS disk image
-        if: runner.os == 'macOS'
-        shell: bash
-        env:
-          CAT_TYPE_BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
-          CAT_TYPE_PYTHON: python
-        run: ./scripts/build_macos_direct.sh
-
       - name: Verify bundled runtime assets
         run: python -m scripts.check_bundled_icon "${{ matrix.executable }}"
-
-      - name: Prepare App Store Connect API key for notarization
-        if: runner.os == 'macOS'
-        shell: bash
-        env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_PRIVATE_KEY_B64: ${{ secrets.ASC_PRIVATE_KEY_B64 }}
-        run: |
-          if [[ -z "$ASC_KEY_ID" || -z "$ASC_ISSUER_ID" || -z "$ASC_PRIVATE_KEY_B64" ]]; then
-            echo "::error::Missing ASC_KEY_ID, ASC_ISSUER_ID, or ASC_PRIVATE_KEY_B64 repository secrets."
-            exit 1
-          fi
-          key_path="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
-          printf '%s' "$ASC_PRIVATE_KEY_B64" | openssl base64 -d -A -out "$key_path"
-          chmod 600 "$key_path"
-          openssl pkey -in "$key_path" -check -noout
-          echo "ASC_PRIVATE_KEY_PATH=$key_path" >> "$GITHUB_ENV"
-
-      - name: Notarize and staple macOS disk image
-        if: runner.os == 'macOS'
-        shell: bash
-        env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-        run: |
-          # Stapling looks the ticket up through Apple's CloudKit service,
-          # which intermittently drops connections (stapler Error 68).
-          retry() {
-            for attempt in 1 2 3 4 5; do
-              if "$@"; then
-                return 0
-              fi
-              if [[ $attempt -lt 5 ]]; then
-                echo "::warning::'$*' failed (attempt $attempt of 5); retrying"
-                sleep $((attempt * 20))
-              fi
-            done
-            return 1
-          }
-          xcrun notarytool submit "${{ matrix.source }}" \
-            --key "$ASC_PRIVATE_KEY_PATH" \
-            --key-id "$ASC_KEY_ID" \
-            --issuer "$ASC_ISSUER_ID" \
-            --wait
-          retry xcrun stapler staple "${{ matrix.source }}"
-          retry xcrun stapler validate "${{ matrix.source }}"
-          spctl --assess \
-            --type open \
-            --context context:primary-signature \
-            --verbose=4 \
-            "${{ matrix.source }}"
-
-      - name: Smoke test macOS self-update from the notarized disk image
-        if: runner.os == 'macOS'
-        shell: bash
-        # Gatekeeper may look up the notarization ticket online; retry so a
-        # slow Apple service doesn't block the release.
-        run: |
-          for attempt in 1 2 3; do
-            if python -m scripts.smoke_macos_update \
-              --app "dist/Cat Type.app" \
-              --dmg "${{ matrix.source }}"; then
-              exit 0
-            fi
-            [ "$attempt" = 3 ] && break
-            echo "Smoke attempt $attempt failed; retrying in 30s"
-            sleep 30
-          done
-          exit 1
 
       - name: Smoke test Linux package
         if: runner.os == 'Linux'
@@ -323,14 +236,120 @@ jobs:
             "dist/Cat-Type-Linux-${{ matrix.package_arch }}.tar.gz" \
             "Cat Type"
 
-      - uses: actions/upload-artifact@v7
+      - name: Pack the unsigned macOS app
+        if: runner.os == 'macOS'
+        # A tar keeps the links and permissions inside the app.
+        run: tar -C dist -cf "${{ matrix.source }}" "Cat Type.app"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.asset }}
           path: ${{ matrix.source }}
           if-no-files-found: error
 
+  # The only job that holds the Apple keys. It installs no Python packages
+  # until the keys are gone, so a hacked package can't reach them.
+  sign-macos:
+    needs: [plan, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            package_arch: x64
+            asset: Cat-Type-macOS-x64.dmg
+          - runner: macos-15
+            package_arch: arm64
+            asset: Cat-Type-macOS-arm64.dmg
+
+    runs-on: ${{ matrix.runner }}
+    env:
+      DMG: dist/${{ matrix.asset }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Apply the planned version files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: .
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-macos-${{ matrix.package_arch }}
+          path: dist
+
+      - name: Unpack the unsigned app
+        run: tar -C dist -xf "dist/unsigned-macos-${{ matrix.package_arch }}.tar"
+
+      - name: Install macOS disk image tooling
+        run: brew install create-dmg
+
+      - name: Install Developer ID signing credentials
+        shell: bash
+        env:
+          EXPECTED_APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_DEVELOPER_ID_CERT_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERT_BASE64 }}
+          APPLE_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
+        run: ./scripts/macos-direct-credentials.sh install
+
+      - name: Sign the app and build the disk image
+        run: ./scripts/sign_macos_direct.sh
+
+      - name: Prepare App Store Connect API key for notarization
+        shell: bash
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_B64: ${{ secrets.ASC_PRIVATE_KEY_B64 }}
+        run: |
+          if [[ -z "$ASC_KEY_ID" || -z "$ASC_ISSUER_ID" || -z "$ASC_PRIVATE_KEY_B64" ]]; then
+            echo "::error::Missing ASC_KEY_ID, ASC_ISSUER_ID, or ASC_PRIVATE_KEY_B64 repository secrets."
+            exit 1
+          fi
+          key_path="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s' "$ASC_PRIVATE_KEY_B64" | openssl base64 -d -A -out "$key_path"
+          chmod 600 "$key_path"
+          openssl pkey -in "$key_path" -check -noout
+          echo "ASC_PRIVATE_KEY_PATH=$key_path" >> "$GITHUB_ENV"
+
+      - name: Notarize and staple macOS disk image
+        shell: bash
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          # Stapling looks the ticket up through Apple's CloudKit service,
+          # which intermittently drops connections (stapler Error 68).
+          retry() {
+            for attempt in 1 2 3 4 5; do
+              if "$@"; then
+                return 0
+              fi
+              if [[ $attempt -lt 5 ]]; then
+                echo "::warning::'$*' failed (attempt $attempt of 5); retrying"
+                sleep $((attempt * 20))
+              fi
+            done
+            return 1
+          }
+          xcrun notarytool submit "${{ env.DMG }}" \
+            --key "$ASC_PRIVATE_KEY_PATH" \
+            --key-id "$ASC_KEY_ID" \
+            --issuer "$ASC_ISSUER_ID" \
+            --wait
+          retry xcrun stapler staple "${{ env.DMG }}"
+          retry xcrun stapler validate "${{ env.DMG }}"
+          spctl --assess \
+            --type open \
+            --context context:primary-signature \
+            --verbose=4 \
+            "${{ env.DMG }}"
+
       - name: Remove temporary macOS credentials
-        if: ${{ always() && runner.os == 'macOS' }}
+        if: always()
         shell: bash
         run: |
           ./scripts/macos-direct-credentials.sh cleanup
@@ -338,29 +357,62 @@ jobs:
             rm -f -- "$ASC_PRIVATE_KEY_PATH"
           fi
 
+      # Uploaded before any outside package runs on this machine.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ env.DMG }}
+          if-no-files-found: error
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install --require-hashes -r requirements-lock.txt
+
+      - name: Smoke test macOS self-update from the notarized disk image
+        shell: bash
+        # Gatekeeper may look up the notarization ticket online; retry so a
+        # slow Apple service doesn't block the release.
+        run: |
+          for attempt in 1 2 3; do
+            if python -m scripts.smoke_macos_update \
+              --app "dist/Cat Type.app" \
+              --dmg "${{ env.DMG }}"; then
+              exit 0
+            fi
+            [ "$attempt" = 3 ] && break
+            echo "Smoke attempt $attempt failed; retrying in 30s"
+            sleep 30
+          done
+          exit 1
+
   publish:
-    needs: [plan, build]
+    needs: [plan, build, sign-macos]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       RELEASE_VERSION: ${{ needs.plan.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Apply the planned version files
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-files
           path: .
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: release-assets
           pattern: Cat-Type-*
           merge-multiple: true
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
