@@ -1,20 +1,26 @@
 # Cat Type
 
-Cat Type is a desktop companion for Windows, macOS, and Linux that makes a tiny
-animated cat appear while you type. Its paws follow the side of the keyboard
-you use, spacebar taps both paws, fast typing makes it excited, and it fades
-away after you stop.
+**A tiny animated cat that taps along beside your cursor while you type.** Cat Type
+is a free, open source desktop companion for Windows, macOS and Linux, inspired
+by Bongo Cat.
 
-Meet the cat and download it at [fungusta.github.io/cat-type](https://fungusta.github.io/cat-type/).
+[![The Cat Type website: a gray tabby in a purple beanie and blue bow tie, beside the words "Brighten up your day, one key at a time"](site/social-preview.jpg)](https://fungusta.github.io/cat-type/)
+
+**[Download for Windows or Mac](https://fungusta.github.io/cat-type/)** ·
+[All downloads, including Linux](https://github.com/fungusta/cat-type/releases/latest)
+
+- **It types with you.** Its paws follow the side of the keyboard you use, the
+  spacebar taps both, fast typing makes it excited, and it fades away when you stop.
+- **You can dress it up.** Pick from six cats and unlock hats, glasses, outfits
+  and wings as you type.
+- **It shows your typing activity.** See your keystrokes by hour and day.
+- **It keeps your typing private.** Cat Type counts keystrokes but never records
+  what you type, and it never goes online on its own.
 
 Cat Type was inspired by [Bongo Cat on Steam](https://store.steampowered.com/app/3419430/Bongo_Cat/).
 I loved the idea of a tiny companion that reacts as you type and wanted to
-create my own take on it.
-
-Cat Type puts the companion beside your mouse pointer while you type, on
-Windows, macOS, and Linux alike. Its four-frame
-cat illustrations are original artwork created for this project; it does not
-extract or redistribute Bongo Cat's game assets.
+create my own take on it. The cat illustrations are original artwork created for
+this project; it does not extract or redistribute Bongo Cat's game assets.
 
 ## Install on Windows
 
